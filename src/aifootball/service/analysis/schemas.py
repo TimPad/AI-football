@@ -43,6 +43,8 @@ class AssignmentInput(BaseModel):
 class AssignmentsUpdate(Mutation):
     side_map: dict[str, Literal['home', 'away']]
     assignments: list[AssignmentInput] = Field(max_length=50000)
+    # None — участие не меняется (капитанские задания и старые клиенты); список — заменить целиком.
+    absent_players: list[UUID] | None = Field(default=None, max_length=200)
 
 
 from typing import Any  # noqa: E402
@@ -142,6 +144,7 @@ class RunView(RunSummary):
     groups: list[list[int]] = []  # кандидаты-игроки из склейки треков; старые прогоны — без групп
     side_map: dict[str, Literal['home', 'away']]
     assignments: list[AssignmentInput]
+    absent_players: list[UUID] = []
     players: list[PlayerMetric]
     auto_sources: AutoSources | None = None
 
