@@ -1,5 +1,5 @@
-import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
-import { type Candidate, decisionOf, intervalsClash } from './candidates';
+import type { AnalysisRun } from '../../api/domain';
+import { intervalsClash } from './candidates';
 
 // Подбор похожих фрагментов игроку. Похожесть — косинус признаков цвета одежды и обуви из пакета
 // (perception.appearance: 156 байт 0..255 в base64). Сборка людей по ней не прошла проверку
@@ -7,7 +7,6 @@ import { type Candidate, decisionOf, intervalsClash } from './candidates';
 
 type Track = AnalysisRun['tracks'][number];
 export type Look = Float64Array;
-export type Suggestion = { candidate: Candidate; score: number | null };
 
 const seconds = (t: Track) => t.intervals.reduce((s, [a, b]) => s + b - a, 0);
 
@@ -60,45 +59,4 @@ export function meanLook(index: LookIndex, ids: number[]): Look | null {
 export function clash(index: LookIndex, a: number[], b: number[]): boolean {
   const spans = (ids: number[]) => ids.flatMap((id) => index.tracks.get(id)?.intervals ?? []);
   return intervalsClash(spans(a), spans(b));
-}
-
-// Подсказки игроку: неназначенные кандидаты его команды, не видные одновременно с его фрагментами и не отклонённые
-// для него, по убыванию похожести. Без фрагментов у игрока — самые длинные неназначенные: с них начинается подбор.
-export function suggest(
-  index: LookIndex,
-  candidates: Candidate[],
-  team: 'A' | 'B',
-  own: number[],
-  assignments: AnalysisAssignment[],
-  rejected: Set<string>,
-  limit: number,
-): Suggestion[] {
-  const open = candidates.filter(
-    (c) => c.team === team && !rejected.has(c.key) && decisionOf(assignments, c.trackIds).kind === 'none',
-  );
-  const byTime = (a: Suggestion, b: Suggestion) => b.candidate.seconds - a.candidate.seconds;
-  if (!own.length)
-    return open
-      .map((candidate) => ({ candidate, score: null }))
-      .sort(byTime)
-      .slice(0, limit);
-  const mine = meanLook(index, own);
-  return open
-    .filter((c) => !clash(index, own, c.trackIds))
-    .map((candidate) => {
-      const look = meanLook(index, candidate.trackIds);
-      return { candidate, score: mine && look ? cosine(mine, look) : null };
-    })
-    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || byTime(a, b))
-    .slice(0, limit);
-}
-
-// Доля игрового времени команды, уже отданная игрокам.
-export function assignedShare(candidates: Candidate[], team: 'A' | 'B', assignments: AnalysisAssignment[]): number {
-  const mine = candidates.filter((c) => c.team === team);
-  const total = mine.reduce((s, c) => s + c.seconds, 0);
-  const done = mine
-    .filter((c) => decisionOf(assignments, c.trackIds).kind === 'player')
-    .reduce((s, c) => s + c.seconds, 0);
-  return total ? done / total : 0;
 }

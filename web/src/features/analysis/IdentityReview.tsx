@@ -1,19 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { downloadJson, ErrorBox } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
-import { baseGroups, candidatesOf, dropConflicts, identityConflicts } from './candidates';
+import { dropConflicts, identityConflicts } from './candidates';
+import { IdentityGrid } from './IdentityGrid';
+import { IdentityQueue } from './IdentityQueue';
 import { identityFingerprint } from './identityBase';
-import { PlayerCandidates } from './PlayerCandidates';
+import { PlayersPanel } from './PlayersPanel';
 import { filteredCount, TRACK_FILTERS, type TrackFilter, trackState, visibleTrackIds } from './reviewQueue';
-import { SimilarPicker } from './SimilarPicker';
-import { SuggestionPicker } from './SuggestionPicker';
-import { lookIndex } from './similar';
-import { hintsFor } from './suggestions';
 import type { IdentitySuggestion } from './understandingTypes';
 import './review.css';
 
-type Review = { side_map: AnalysisRun['side_map']; assignments: AnalysisAssignment[] };
+// Решение сохраняется само через 2 с после последнего изменения; null — без автосохранения.
+const AUTOSAVE_MS = 2000;
+type Review = { side_map: AnalysisRun['side_map']; assignments: AnalysisAssignment[]; absent_players?: string[] };
 function valid(v: unknown): v is Review {
   if (!v || typeof v !== 'object') return false;
   const r = v as Review;
@@ -27,7 +27,9 @@ function valid(v: unknown): v is Review {
         Number.isInteger(a.track_id) &&
         (a.player_id == null || typeof a.player_id === 'string') &&
         (a.excluded_reason == null || typeof a.excluded_reason === 'string'),
-    )
+    ) &&
+    (r.absent_players === undefined ||
+      (Array.isArray(r.absent_players) && r.absent_players.every((x) => typeof x === 'string')))
   );
 }
 type View = { filter?: TrackFilter; page: number; item: number | null };
@@ -42,6 +44,7 @@ export function IdentityReview({
   onEvidence,
   view: external,
   onView,
+  autosaveMs = AUTOSAVE_MS,
 }: {
   run: AnalysisRun;
   actorId: string;
@@ -52,8 +55,9 @@ export function IdentityReview({
   onEvidence?: (ids: string[]) => void;
   view?: View;
   onView?: (patch: Partial<View>) => void;
+  autosaveMs?: number | null;
 }) {
-  const server = { side_map: run.side_map, assignments: run.assignments };
+  const server = { side_map: run.side_map, assignments: run.assignments, absent_players: run.absent_players ?? [] };
   const serverBase = identityFingerprint(server);
   const draft = useDraft<Review>(`aifootball:identity:v1:${actorId}:${run.id}`, server, valid, serverBase);
   // Черновик начат с другой версии сервера и с нынешней не совпадает: страница показывает черновик, а его
@@ -66,36 +70,9 @@ export function IdentityReview({
   const view = external ?? local;
   const navigate = onView ?? ((patch: Partial<View>) => setLocal((v) => ({ ...v, ...patch })));
   const [queueOpen, setQueueOpen] = useState(false);
-  // Есть признаки внешности — по умолчанию подбор похожих фрагментов; есть склейка — кандидаты-игроки;
-  // старые версии открываются по фрагментам.
+  // Есть признаки цвета — очередь; старые версии без признаков открываются по фрагментам, как раньше.
   const looks = run.tracks.some((t) => t.appearance);
-  const [mode, setMode] = useState<'similar' | 'hints' | 'players' | 'tracks'>(
-    looks ? 'similar' : run.groups?.length ? 'players' : 'tracks',
-  );
-  // Число подсказок для кнопки режима: обе команды, без отклонений (их держит сам режим).
-  const lookIdx = useMemo(() => lookIndex(run), [run]);
-  const allCandidates = useMemo(() => candidatesOf(run, baseGroups(run)), [run]);
-  const sideMap = draft.value.side_map;
-  const draftAssignments = draft.value.assignments;
-  const hintCount = useMemo(
-    () =>
-      looks
-        ? (['A', 'B'] as const).reduce(
-            (n, t) =>
-              n +
-              hintsFor(
-                lookIdx,
-                allCandidates,
-                t,
-                run.context.rosters.filter((p) => p.side === sideMap[t]).map((p) => p.player_id),
-                draftAssignments,
-                new Set(),
-              ).hints.length,
-            0,
-          )
-        : 0,
-    [looks, lookIdx, allCandidates, run, sideMap, draftAssignments],
-  );
+  const [mode, setMode] = useState<'queue' | 'grid' | 'players' | 'tracks'>(looks ? 'queue' : 'tracks');
   useEffect(() => {
     onDirty?.(draft.dirty);
   }, [draft.dirty, onDirty]);
@@ -124,8 +101,12 @@ export function IdentityReview({
       assignments: draft.value.assignments.map((a) => (a.track_id === track_id ? { ...a, excluded_reason: value } : a)),
     });
   }
-  // Сохраняется весь черновик, включая строки вне текущего фильтра и страницы.
+  // Сохраняется весь черновик, включая строки вне текущего фильтра и страницы. Одна запись за раз: кнопка и
+  // автосохранение не отправляют одну ревизию дважды.
+  const saving = useRef(false);
   async function save() {
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -135,12 +116,22 @@ export function IdentityReview({
     } catch (e) {
       setError(e);
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (autosaveMs == null || !editable || !draft.dirty || draft.corrupt || stale || error) return;
+    const timer = setTimeout(() => void saveRef.current(), autosaveMs);
+    return () => clearTimeout(timer);
+  }, [autosaveMs, editable, draft.dirty, draft.corrupt, draft.value, stale, error]);
   const sidesChanged = JSON.stringify(draft.value.side_map) !== JSON.stringify(run.side_map);
   const disabled = !editable || busy || draft.corrupt;
   const assignments = draft.value.assignments;
+  const absent = draft.value.absent_players ?? [];
+  const setAssignments = (next: AnalysisAssignment[]) => change({ ...draft.value, assignments: next });
   const filter: TrackFilter = view.filter ?? (filteredCount(run, 'unassigned', assignments) ? 'unassigned' : 'all');
   const total = filteredCount(run, filter, assignments);
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -224,20 +215,16 @@ export function IdentityReview({
           ))}
         </div>
         <div className="segmented review-mode" role="group" aria-label="Сопоставлять">
-          {looks && (
-            <>
-              <button type="button" aria-pressed={mode === 'similar'} onClick={() => setMode('similar')}>
-                Подбор
-              </button>
-              <button type="button" aria-pressed={mode === 'hints'} onClick={() => setMode('hints')}>
-                Подсказки · {hintCount}
-              </button>
-            </>
-          )}
-          <button aria-pressed={mode === 'players'} onClick={() => setMode('players')}>
-            По игрокам · {baseGroups(run).length}
+          <button type="button" aria-pressed={mode === 'queue'} onClick={() => setMode('queue')}>
+            Очередь
           </button>
-          <button aria-pressed={mode === 'tracks'} onClick={() => setMode('tracks')}>
+          <button type="button" aria-pressed={mode === 'grid'} onClick={() => setMode('grid')}>
+            Сетка
+          </button>
+          <button type="button" aria-pressed={mode === 'players'} onClick={() => setMode('players')}>
+            Игроки
+          </button>
+          <button type="button" aria-pressed={mode === 'tracks'} onClick={() => setMode('tracks')}>
             По фрагментам · {run.tracks.length}
           </button>
         </div>
@@ -263,31 +250,31 @@ export function IdentityReview({
           </>
         )}
       </div>
-      {mode === 'similar' ? (
-        <SimilarPicker
+      {mode === 'queue' ? (
+        <IdentityQueue
           run={run}
           assignments={assignments}
           sideMap={draft.value.side_map}
+          absent={absent}
           disabled={disabled}
-          onChange={(next) => change({ ...draft.value, assignments: next })}
+          onChange={setAssignments}
         />
-      ) : mode === 'hints' ? (
-        <SuggestionPicker
+      ) : mode === 'grid' ? (
+        <IdentityGrid
           run={run}
           assignments={assignments}
           sideMap={draft.value.side_map}
+          absent={absent}
           disabled={disabled}
-          onChange={(next) => change({ ...draft.value, assignments: next })}
-          onOpenSimilar={() => setMode('similar')}
+          onChange={setAssignments}
         />
       ) : mode === 'players' ? (
-        <PlayerCandidates
+        <PlayersPanel
           run={run}
           assignments={assignments}
-          sideMap={draft.value.side_map}
+          absent={absent}
           disabled={disabled}
-          suggestions={sidesChanged ? [] : suggestions}
-          onChange={(next) => change({ ...draft.value, assignments: next })}
+          onChange={(next, nextAbsent) => change({ ...draft.value, assignments: next, absent_players: nextAbsent })}
         />
       ) : (
         <div className={`review-panes${queueOpen ? ' queue-open' : ''}`}>
@@ -524,6 +511,9 @@ export function IdentityReview({
       <ErrorBox error={error || draft.error} />
       {editable && (
         <div className="row">
+          <span className="muted small" role="status" aria-label="Сохранение">
+            {busy ? 'сохраняется…' : draft.dirty ? 'изменения сохранятся сами' : 'сохранено'}
+          </span>
           <button className="primary" disabled={disabled || stale} onClick={save}>
             Сохранить сопоставление
           </button>
