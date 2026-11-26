@@ -95,6 +95,8 @@ class TrackView(BaseModel):
     has_metrics: bool
     # Признак цвета для подбора похожих фрагментов (base64, analytics.exchange.APPEARANCE_BYTES байт); у старых — нет.
     appearance: str | None = None
+    # Признак SigLIP 2 для модели матча (base64, analytics.exchange.EMBEDDING_BYTES байт); у старых пакетов — нет.
+    embedding: str | None = None
 
 
 class MetricValues(BaseModel):

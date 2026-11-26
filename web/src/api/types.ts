@@ -9718,6 +9718,8 @@ export interface components {
             has_metrics: boolean;
             /** Appearance */
             appearance?: string | null;
+            /** Embedding */
+            embedding?: string | null;
         };
         /** UnderstandingReviewUpdate */
         UnderstandingReviewUpdate: {
