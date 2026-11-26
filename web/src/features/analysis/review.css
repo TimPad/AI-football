@@ -506,3 +506,51 @@
   color: var(--warn);
   background: var(--warn-soft);
 }
+.identity-queue,
+.identity-grid,
+.players-panel {
+  display: grid;
+  gap: 12px;
+}
+.queue-body {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.track-thumb.queue,
+.thumb-missing.queue {
+  width: 100%;
+  height: 300px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.queue-title {
+  margin: 0;
+  font-weight: 500;
+}
+.queue-players {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+}
+.queue-player {
+  text-align: left;
+}
+.queue-player:disabled {
+  border-style: dashed;
+}
+.queue-player.hinted {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+@media (max-width: 600px) {
+  .queue-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .track-thumb.queue,
+  .thumb-missing.queue {
+    height: 220px;
+  }
+}
