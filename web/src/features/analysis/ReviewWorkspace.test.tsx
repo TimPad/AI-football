@@ -177,7 +177,7 @@ describe('review workspace URL', () => {
       throw new Error('unexpected ' + path);
     });
     render(
-      <MemoryRouter initialEntries={['/m?tab=review']}>
+      <MemoryRouter initialEntries={['/m?tab=review&run_id=run-a']}>
         <Routes>
           <Route
             path="/m"
