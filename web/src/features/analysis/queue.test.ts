@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { baseGroups, candidatesOf } from './candidates';
 import { base, wideRun as run } from './identityFixtures';
-import { available, confidentHint, QUEUE_MARGIN, queueOrder, queuePlayers } from './queue';
 import type { MatchModel } from './matchModel';
+import { available, confidentHint, QUEUE_MARGIN, queueOrder, queuePlayers } from './queue';
 import { lookIndex } from './similar';
 
 const index = lookIndex(run);

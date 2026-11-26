@@ -49,7 +49,11 @@ export const wideRun = {
   ...smallRun,
   context: { teams, rosters: [p1, p2, p3, p9] },
   tracks: [...tracks, track(8, 'A', 300, 340, RED), track(9, 'A', 400, 440, RED), track(10, 'A', 410, 450, RED)].map(
-    (t) => ({ ...t, embedding: { 1: emb(1), 2: emb(1), 8: emb(2), 9: emb(1), 10: emb(1), 3: emb(3), 4: emb(3), 5: emb(3) }[t.track_id] ?? null }),
+    (t) => ({
+      ...t,
+      embedding:
+        { 1: emb(1), 2: emb(1), 8: emb(2), 9: emb(1), 10: emb(1), 3: emb(3), 4: emb(3), 5: emb(3) }[t.track_id] ?? null,
+    }),
   ),
 } as unknown as AnalysisRun;
 export const sideMap = { A: 'home', B: 'away' } as AnalysisRun['side_map'];
