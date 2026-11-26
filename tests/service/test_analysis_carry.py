@@ -57,3 +57,14 @@ def test_new_version_with_other_fragments_starts_empty(admin_client, analytics_m
     new = import_run(admin_client, analytics_match, other)
     assert new['assignments'] == []
     assert 'Фрагменты отличаются от прежней версии — разметка не перенесена' in new['checks']['warnings']
+
+
+def test_a_new_review_copies_who_did_not_take_part(admin_client, analytics_match):
+    from .test_analysis_assignments import command
+
+    run = import_run(admin_client, analytics_match)
+    home = [p['player_id'] for p in run['context']['rosters'] if p['side'] == 'home']
+    run = save_assignments(admin_client, analytics_match, run, absent=[home[1]]).json()
+    confirmed = command(admin_client, analytics_match, run, 'confirm').json()
+    review = command(admin_client, analytics_match, confirmed, 'reviews').json()
+    assert review['absent_players'] == [home[1]]
