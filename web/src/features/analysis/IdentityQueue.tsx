@@ -4,6 +4,7 @@ import { CandidateThumb } from './CandidateThumb';
 import { assignGroup, baseGroups, candidatesOf, clock, decisionOf } from './candidates';
 import { available, confidentHint, queueOrder, queuePlayers } from './queue';
 import { lookIndex } from './similar';
+import { useMatchModel } from './useMatchModel';
 
 type Step = { key: string; before: AnalysisAssignment[] };
 const EXCLUDE_KEYS = ['x', 'X', 'ч', 'Ч'];
@@ -37,7 +38,14 @@ export function IdentityQueue({
   const at = order.findIndex((k, i) => i >= pos && open(k) && !skipped.includes(k));
   const current = at >= 0 ? byKey.get(order[at]) : undefined;
   const players = queuePlayers(index, run.context.rosters, sideMap[team], absent, assignments);
-  const hint = current ? confidentHint(index, players, current) : null;
+  const model = useMatchModel(
+    index,
+    candidates,
+    team,
+    players.map((p) => p.id),
+    assignments,
+  );
+  const hint = current ? confidentHint(index, players, current, model) : null;
   const left = order.filter(open).length;
 
   function restart(nextTeam: 'A' | 'B', keys?: string[]) {

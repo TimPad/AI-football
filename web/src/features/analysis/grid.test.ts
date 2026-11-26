@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { baseGroups, candidatesOf } from './candidates';
 import { applyClass, gridOrder, rangeKeys } from './grid';
 import { base, wideRun as run } from './identityFixtures';
+import type { MatchModel } from './matchModel';
 import { lookIndex } from './similar';
 
 const index = lookIndex(run);
@@ -45,4 +46,17 @@ describe('identity grid', () => {
     expect(rangeKeys(order, '6', '3')).toEqual(['3', '2', '6']);
     expect(rangeKeys(order, 'x', '5')).toEqual(['5']);
   });
+});
+
+it('orders by the model probability of the chosen player', () => {
+  const model: MatchModel = {
+    classes: ['p1', 'p2'],
+    w: [1, 3].map((h) => Float64Array.from({ length: 768 + 156 }, (_, j) => (j === h ? 40 : 0))),
+    b: new Float64Array(2),
+    mu: new Float64Array(768 + 156),
+    sd: new Float64Array(768 + 156).fill(1),
+  };
+  // Похожие на p1 по модели: 2, 9, 10 (признак «первый»), затем остальные по времени; 6 без признака — в конце.
+  expect(gridOrder(index, candidates, 'A', base, 'open', 'p1', model).slice(0, 3)).toEqual(['2', '9', '10']);
+  expect(gridOrder(index, candidates, 'A', base, 'open', 'p1', model).slice(-1)).toEqual(['6']);
 });

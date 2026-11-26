@@ -5,6 +5,8 @@ const look = (hot: number) =>
   btoa(String.fromCharCode(...Array.from({ length: 156 }, (_, i) => (i === hot ? 255 : 8))));
 export const RED = look(0);
 export const BLUE = look(40);
+// Признак SigLIP 2 из пакета: 768 байт со знаком, 127 в одной позиции.
+const emb = (hot: number) => btoa(String.fromCharCode(...Array.from({ length: 768 }, (_, i) => (i === hot ? 127 : 0))));
 const track = (id: number, team: string, from: number, to: number, appearance: string | null) => ({
   track_id: id,
   team,
@@ -46,7 +48,9 @@ export const smallRun = {
 export const wideRun = {
   ...smallRun,
   context: { teams, rosters: [p1, p2, p3, p9] },
-  tracks: [...tracks, track(8, 'A', 300, 340, RED), track(9, 'A', 400, 440, RED), track(10, 'A', 410, 450, RED)],
+  tracks: [...tracks, track(8, 'A', 300, 340, RED), track(9, 'A', 400, 440, RED), track(10, 'A', 410, 450, RED)].map(
+    (t) => ({ ...t, embedding: { 1: emb(1), 2: emb(1), 8: emb(2), 9: emb(1), 10: emb(1), 3: emb(3), 4: emb(3), 5: emb(3) }[t.track_id] ?? null }),
+  ),
 } as unknown as AnalysisRun;
 export const sideMap = { A: 'home', B: 'away' } as AnalysisRun['side_map'];
 export const base: AnalysisAssignment[] = [

@@ -5,6 +5,7 @@ import { baseGroups, type Candidate, candidatesOf, clock, decisionOf } from './c
 import { applyClass, gridOrder, PAGE_TILES, rangeKeys } from './grid';
 import { queuePlayers } from './queue';
 import { lookIndex } from './similar';
+import { useMatchModel } from './useMatchModel';
 
 const EXCLUDE_KEYS = ['x', 'X', 'ч', 'Ч'];
 type Click = { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
@@ -44,6 +45,13 @@ export function IdentityGrid({
   const [anchor, setAnchor] = useState<string | null>(null);
   const [clashed, setClashed] = useState<string[]>([]);
   const players = queuePlayers(index, run.context.rosters, sideMap[team], absent, assignments);
+  const model = useMatchModel(
+    index,
+    candidates,
+    team,
+    players.map((p) => p.id),
+    assignments,
+  );
   const pages = Math.max(1, Math.ceil(tiles.length / PAGE_TILES));
   const visible = tiles.slice(page * PAGE_TILES, (page + 1) * PAGE_TILES);
 
@@ -58,7 +66,7 @@ export function IdentityGrid({
     setSelected([]);
     setAnchor(null);
     setClashed([]);
-    setTiles(gridOrder(index, candidates, t, assignments, s, sim));
+    setTiles(gridOrder(index, candidates, t, assignments, s, sim, model));
   }
   function apply(keys: string[], value: string) {
     const picked = keys.flatMap((k) => {

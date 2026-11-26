@@ -1,5 +1,6 @@
 import type { AnalysisAssignment } from '../../api/domain';
 import { assignGroup, type Candidate, decisionOf } from './candidates';
+import { candidateFeature, type MatchModel, probabilityOf } from './matchModel';
 import { clash, cosine, type LookIndex, meanLook } from './similar';
 
 export const PAGE_TILES = 60;
@@ -13,6 +14,7 @@ export function gridOrder(
   assignments: AnalysisAssignment[],
   show: string,
   similarTo: string | null,
+  model?: MatchModel | null,
 ): string[] {
   const keep = candidates.filter((c) => {
     if (c.team !== team) return false;
@@ -26,7 +28,10 @@ export function gridOrder(
   if (!similarTo) return [...keep].sort(byTime).map((c) => c.key);
   const own = assignments.filter((a) => a.player_id === similarTo).map((a) => a.track_id);
   const mean = own.length ? meanLook(index, own) : null;
+  const target = similarTo;
   const score = (c: Candidate) => {
+    const x = model ? candidateFeature(index, c) : null;
+    if (model && x && model.classes.includes(target)) return probabilityOf(model, x, target);
     const look = meanLook(index, c.trackIds);
     return mean && look ? cosine(mean, look) : -2;
   };

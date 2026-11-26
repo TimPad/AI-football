@@ -1,5 +1,6 @@
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { type Candidate, decisionOf } from './candidates';
+import { candidateFeature, type MatchModel, MODEL_CONFIDENCE, predict } from './matchModel';
 import { clash, cosine, type LookIndex, meanLook } from './similar';
 
 // Уверенная подсказка: лучший доступный игрок обходит второго по цвету формы не меньше чем на 0,05. Замер ВШЭ Ю —
@@ -49,7 +50,19 @@ export function queueOrder(candidates: Candidate[], team: 'A' | 'B', assignments
 export const available = (index: LookIndex, player: QueuePlayer, candidate: Candidate) =>
   !player.own.length || !clash(index, player.own, candidate.trackIds);
 
-export function confidentHint(index: LookIndex, players: QueuePlayer[], candidate: Candidate): string | null {
+export function confidentHint(
+  index: LookIndex,
+  players: QueuePlayer[],
+  candidate: Candidate,
+  model?: MatchModel | null,
+): string | null {
+  // Модель матча, если она есть и у кандидата есть признак SigLIP; иначе — отрыв по цвету.
+  const x = model ? candidateFeature(index, candidate) : null;
+  if (model && x) {
+    const free = players.filter((p) => available(index, p, candidate)).map((p) => p.id);
+    const r = predict(model, x, free);
+    return r && r.p >= MODEL_CONFIDENCE ? r.playerId : null;
+  }
   const look = meanLook(index, candidate.trackIds);
   if (!look) return null;
   const scored = players
