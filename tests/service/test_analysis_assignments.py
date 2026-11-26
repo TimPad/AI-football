@@ -170,3 +170,13 @@ def test_absent_players_are_kept_and_get_no_fragments(admin_client, analytics_ma
     stranger = save_assignments(admin_client, analytics_match, run, absent=[str(uuid4())])
     assert stranger.status_code == 422
     assert stranger.json()['error']['code'] == 'foreign_player'
+
+
+def test_only_the_newest_version_takes_labelling(admin_client, analytics_match):
+    old = import_run(admin_client, analytics_match)
+    new = import_run(admin_client, analytics_match)
+    stale = save_assignments(admin_client, analytics_match, old)
+    assert stale.status_code == 409
+    assert stale.json()['error']['code'] == 'stale_analysis_run'
+    assert stale.json()['error']['fields'] == {'newest_run_id': new['id']}
+    assert save_assignments(admin_client, analytics_match, new).status_code == 200

@@ -4,7 +4,7 @@ from sqlalchemy import delete, select
 
 from aifootball.analytics.track_groups import OVERLAP_S
 from aifootball.service.analysis.aggregation import aggregate_player, period_fragments
-from aifootball.service.analysis.models import AnalysisAssignment, PlayerMatchMetric
+from aifootball.service.analysis.models import AnalysisAssignment, AnalysisRun, PlayerMatchMetric
 from aifootball.service.errors import DomainError
 
 
@@ -12,6 +12,19 @@ def set_assignments(db, run, job, data):
     if run.status != 'review':
         raise DomainError(
             'immutable_analysis', 'Создайте новую версию проверки для изменения подтверждённых назначений', status=409
+        )
+    newest = db.scalar(
+        select(AnalysisRun.id)
+        .where(AnalysisRun.match_id == run.match_id)
+        .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+        .limit(1)
+    )
+    if newest != run.id:
+        raise DomainError(
+            'stale_analysis_run',
+            'Есть более новая версия разметки. Откройте её.',
+            fields={'newest_run_id': str(newest)},
+            status=409,
         )
     if set(data.side_map) != {'A', 'B'} or set(data.side_map.values()) != {'home', 'away'}:
         raise DomainError('sides', 'Стороны A и B должны соответствовать разным командам')
