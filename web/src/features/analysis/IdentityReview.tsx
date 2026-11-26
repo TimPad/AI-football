@@ -6,9 +6,9 @@ import { baseGroups, candidatesOf, dropConflicts, identityConflicts } from './ca
 import { identityFingerprint } from './identityBase';
 import { PlayerCandidates } from './PlayerCandidates';
 import { filteredCount, TRACK_FILTERS, type TrackFilter, trackState, visibleTrackIds } from './reviewQueue';
-import { lookIndex } from './similar';
 import { SimilarPicker } from './SimilarPicker';
 import { SuggestionPicker } from './SuggestionPicker';
+import { lookIndex } from './similar';
 import { hintsFor } from './suggestions';
 import type { IdentitySuggestion } from './understandingTypes';
 import './review.css';
