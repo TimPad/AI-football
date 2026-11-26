@@ -4,12 +4,13 @@
 
 **Goal:** разметка игроков без перестроения экрана: «Очередь» (по одному), «Сетка» (кисть класса и массовый выбор),
 «Игроки» (участие и исправления); сервис держит одну разметку на матч — запись только в самую новую версию, новая
-версия сама забирает решения и участие.
+версия сама забирает решения и участие; подсветку даёт модель матча (SigLIP 2 + цвет по решениям этого матча).
 
 **Architecture:** сервис — поле версии `absent_players` (миграция 0030), проверки в `set_assignments`, перенос
 разметки при загрузке пакета (`carry.py`), копия участия в «Новой проверке». Кабинет — чистые функции `queue.ts` и
 `grid.ts`, компоненты `IdentityQueue`, `IdentityGrid`, `PlayersPanel`, переработанная `IdentityReview` (режимы,
-автосохранение) и выбор самой новой версии в `AnalysisTab`. Спецификация —
+автосохранение) и выбор самой новой версии в `AnalysisTab`. Обработчик кладёт в пакет признак SigLIP 2 фрагмента
+(`embedding`), кабинет обучает на нём модель матча в браузере (`matchModel.ts`, `useMatchModel.ts`). Спецификация —
 `docs/superpowers/specs/2026-11-26-identity-queue-design.md`.
 
 **Tech Stack:** FastAPI + SQLAlchemy + Alembic + pytest (сервис); React 18 + TypeScript, Vitest + Testing Library,
@@ -20,7 +21,7 @@ Playwright, Biome (кабинет).
 ## Где работать
 
 Сайт организатора работает из этой рабочей копии (`laughing-pike`, ветка `local/serve-hse`). Ветку не
-переключать; коммиты — в `local/serve-hse`; перенос в PR — задача 16. Общую `web/dist` не пересобирать до задачи 16
+переключать; коммиты — в `local/serve-hse`; перенос в PR — задача 19. Общую `web/dist` не пересобирать до задачи 19
 (сайт читает её), сервис на 8000 не останавливать.
 
 - Тесты сервиса — только на тестовой базе `aifootball_test` (её поднимает `tests/service/conftest.py`):
@@ -40,7 +41,7 @@ Playwright, Biome (кабинет).
   после ошибки останавливается до ручного сохранения; предупреждение «Черновик устарел» (PR #45) остаётся для
   черновиков, начатых с другой версии сервера.
 - Номер тайма на карточке очереди не показывается: у кандидата нет границ таймов; есть отрезок и длительность.
-- Задача 14 вносит эти уточнения в спецификацию.
+- Задача 17 вносит эти уточнения в спецификацию.
 
 ## Файлы
 
@@ -68,6 +69,13 @@ Playwright, Biome (кабинет).
 | `web/src/features/analysis/AnalysisTab.tsx` | разметка в самой новой версии |
 | `web/src/features/analysis/review.css` | стили новых экранов |
 | удаляются | `SimilarPicker.tsx`, `SuggestionPicker.tsx`(+тест), `PlayerCandidates.tsx`(+тест), `suggestions.ts`(+тест); из `similar.ts` — `suggest`, `assignedShare` |
+| `src/aifootball/perception/appearance.py` | признак SigLIP 2 для пакета: кодирование, загрузка весов без скачивания |
+| `src/aifootball/processor/job.py` (`appearance`, `package_result`) | поле `embedding` у фрагментов |
+| `src/aifootball/analytics/exchange.py` | проверка `embedding` (768 байт) |
+| `src/aifootball/service/analysis/schemas.py` (`TrackView`) | `embedding` в виде версии |
+| `web/src/features/analysis/similar.ts` | `decodeEmbedding`, `embeds` в индексе, `meanEmbed` |
+| `web/src/features/analysis/matchModel.ts` (+ тест) | новый: обучение и предсказание модели матча |
+| `web/src/features/analysis/useMatchModel.ts` | новый: обучение в паузах между решениями |
 | `web/e2e/identity-queue.spec.ts` | новый вместо `similar-picker.spec.ts` |
 | `README.md`, `docs/README.md`, спецификация | описание режимов |
 
@@ -573,7 +581,7 @@ git commit -m "feat(review): the labelling fingerprint includes who did not take
 - Test: `web/src/features/analysis/queue.test.ts`
 
 - [ ] **Step 1: Общие тестовые данные** — `web/src/features/analysis/identityFixtures.ts` (кодом приложения не
-  импортируется; им пользуются тесты задач 6–11):
+  импортируется; им пользуются тесты задач 6–15):
 
 ```ts
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
@@ -2206,7 +2214,793 @@ git commit -m "feat(review): labelling opens in the newest version of the match"
 
 ---
 
-### Task 13: E2E — очередь, сетка, участие
+### Task 13: признак SigLIP 2 фрагмента в пакете
+
+**Files:**
+- Modify: `src/aifootball/perception/appearance.py` (кодирование признака, загрузка весов без скачивания)
+- Modify: `src/aifootball/processor/job.py` (`appearance`, `package_result`)
+- Modify: `src/aifootball/analytics/exchange.py` (проверка поля)
+- Modify: `src/aifootball/service/analysis/schemas.py` (`TrackView`), `web/src/api/types.ts` (генерация)
+- Test: `tests/test_appearance.py`, `tests/test_analysis_exchange.py`, `tests/test_processor_job.py`
+
+- [ ] **Step 1: Падающие тесты.** В конец `tests/test_appearance.py`:
+
+```python
+def test_siglip_embedding_survives_the_package_encoding():
+    from aifootball.perception.appearance import EMBEDDING_DIMS, decode_embedding, encode_embedding
+
+    rng = np.random.default_rng(0)
+    v = rng.normal(size=EMBEDDING_DIMS)
+    v /= np.linalg.norm(v)
+    back = decode_embedding(encode_embedding(v))
+    assert back.shape == (EMBEDDING_DIMS,)
+    assert float(back @ v) > 0.999
+
+
+def test_siglip_weights_are_never_downloaded(tmp_path):
+    from aifootball.perception.appearance import siglip_embedder
+
+    assert siglip_embedder(None) is None
+    assert siglip_embedder(tmp_path) is None  # в tmp_path/hf весов нет
+```
+
+В конец `tests/test_analysis_exchange.py`:
+
+```python
+@pytest.mark.parametrize(
+    'value,ok',
+    [
+        (base64.b64encode(bytes(768)).decode(), True),
+        (base64.b64encode(bytes(767)).decode(), False),
+        ('не base64', False),
+    ],
+)
+def test_fragment_embedding_is_768_bytes_of_base64(tmp_path, value, ok):
+    from aifootball.analytics.exchange import ExchangeError, validate_result
+
+    def mutate(m, r, t, c):
+        t['tracks'][0]['embedding'] = value
+
+    path = tmp_path / 'result.zip'
+    path.write_bytes(result_zip(mutate=mutate))
+    if ok:
+        assert validate_result(path).tracks['tracks'][0]['embedding'] == value
+    else:
+        with pytest.raises(ExchangeError, match='признак SigLIP'):
+            validate_result(path)
+
+
+def test_embedding_size_matches_the_feature():
+    from aifootball.analytics.exchange import EMBEDDING_BYTES
+    from aifootball.perception.appearance import EMBEDDING_DIMS
+
+    assert EMBEDDING_BYTES == EMBEDDING_DIMS
+```
+
+В конец `tests/test_processor_job.py`:
+
+```python
+def _fake_crops(monkeypatch):
+    import numpy as np
+
+    crop = np.full((64, 32, 3), (0, 0, 200), np.uint8)
+    monkeypatch.setattr('aifootball.perception.person_crops.pick_frames', lambda *a, **k: {1: []})
+    monkeypatch.setattr('aifootball.perception.person_crops.extract_crops', lambda video, picks: {1: [crop, crop]})
+    monkeypatch.setattr('aifootball.cli.read_registration', lambda *a: None)
+
+
+def test_fragment_gets_a_siglip_embedding_when_weights_exist(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from aifootball.perception.appearance import EMBEDDING_DIMS, decode_embedding
+    from aifootball.processor.job import appearance
+
+    _fake_crops(monkeypatch)
+    unit = np.eye(EMBEDDING_DIMS)[0]
+    monkeypatch.setattr(
+        'aifootball.perception.appearance.siglip_embedder', lambda models: lambda images: [unit for _ in images]
+    )
+    looks, warning = appearance(
+        tmp_path / 'v.mp4', pl.DataFrame({'track_id': [1]}), SimpleNamespace(overlay=None), tmp_path, {1}, (100, 100),
+        models=tmp_path,
+    )
+    assert warning is None
+    colour, embedding = looks[1]
+    assert colour and decode_embedding(embedding)[0] > 0.999
+
+
+def test_without_weights_the_package_says_so_and_has_no_embedding(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from aifootball.processor.job import appearance
+
+    _fake_crops(monkeypatch)
+    looks, warning = appearance(
+        tmp_path / 'v.mp4', pl.DataFrame({'track_id': [1]}), SimpleNamespace(overlay=None), tmp_path, {1}, (100, 100),
+        models=tmp_path,
+    )
+    assert looks[1][1] is None
+    assert 'SigLIP' in warning
+```
+
+- [ ] **Step 2: Убедиться, что падают**
+
+Run: `.venv/bin/python -m pytest tests/test_appearance.py tests/test_analysis_exchange.py tests/test_processor_job.py -q -k "siglip or embedding"`
+Expected: FAIL — `ImportError: cannot import name 'EMBEDDING_DIMS'`.
+
+- [ ] **Step 3: Кодирование и веса.** В `perception/appearance.py` после `INPUT = (112, 224)`:
+
+```python
+# Признак SigLIP 2 фрагмента в пакете (поле embedding): нормированный вектор, по байту со знаком на число, base64.
+# По нему кабинет обучает модель матча (docs/superpowers/specs/2026-11-26-identity-queue-design.md).
+EMBEDDING_KIND = 'siglip2-b16-int8-v1'
+EMBEDDING_DIMS = 768
+```
+
+и в конец файла:
+
+```python
+def encode_embedding(feature: np.ndarray) -> str:
+    import base64
+
+    q = np.clip(np.rint(np.asarray(feature, np.float64) * 127), -127, 127).astype(np.int8)
+    return base64.b64encode(q.tobytes()).decode('ascii')
+
+
+def decode_embedding(text: str) -> np.ndarray:
+    import base64
+
+    v = np.frombuffer(base64.b64decode(text, validate=True), np.int8).astype(np.float64) / 127
+    return v / max(float(np.linalg.norm(v)), 1e-9)
+
+
+def siglip_embedder(models: Path | None):
+    """SigLIP 2 из models/hf без скачивания (HF_HUB_OFFLINE); весов нет — None."""
+    if models is None:
+        return None
+    cache = Path(models) / 'hf'
+    if not (cache / f'models--timm--{ENCODERS["siglip"]}').exists():
+        return None
+    import os
+
+    os.environ.setdefault('HF_HUB_OFFLINE', '1')
+    return TimmEmbedder('siglip', cache)
+```
+
+- [ ] **Step 4: Обработчик.** В `processor/job.py` заменить функцию `appearance` целиком:
+
+```python
+def appearance(video_path, tracks, venue, artifacts, track_ids, frame_size, models=None):
+    """Признаки фрагментов для разметки в кабинете: {трек: (цвет base64, SigLIP 2 base64 или None)} и предупреждение.
+
+    Цвет упорядочивает подсказки похожих фрагментов; SigLIP 2 нужен модели матча кабинета. Сборка людей по
+    внешности без человека проверку не проходит (docs/2026-11-23-people-clustering.md) — решает человек.
+    """
+    import polars as pl
+
+    from aifootball.analytics.people import mean_feature
+    from aifootball.cli import read_registration
+    from aifootball.geometry.registration import frame_homographies
+    from aifootball.perception import appearance as features
+    from aifootball.perception import person_crops
+
+    registration = read_registration(Path(artifacts), venue)
+    usable = set(frame_homographies(registration)) if registration is not None else None
+    picks = person_crops.pick_frames(
+        tracks.filter(pl.col('track_id').is_in(sorted(track_ids))), frame_size, usable, venue.overlay
+    )
+    embed = features.siglip_embedder(models)
+    out = {}
+    for tid, images in person_crops.extract_crops(Path(video_path), picks).items():
+        colour = mean_feature([features.color_feature(i) for i in images])
+        if colour is None:
+            continue
+        vector = mean_feature(embed(images)) if embed else None
+        out[tid] = (features.encode(colour), features.encode_embedding(vector) if vector is not None else None)
+    warning = None
+    if models is not None and embed is None and out:
+        warning = 'Признак SigLIP фрагментов не рассчитан: нет весов в models/hf — модель матча в кабинете недоступна'
+    return out, warning
+```
+
+В `package_result` заменить блок `looks = appearance(...)` / `for track in indexed: ...` на:
+
+```python
+    looks, look_warning = appearance(
+        video_path, tracks, venue, artifacts, playable, (source['width'], source['height']), models
+    )
+    for track in indexed:
+        if track['track_id'] in looks:
+            colour, embedding = looks[track['track_id']]
+            track['appearance'] = colour
+            if embedding:
+                track['embedding'] = embedding
+```
+
+и в сборке `warnings = (...)` добавить строку `+ ([look_warning] if look_warning else [])` после
+`+ ([events_warning] if events_warning else [])`.
+
+- [ ] **Step 5: Проверка обмена.** В `analytics/exchange.py` после `APPEARANCE_BYTES = 156`:
+
+```python
+# Байт в признаке SigLIP 2 фрагмента: perception.appearance.EMBEDDING_DIMS.
+EMBEDDING_BYTES = 768
+```
+
+после функции `appearance_ok`:
+
+```python
+def embedding_ok(value) -> bool:
+    """Признак SigLIP 2 фрагмента (perception.appearance): EMBEDDING_BYTES байт в base64; поле необязательное."""
+    if value is None:
+        return True
+    import base64
+    import binascii
+
+    try:
+        return isinstance(value, str) and len(base64.b64decode(value, validate=True)) == EMBEDDING_BYTES
+    except (binascii.Error, ValueError):
+        return False
+```
+
+и после `ensure(appearance_ok(...), 'Неверный признак внешности фрагмента')`:
+
+```python
+            ensure(embedding_ok(track.get('embedding')), 'Неверный признак SigLIP фрагмента')
+```
+
+- [ ] **Step 6: Вид версии.** В `service/analysis/schemas.py`, `TrackView`, после `appearance: str | None = None`:
+
+```python
+    # Признак SigLIP 2 для модели матча (base64, analytics.exchange.EMBEDDING_BYTES байт); у старых пакетов — нет.
+    embedding: str | None = None
+```
+
+- [ ] **Step 7: Тесты проходят, типы кабинета**
+
+Run: `.venv/bin/python -m pytest tests/test_appearance.py tests/test_analysis_exchange.py tests/test_processor_job.py tests/test_processor_resume.py tests/test_processor_ptz.py -q`
+Expected: PASS. Затем:
+
+```bash
+.venv/bin/python scripts/export_service_openapi.py --output data/service/openapi.json
+npm --prefix web run types:api
+grep -n "embedding" web/src/api/types.ts
+```
+
+- [ ] **Step 8: Commit**
+
+```bash
+.venv/bin/ruff format src/aifootball/perception/appearance.py src/aifootball/processor/job.py src/aifootball/analytics/exchange.py src/aifootball/service/analysis/schemas.py tests/test_appearance.py tests/test_analysis_exchange.py tests/test_processor_job.py
+.venv/bin/ruff check src tests
+git add src/aifootball/perception/appearance.py src/aifootball/processor/job.py src/aifootball/analytics/exchange.py src/aifootball/service/analysis/schemas.py tests/test_appearance.py tests/test_analysis_exchange.py tests/test_processor_job.py web/src/api/types.ts
+git commit -m "feat(processor): SigLIP 2 embedding of each fragment in the package"
+```
+
+---
+
+### Task 14: модель матча в кабинете
+
+**Files:**
+- Modify: `web/src/features/analysis/similar.ts` (`decodeEmbedding`, `embeds` в `lookIndex`, `meanEmbed`)
+- Create: `web/src/features/analysis/matchModel.ts`
+- Test: `web/src/features/analysis/matchModel.test.ts`
+
+- [ ] **Step 1: Падающие тесты** — `web/src/features/analysis/matchModel.test.ts`:
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { MODEL_CONFIDENCE, predict, probabilityOf, trainModel } from './matchModel';
+import { decodeEmbedding } from './similar';
+
+// Два игрока с одинаковым цветом и разным признаком SigLIP: модель матча должна их различать.
+const sample = (hot: number, noise: number) => {
+  const x = new Float64Array(10);
+  x[hot] = 1;
+  x[9] = 0.5; // «цвет» одинаковый
+  x[(hot + 3) % 8] += noise;
+  return x;
+};
+const samples = Array.from({ length: 40 }, (_, i) => ({
+  x: sample(i % 2 ? 1 : 2, (i % 5) * 0.05),
+  y: i % 2 ? 'p1' : 'p2',
+}));
+
+describe('match model', () => {
+  it('tells apart players of the same colour and is confident', () => {
+    const model = trainModel(samples);
+    expect(model?.classes).toEqual(['p1', 'p2']);
+    const r = model ? predict(model, sample(1, 0.02), ['p1', 'p2']) : null;
+    expect(r?.playerId).toBe('p1');
+    expect(r?.p).toBeGreaterThanOrEqual(MODEL_CONFIDENCE);
+  });
+
+  it('chooses only among available players', () => {
+    const model = trainModel(samples);
+    const r = model ? predict(model, sample(1, 0.02), ['p2']) : null;
+    expect(r).toEqual({ playerId: 'p2', p: 1 });
+    expect(model ? predict(model, sample(1, 0), []) : 'none').toBeNull();
+  });
+
+  it('needs at least two players and keeps learning from the previous weights', () => {
+    expect(trainModel(samples.filter((s) => s.y === 'p1'))).toBeNull();
+    const first = trainModel(samples);
+    const again = trainModel(samples, first);
+    expect(again && probabilityOf(again, sample(2, 0.02), 'p2')).toBeGreaterThan(0.9);
+  });
+
+  it('decodes a package embedding to a unit vector', () => {
+    const bytes = Array.from({ length: 768 }, (_, i) => (i === 3 ? 127 : i === 4 ? 129 : 0)); // 129 = −127
+    const v = decodeEmbedding(btoa(String.fromCharCode(...bytes)));
+    expect(v[3]).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(v[4]).toBeCloseTo(-Math.SQRT1_2, 6);
+  });
+});
+```
+
+- [ ] **Step 2: Убедиться, что падают**
+
+Run: `cd web && npx vitest run src/features/analysis/matchModel.test.ts`
+Expected: FAIL — `Failed to resolve import "./matchModel"`.
+
+- [ ] **Step 3: Признак в индексе.** В `similar.ts` после `decodeLook` добавить:
+
+```ts
+// Признак SigLIP 2 из пакета: 768 байт со знаком (−127…127) в base64, обратно в нормированный вектор.
+export function decodeEmbedding(text: string): Look {
+  const bin = atob(text);
+  const v = new Float64Array(bin.length);
+  let norm = 0;
+  for (let i = 0; i < bin.length; i++) {
+    const b = bin.charCodeAt(i);
+    v[i] = (b > 127 ? b - 256 : b) / 127;
+    norm += v[i] * v[i];
+  }
+  norm = Math.sqrt(norm) || 1;
+  return v.map((x) => x / norm);
+}
+```
+
+`lookIndex` заменить на:
+
+```ts
+export function lookIndex(run: AnalysisRun) {
+  const tracks = new Map(run.tracks.map((t) => [t.track_id, t]));
+  const looks = new Map<number, Look>();
+  const embeds = new Map<number, Look>();
+  for (const t of run.tracks) {
+    if (t.appearance) looks.set(t.track_id, decodeLook(t.appearance));
+    if (t.embedding) embeds.set(t.track_id, decodeEmbedding(t.embedding));
+  }
+  return { tracks, looks, embeds };
+}
+```
+
+а `meanLook` — на общую функцию и две обёртки:
+
+```ts
+// Средний признак фрагментов с весом по времени на площадке; без признаков — null.
+function meanOf(index: LookIndex, ids: number[], source: Map<number, Look>): Look | null {
+  let out: Look | null = null;
+  let total = 0;
+  for (const id of ids) {
+    const v = source.get(id);
+    const t = index.tracks.get(id);
+    if (!v || !t) continue;
+    const w = seconds(t);
+    if (!out) out = new Float64Array(v.length);
+    for (let i = 0; i < v.length; i++) out[i] += v[i] * w;
+    total += w;
+  }
+  if (!out || total <= 0) return null;
+  const norm = Math.sqrt(cosine(out, out)) || 1;
+  return out.map((x) => x / norm);
+}
+export const meanLook = (index: LookIndex, ids: number[]) => meanOf(index, ids, index.looks);
+export const meanEmbed = (index: LookIndex, ids: number[]) => meanOf(index, ids, index.embeds);
+```
+
+- [ ] **Step 4: Модель** — `web/src/features/analysis/matchModel.ts`:
+
+```ts
+import type { AnalysisAssignment } from '../../api/domain';
+import { type Candidate, decisionOf } from './candidates';
+import { type LookIndex, meanEmbed, meanLook } from './similar';
+
+// Модель матча: многоклассовая логистическая регрессия на признаке SigLIP 2 и цвете фрагмента по решениям этого
+// матча (стандартизация, L2 с C = 1, Adam). Замер ВШЭ Ю — JWH: при вероятности ≥ 0,9 уверенных 72–84% фрагментов
+// при точности 94–96%, у цвета — 21–28% (docs/superpowers/specs/2026-11-26-identity-queue-design.md).
+export const MODEL_CONFIDENCE = 0.9;
+const C = 1;
+const STEPS = 200;
+const WARM_STEPS = 60;
+const RATE = 0.05;
+
+export type MatchModel = { classes: string[]; w: Float64Array[]; b: Float64Array; mu: Float64Array; sd: Float64Array };
+export type Sample = { x: Float64Array; y: string };
+
+// Признак кандидата: средние SigLIP 2 и цвет его фрагментов; без любого из них — null.
+export function candidateFeature(index: LookIndex, candidate: Candidate): Float64Array | null {
+  const e = meanEmbed(index, candidate.trackIds);
+  const l = meanLook(index, candidate.trackIds);
+  if (!e || !l) return null;
+  const x = new Float64Array(e.length + l.length);
+  x.set(e);
+  x.set(l, e.length);
+  return x;
+}
+
+// Примеры для обучения: кандидаты команды с решением «игрок» среди данных игроков.
+export function modelSamples(
+  index: LookIndex,
+  candidates: Candidate[],
+  team: 'A' | 'B',
+  playerIds: string[],
+  assignments: AnalysisAssignment[],
+): Sample[] {
+  return candidates.flatMap((c) => {
+    if (c.team !== team) return [];
+    const d = decisionOf(assignments, c.trackIds);
+    const x = d.kind === 'player' && d.playerId && playerIds.includes(d.playerId) ? candidateFeature(index, c) : null;
+    return x && d.playerId ? [{ x, y: d.playerId }] : [];
+  });
+}
+
+function softmax(model: Pick<MatchModel, 'w' | 'b'>, z: Float64Array): Float64Array {
+  const logits = model.w.map((row, c) => {
+    let s = model.b[c];
+    for (let j = 0; j < z.length; j++) s += row[j] * z[j];
+    return s;
+  });
+  const top = Math.max(...logits);
+  const e = logits.map((v) => Math.exp(v - top));
+  const sum = e.reduce((a, v) => a + v, 0);
+  return Float64Array.from(e.map((v) => v / sum));
+}
+
+const standardize = (model: MatchModel, x: Float64Array) => x.map((v, j) => (v - model.mu[j]) / model.sd[j]);
+
+// Обучение; prev с теми же игроками — тёплый старт (меньше шагов). Меньше двух игроков — модели нет.
+export function trainModel(samples: Sample[], prev?: MatchModel | null): MatchModel | null {
+  const classes = [...new Set(samples.map((s) => s.y))].sort();
+  if (classes.length < 2) return null;
+  const n = samples.length;
+  const d = samples[0].x.length;
+  const k = classes.length;
+  const mu = new Float64Array(d);
+  const sd = new Float64Array(d);
+  for (const s of samples) for (let j = 0; j < d; j++) mu[j] += s.x[j] / n;
+  for (const s of samples) for (let j = 0; j < d; j++) sd[j] += (s.x[j] - mu[j]) ** 2 / n;
+  for (let j = 0; j < d; j++) sd[j] = sd[j] > 1e-12 ? Math.sqrt(sd[j]) : 1;
+  const X = samples.map((s) => s.x.map((v, j) => (v - mu[j]) / sd[j]));
+  const y = samples.map((s) => classes.indexOf(s.y));
+  const warm = !!prev && prev.classes.join('|') === classes.join('|') && prev.w[0]?.length === d;
+  const w = warm && prev ? prev.w.map((r) => Float64Array.from(r)) : classes.map(() => new Float64Array(d));
+  const b = warm && prev ? Float64Array.from(prev.b) : new Float64Array(k);
+  const mW = classes.map(() => new Float64Array(d));
+  const vW = classes.map(() => new Float64Array(d));
+  const mB = new Float64Array(k);
+  const vB = new Float64Array(k);
+  const lambda = 1 / (C * n);
+  const steps = warm ? WARM_STEPS : STEPS;
+  for (let step = 1; step <= steps; step++) {
+    const gW = classes.map(() => new Float64Array(d));
+    const gB = new Float64Array(k);
+    for (let i = 0; i < n; i++) {
+      const p = softmax({ w, b }, X[i]);
+      for (let c = 0; c < k; c++) {
+        const g = (p[c] - (y[i] === c ? 1 : 0)) / n;
+        gB[c] += g;
+        const row = gW[c];
+        const xi = X[i];
+        for (let j = 0; j < d; j++) row[j] += g * xi[j];
+      }
+    }
+    const c1 = 1 - 0.9 ** step;
+    const c2 = 1 - 0.999 ** step;
+    for (let c = 0; c < k; c++) {
+      for (let j = 0; j < d; j++) {
+        const g = gW[c][j] + lambda * w[c][j];
+        mW[c][j] = 0.9 * mW[c][j] + 0.1 * g;
+        vW[c][j] = 0.999 * vW[c][j] + 0.001 * g * g;
+        w[c][j] -= (RATE * (mW[c][j] / c1)) / (Math.sqrt(vW[c][j] / c2) + 1e-8);
+      }
+      mB[c] = 0.9 * mB[c] + 0.1 * gB[c];
+      vB[c] = 0.999 * vB[c] + 0.001 * gB[c] * gB[c];
+      b[c] -= (RATE * (mB[c] / c1)) / (Math.sqrt(vB[c] / c2) + 1e-8);
+    }
+  }
+  return { classes, w, b, mu, sd };
+}
+
+// Лучший из доступных игроков и его вероятность, нормированная по доступным; никого нет — null.
+export function predict(model: MatchModel, x: Float64Array, allowed: string[]): { playerId: string; p: number } | null {
+  const p = softmax(model, standardize(model, x));
+  const keep = model.classes.flatMap((c, i) => (allowed.includes(c) ? [i] : []));
+  if (!keep.length) return null;
+  const total = keep.reduce((s, i) => s + p[i], 0) || 1;
+  const best = keep.reduce((a, i) => (p[i] > p[a] ? i : a), keep[0]);
+  return { playerId: model.classes[best], p: p[best] / total };
+}
+
+// Вероятность одного игрока среди всех игроков модели (порядок «Похожие на …» в сетке).
+export function probabilityOf(model: MatchModel, x: Float64Array, playerId: string): number {
+  const i = model.classes.indexOf(playerId);
+  return i < 0 ? 0 : softmax(model, standardize(model, x))[i];
+}
+```
+
+- [ ] **Step 5: Тесты проходят**
+
+Run: `cd web && npx vitest run src/features/analysis/matchModel.test.ts src/features/analysis && npx tsc -b`
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd web && npx biome format --write src/features/analysis/similar.ts src/features/analysis/matchModel.ts src/features/analysis/matchModel.test.ts && cd ..
+git add web/src/features/analysis/similar.ts web/src/features/analysis/matchModel.ts web/src/features/analysis/matchModel.test.ts
+git commit -m "feat(review): a match model trained in the browser on this match's decisions"
+```
+
+---
+
+### Task 15: подсветка и «Похожие на» по модели матча
+
+**Files:**
+- Create: `web/src/features/analysis/useMatchModel.ts`
+- Modify: `web/src/features/analysis/queue.ts` (`confidentHint`), `grid.ts` (`gridOrder`),
+  `IdentityQueue.tsx`, `IdentityGrid.tsx`, `identityFixtures.ts`
+- Test: `web/src/features/analysis/queue.test.ts`, `grid.test.ts`
+
+- [ ] **Step 1: Признаки SigLIP в данных тестов.** В `identityFixtures.ts` после `const BLUE = …` добавить
+
+```ts
+// Признак SigLIP 2 из пакета: 768 байт со знаком, 127 в одной позиции.
+const emb = (hot: number) => btoa(String.fromCharCode(...Array.from({ length: 768 }, (_, i) => (i === hot ? 127 : 0))));
+```
+
+и в `wideRun` дописать признаки фрагментам (p1 и 2, 9, 10 — «первый», p3 и 8 — «второй», синие — «третий»):
+
+```ts
+export const wideRun = {
+  ...smallRun,
+  context: { teams, rosters: [p1, p2, p3, p9] },
+  tracks: [...tracks, track(8, 'A', 300, 340, RED), track(9, 'A', 400, 440, RED), track(10, 'A', 410, 450, RED)].map(
+    (t) => ({ ...t, embedding: { 1: emb(1), 2: emb(1), 8: emb(2), 9: emb(1), 10: emb(1), 3: emb(3), 4: emb(3), 5: emb(3) }[t.track_id] ?? null }),
+  ),
+} as unknown as AnalysisRun;
+```
+
+- [ ] **Step 2: Падающие тесты.** В `queue.test.ts` (импорты `MatchModel` из `./matchModel` — в начало файла):
+
+```ts
+import type { MatchModel } from './matchModel';
+
+// Модель, которая узнаёт игрока по «своей» позиции признака SigLIP (первые 768 чисел признака кандидата).
+const crafted = (classes: string[], hot: number[]): MatchModel => ({
+  classes,
+  w: hot.map((h) => Float64Array.from({ length: 768 + 156 }, (_, j) => (j === h ? 40 : 0))),
+  b: new Float64Array(classes.length),
+  mu: new Float64Array(768 + 156),
+  sd: new Float64Array(768 + 156).fill(1),
+});
+
+describe('queue with a match model', () => {
+  it('tells apart players of the same colour by the model', () => {
+    const twins = [...base, { track_id: 8, player_id: 'p3' }];
+    const players = queuePlayers(index, rosters, 'home', [], twins);
+    expect(confidentHint(index, players, cand('2'))).toBeNull();
+    expect(confidentHint(index, players, cand('2'), crafted(['p1', 'p3'], [1, 2]))).toBe('p1');
+  });
+
+  it('falls back to colour for a candidate without an embedding', () => {
+    const players = queuePlayers(index, rosters, 'home', [], base);
+    expect(confidentHint(index, players, cand('6'), crafted(['p1', 'p2'], [1, 3]))).toBeNull();
+  });
+});
+```
+
+В `grid.test.ts`:
+
+```ts
+import type { MatchModel } from './matchModel';
+
+it('orders by the model probability of the chosen player', () => {
+  const model: MatchModel = {
+    classes: ['p1', 'p2'],
+    w: [1, 3].map((h) => Float64Array.from({ length: 768 + 156 }, (_, j) => (j === h ? 40 : 0))),
+    b: new Float64Array(2),
+    mu: new Float64Array(768 + 156),
+    sd: new Float64Array(768 + 156).fill(1),
+  };
+  // Похожие на p1 по модели: 2, 9, 10 (признак «первый»), затем остальные по времени; 6 без признака — в конце.
+  expect(gridOrder(index, candidates, 'A', base, 'open', 'p1', model).slice(0, 3)).toEqual(['2', '9', '10']);
+  expect(gridOrder(index, candidates, 'A', base, 'open', 'p1', model).slice(-1)).toEqual(['6']);
+});
+```
+
+- [ ] **Step 3: Убедиться, что падают**
+
+Run: `cd web && npx vitest run src/features/analysis/queue.test.ts src/features/analysis/grid.test.ts`
+Expected: FAIL — `confidentHint` и `gridOrder` не принимают модель.
+
+- [ ] **Step 4: Подсказка очереди.** В `queue.ts` импорт и начало `confidentHint`:
+
+```ts
+import { candidateFeature, type MatchModel, MODEL_CONFIDENCE, predict } from './matchModel';
+```
+
+```ts
+export function confidentHint(
+  index: LookIndex,
+  players: QueuePlayer[],
+  candidate: Candidate,
+  model?: MatchModel | null,
+): string | null {
+  // Модель матча, если она есть и у кандидата есть признак SigLIP; иначе — отрыв по цвету.
+  const x = model ? candidateFeature(index, candidate) : null;
+  if (model && x) {
+    const free = players.filter((p) => available(index, p, candidate)).map((p) => p.id);
+    const r = predict(model, x, free);
+    return r && r.p >= MODEL_CONFIDENCE ? r.playerId : null;
+  }
+```
+
+(дальше — прежнее тело с `const look = meanLook(...)`).
+
+- [ ] **Step 5: Порядок сетки.** В `grid.ts` импорт `import { candidateFeature, type MatchModel, probabilityOf } from './matchModel';`,
+  параметр `model?: MatchModel | null` последним у `gridOrder` и замена функции `score`:
+
+```ts
+  const score = (c: Candidate) => {
+    const x = model ? candidateFeature(index, c) : null;
+    if (model && x && model.classes.includes(similarTo)) return probabilityOf(model, x, similarTo);
+    const look = meanLook(index, c.trackIds);
+    return mean && look ? cosine(mean, look) : -2;
+  };
+```
+
+- [ ] **Step 6: Обучение в паузах** — `web/src/features/analysis/useMatchModel.ts`:
+
+```ts
+import { useEffect, useRef, useState } from 'react';
+import type { AnalysisAssignment } from '../../api/domain';
+import type { Candidate } from './candidates';
+import { type MatchModel, modelSamples, trainModel } from './matchModel';
+import type { LookIndex } from './similar';
+
+const DELAY_MS = 600;
+
+// Модель матча для команды: переобучается через 0,6 с после последнего решения (тёплый старт), чтобы ввод
+// клавишами не ждал обучения; до первого обучения и без признаков SigLIP — null (подсветка по цвету).
+export function useMatchModel(
+  index: LookIndex,
+  candidates: Candidate[],
+  team: 'A' | 'B',
+  playerIds: string[],
+  assignments: AnalysisAssignment[],
+): MatchModel | null {
+  const [model, setModel] = useState<MatchModel | null>(null);
+  const prev = useRef<MatchModel | null>(null);
+  const trained = useRef('');
+  const args = useRef({ index, candidates, team, playerIds, assignments });
+  args.current = { index, candidates, team, playerIds, assignments };
+  const key = `${team}|${playerIds.join(',')}|${assignments
+    .filter((a) => a.player_id)
+    .map((a) => `${a.track_id}:${a.player_id}`)
+    .sort()
+    .join(',')}`;
+  useEffect(() => {
+    if (key === trained.current) return;
+    const timer = setTimeout(() => {
+      trained.current = key;
+      const a = args.current;
+      const next = trainModel(modelSamples(a.index, a.candidates, a.team, a.playerIds, a.assignments), prev.current);
+      prev.current = next;
+      setModel(next);
+    }, DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return model;
+}
+```
+
+- [ ] **Step 7: Экраны.** В `IdentityQueue.tsx` после `const players = queuePlayers(...)`:
+
+```tsx
+  const model = useMatchModel(index, candidates, team, players.map((p) => p.id), assignments);
+  const hint = current ? confidentHint(index, players, current, model) : null;
+```
+
+(заменив прежнюю строку `const hint = …`; импорт `import { useMatchModel } from './useMatchModel';`). В
+`IdentityGrid.tsx` после `const players = queuePlayers(...)` — та же строка `const model = useMatchModel(...)`, а в
+`refresh` вызов `gridOrder(index, candidates, t, assignments, s, sim, model)`.
+
+- [ ] **Step 8: Тесты анализа**
+
+Run: `cd web && npx vitest run src/features/analysis && npx tsc -b && npm run lint`
+Expected: PASS; новых предупреждений Biome нет.
+
+- [ ] **Step 9: Сверка с замером на JWH** (временная проверка, в Git не попадает). Выгрузить признаки и эталон в
+  JSON — `<scratchpad>/identity/export_jwh.py`:
+
+```python
+"""Признаки и эталон JWH для сверки модели кабинета с замером Python: JSON без кадров."""
+import base64, json, sys
+import numpy as np
+sys.path.insert(0, 'scripts')
+from eval_people import load_features
+run = json.load(open(sys.argv[1]))
+sig = load_features(__import__('pathlib').Path(sys.argv[2]), 'siglip')
+roster = {p['player_id']: p for p in run['context']['rosters']}
+rows = []
+for a in run['assignments']:
+    t = next(x for x in run['tracks'] if x['track_id'] == a['track_id'])
+    if a.get('player_id') and roster[a['player_id']]['side'] == 'home' and t.get('appearance') and a['track_id'] in sig:
+        q = np.clip(np.rint(sig[a['track_id']] / np.linalg.norm(sig[a['track_id']]) * 127), -127, 127).astype(np.int8)
+        rows.append({'track_id': a['track_id'], 'player': a['player_id'], 'intervals': t['intervals'],
+                     'appearance': t['appearance'], 'embedding': base64.b64encode(q.tobytes()).decode()})
+json.dump(rows, open(sys.argv[3], 'w'))
+print(len(rows))
+```
+
+```bash
+.venv/bin/python <scratchpad>/identity/export_jwh.py <scratchpad>/identity/run_review2.json data/people/jwh <scratchpad>/identity/jwh-features.json
+```
+
+и временный тест `web/src/features/analysis/zz-jwh.test.ts` (удалить после прогона):
+
+```ts
+import { readFileSync, writeFileSync } from 'node:fs';
+import { it } from 'vitest';
+import { intervalsClash } from './candidates';
+import { predict, trainModel } from './matchModel';
+import { decodeEmbedding, decodeLook } from './similar';
+
+it('jwh', () => {
+  type Row = { track_id: number; player: string; intervals: number[][]; appearance: string; embedding: string };
+  const rows: Row[] = JSON.parse(readFileSync('<scratchpad>/identity/jwh-features.json', 'utf8'));
+  const x = (r: Row) => {
+    const e = decodeEmbedding(r.embedding);
+    const l = decodeLook(r.appearance);
+    const v = new Float64Array(e.length + l.length);
+    v.set(e);
+    v.set(l, e.length);
+    return v;
+  };
+  const train = rows.filter((r) => r.intervals[0][0] < 26 * 60);
+  const test = rows.filter((r) => r.intervals[0][0] >= 26 * 60);
+  const model = trainModel(train.map((r) => ({ x: x(r), y: r.player })));
+  let right = 0, sure = 0, sureRight = 0;
+  for (const r of test) {
+    const free = [...new Set(train.map((t) => t.player))].filter(
+      (p) => !train.some((t) => t.player === p && intervalsClash(t.intervals, r.intervals)),
+    );
+    const p = model ? predict(model, x(r), free) : null;
+    if (p?.playerId === r.player) right++;
+    if (p && p.p >= 0.9) { sure++; if (p.playerId === r.player) sureRight++; }
+  }
+  writeFileSync('<scratchpad>/identity/jwh-ts.txt', `верно ${right}/${test.length}; уверенных ${sure} верно ${sureRight}`);
+});
+```
+
+Run: `cd web && npx vitest run src/features/analysis/zz-jwh.test.ts && cat <scratchpad>/identity/jwh-ts.txt && rm src/features/analysis/zz-jwh.test.ts`
+Expected: как у замера Python (1-й тайм → 2-й: верно ≈ 85%, уверенных ≈ 81% при ≈ 94%) с расхождением не больше
+4 п.п.; иначе — разобраться (шаги, скорость обучения, стандартизация) до коммита.
+
+- [ ] **Step 10: Commit**
+
+```bash
+cd web && npx biome format --write src/features/analysis/useMatchModel.ts src/features/analysis/queue.ts src/features/analysis/grid.ts src/features/analysis/IdentityQueue.tsx src/features/analysis/IdentityGrid.tsx src/features/analysis/identityFixtures.ts src/features/analysis/queue.test.ts src/features/analysis/grid.test.ts && cd ..
+git add web/src/features/analysis/useMatchModel.ts web/src/features/analysis/queue.ts web/src/features/analysis/grid.ts web/src/features/analysis/IdentityQueue.tsx web/src/features/analysis/IdentityGrid.tsx web/src/features/analysis/identityFixtures.ts web/src/features/analysis/queue.test.ts web/src/features/analysis/grid.test.ts
+git commit -m "feat(review): queue hints and grid order follow the match model"
+```
+
+---
+
+### Task 16: E2E — очередь, сетка, участие
 
 **Files:**
 - Create: `web/e2e/identity-queue.spec.ts` (подготовка матча — как в `similar-picker.spec.ts`)
@@ -2306,7 +3100,7 @@ git commit -m "test(e2e): labelling in the queue and the grid, absent players"
 
 ---
 
-### Task 14: документация
+### Task 17: документация
 
 **Files:**
 - Modify: `README.md` (пункты «Подбор похожих фрагментов» и «Подсказки для оставшихся фрагментов»)
@@ -2318,7 +3112,7 @@ git commit -m "test(e2e): labelling in the queue and the grid, absent players"
   заменить описание режима на:
 
 ```markdown
-В «Проверке» — режимы «Очередь» (по умолчанию: один фрагмент, кнопки игроков в постоянном порядке, клавиши 1–9 и 0, X — «Не игрок матча», пробел — пропустить, Backspace — назад; игроки, видные одновременно, недоступны; подсвечивается только уверенная подсказка по цвету — отрыв ≥ 0,05, на замере верна в 97%), «Сетка» (кадры класса, кисть: щелчок присваивает, повторный снимает; Ctrl/⌘ и Shift выделяют, клавиша класса — всем выделенным; плитка не перестраивается до «Обновить»), «Игроки» (переключатель «Участвовал в матче» и «Убрать» по фрагментам) и «По фрагментам». Разметка одна на матч: сохраняется сама, только в самую новую версию, новая версия забирает решения и участие ([спецификация](docs/superpowers/specs/2026-11-26-identity-queue-design.md)).
+В «Проверке» — режимы «Очередь» (по умолчанию: один фрагмент, кнопки игроков в постоянном порядке, клавиши 1–9 и 0, X — «Не игрок матча», пробел — пропустить, Backspace — назад; игроки, видные одновременно, недоступны; подсвечивается только уверенная подсказка — модель матча: SigLIP 2 и цвет, обученные в браузере на решениях этого матча, вероятность ≥ 0,9, на JWH уверенных 72–84% фрагментов при точности 94–96%; без признака SigLIP — цвет с отрывом ≥ 0,05), «Сетка» (кадры класса, кисть: щелчок присваивает, повторный снимает; Ctrl/⌘ и Shift выделяют, клавиша класса — всем выделенным; плитка не перестраивается до «Обновить»), «Игроки» (переключатель «Участвовал в матче» и «Убрать» по фрагментам) и «По фрагментам». Разметка одна на матч: сохраняется сама, только в самую новую версию, новая версия забирает решения и участие ([спецификация](docs/superpowers/specs/2026-11-26-identity-queue-design.md)).
 ```
 
 - [ ] **Step 2: docs/README.md** — строку «Подсказки игрока для оставшихся фрагментов» заменить на:
@@ -2341,7 +3135,7 @@ git commit -m "docs: identity queue, grid and one labelling per match"
 
 ---
 
-### Task 15: общая проверка
+### Task 18: общая проверка
 
 - [ ] **Step 1:** `.venv/bin/ruff check src tests scripts migrations && .venv/bin/ruff format --check src tests scripts migrations`
 - [ ] **Step 2:** `.venv/bin/python -m pytest --tb=line -q` — все тесты сервиса на тестовой базе (фоном, если дольше
@@ -2350,11 +3144,11 @@ git commit -m "docs: identity queue, grid and one labelling per match"
   (не в общую `web/dist`); в новых строках нет предупреждений Biome, кроме `role="group"` у переключателей (как во
   всех режимах).
 - [ ] **Step 4:** `git diff --check origin/main...HEAD`
-- [ ] **Step 5:** E2E из задачи 13 — 35/35, снимки 390 и 1440 px без горизонтальной прокрутки.
+- [ ] **Step 5:** E2E из задачи 16 — 35/35, снимки 390 и 1440 px без горизонтальной прокрутки.
 
 ---
 
-### Task 16: PR от `main`, PR #46, сайт
+### Task 19: PR от `main`, PR #46, сайт
 
 - [ ] **Step 1: Ветка без checkout.** PR = ветка сайта без PR #47 (он отдельный): дерево `HEAD` с отменой
   коммита `e03066f`, родитель — `origin/main`:
@@ -2372,7 +3166,7 @@ PR включает PR #45 (`drafts.ts`, `identityBase.ts`, предупрежд
 указать: «зависит от PR #45, сливать после него».
 
 - [ ] **Step 2: Проверка ветки на выгрузке** (`git archive feat/identity-queue`): `pytest` на тестовой базе, vitest,
-  `tsc -b`, сборка, E2E 35/35 — как в задачах 13 и 15.
+  `tsc -b`, сборка, E2E 35/35 — как в задачах 16 и 18.
 - [ ] **Step 3: PR** — `git push -u origin feat/identity-queue`; `gh pr create --base main` с описанием на русском
   (зачем — три проблемы пользователя, что сделано по режимам и сервису, проверка). Привязать к сессии. Не сливать.
 - [ ] **Step 4: PR #46** — закрыть с комментарием «заменён PR #N (очередь и сетка)» только после согласия
@@ -2380,3 +3174,21 @@ PR включает PR #45 (`drafts.ts`, `identityBase.ts`, предупрежд
 - [ ] **Step 5: Сайт** — только по согласию пользователя: `vite build` в `web/`, перезапуск сервера во вкладке «site
   server» той же командой. Миграция 0030 применяется к базе организатора при старте сервиса так же, как прежние
   (проверить в логе запуска), иначе — спросить пользователя перед `alembic upgrade head`.
+- [ ] **Step 6: JWH с признаком SigLIP** (после обновления сайта, с согласия пользователя; попросить его сохранить
+  разметку перед этим). Код перепаковки — копия кода второго прогона с правками PR #47 и задачи 13 (склейка и бюджет
+  миниатюр из другой рабочей копии ещё не в `main`):
+
+```bash
+S=<scratchpad>; D=/Users/timofeynikulin/AI-football/data/processing/hse-jwh-2026-11-22
+rm -rf "${S:?}/jwh/combined4" && cp -R "$S/jwh/combined3" "$S/jwh/combined4"
+git diff <коммит задачи 13>~1 <коммит задачи 13> -- src/aifootball/perception/appearance.py src/aifootball/processor/job.py src/aifootball/analytics/exchange.py > "$S/jwh/embedding.patch"
+(cd "$S/jwh/combined4" && patch -p1 < "$S/jwh/embedding.patch")
+PYTHONPATH="$S/jwh/combined4/src" .venv/bin/python -u -m aifootball.cli process-job --job "$D/job-lineup.zip" \
+  --video /Users/timofeynikulin/AI-football/data/raw/hse_futsal_456239357_jwh.mp4 --output "$D/result-embed.zip" \
+  --models "$PWD/models" --artifacts "$D/work-ball/artifacts" --artifacts-job "$D/job.zip" --halves 5:26-24:52,27:30-53:42
+PYTHONPATH="$S/jwh" .venv/bin/python "$S/jwh/cabinet_jwh.py" import "$D/result-embed.zip" run_embed
+```
+
+Expected: в пакете у фрагментов с кадрами есть `embedding`, предупреждения о весах нет; новый прогон сам забрал
+решения самой новой версии (предупреждение «Перенесено решений из прежней версии: N»). Проверить в кабинете, что
+очередь подсвечивает игроков (доля подсвеченных — порядка 70–80% неназначенных фрагментов ВШЭ Ю).
