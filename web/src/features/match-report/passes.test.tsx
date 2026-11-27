@@ -306,6 +306,10 @@ it('draws the network, filters links by the threshold and explains the selected 
   const graph = screen.getByRole('img', { name: 'Сеть передач: Север, игроков 2, связок 1' });
   expect(graph.querySelectorAll('line.network-link')).toHaveLength(1);
   expect(graph.querySelector('text.network-number')).toHaveTextContent('7');
+  // На поле у игрока с номером — только номер; без номера — фамилия под кружком. Полные имена — в списке.
+  const labels = [...graph.querySelectorAll('text.network-label')].map((t) => t.textContent);
+  expect(labels).toHaveLength(1);
+  expect(labels[0]).not.toContain(' ');
   fireEvent.change(screen.getByLabelText('Порог связки, передач'), { target: { value: '1' } });
   expect(screen.getByRole('img', { name: 'Сеть передач: Север, игроков 2, связок 2' })).toBeInTheDocument();
   fireEvent.click(within(screen.getByRole('list', { name: 'Игроки сети' })).getByRole('button', { name: /Иванов/ }));
