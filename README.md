@@ -145,12 +145,13 @@ npm --prefix web run build
 .venv/bin/python -m aifootball.service.analysis.video
 ```
 
-`ANALYSIS_VIDEO_MODELS` задаёт каталог весов (по умолчанию `models`). Для новых загрузок
-обработчик по умолчанию использует ARC-SORT + GTA-Link, с детектором игроков из профиля камеры.
-Положите в каталог файл [sports_model.pth.tar-60](https://github.com/sjc042/gta-link/tree/e4d5cc4065ceb1ec3fa9dc7478455f13a8d7f9ca/reid_checkpoints).
-Обработчик сверяет SHA-256 файла. Для явного возврата к ByteTrack укажите
-`ANALYSIS_VIDEO_TRACKER=bytetrack`. В CLI `--tracker arc-gta` требует эти веса,
-`--tracker auto` выбирает их при наличии и сообщает, если запускает ByteTrack.
+`ANALYSIS_VIDEO_MODELS` задаёт каталог весов (по умолчанию `models`). Треки строит ByteTrack.
+ARC-SORT + GTA-Link включается явно: `ANALYSIS_VIDEO_TRACKER=arc-gta` или `--tracker arc-gta` в CLI.
+Ему нужен файл [sports_model.pth.tar-60](https://github.com/sjc042/gta-link/tree/e4d5cc4065ceb1ec3fa9dc7478455f13a8d7f9ca/reid_checkpoints)
+в каталоге весов, обработчик сверяет его SHA-256. `--tracker auto` берёт ARC-SORT + GTA-Link при наличии
+весов и сообщает, если запускает ByteTrack. По умолчанию его нет: на семи эпизодах JWH и РЕХАБ (178 точек)
+он реже менял номер трека (11 смен против 17), но чаще смешивал двух игроков в одном треке (5 против 3),
+а на целом матче не проверялся. Лицензию весов (обучены на SportsMOT) нужно сверить до коммерческого использования.
 
 Для камеры зала
 `ANALYSIS_BALL_MODEL` задаёт путь к модели мяча относительно каталога весов. Максимальный размер MP4

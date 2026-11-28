@@ -670,7 +670,7 @@ def process_job(
     vlm_max_output_tokens=100_000,
     analysis_scope='unknown',
     ball_model=None,
-    tracker='auto',
+    tracker='bytetrack',
     scoreboard=None,
 ):
     from aifootball.processor.cv import run_cv

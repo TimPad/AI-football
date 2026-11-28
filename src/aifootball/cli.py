@@ -129,7 +129,7 @@ def cmd_track(args, venue) -> None:
     if video is None and meta.get('video'):
         video = Path(meta['video'])
     settings = getattr(args, 'tracker_settings', None) or select_tracker(
-        getattr(args, 'tracker', 'auto'), video, getattr(args, 'models', Path('models'))
+        getattr(args, 'tracker', 'bytetrack'), video, getattr(args, 'models', Path('models'))
     )
     if settings.fallback_reason:
         print(f'track: используется ByteTrack ({settings.fallback_reason})', file=sys.stderr)
@@ -386,7 +386,7 @@ def build_parser() -> argparse.ArgumentParser:
     job.add_argument('--video', type=Path, required=True)
     job.add_argument('--output', type=Path, required=True)
     job.add_argument('--models', type=Path, default=Path('models'))
-    job.add_argument('--tracker', choices=TRACKER_MODES, default='auto')
+    job.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     job.add_argument('--artifacts', type=Path, help='Повторно упаковать артефакты этого же задания/источника')
     job.add_argument(
         '--artifacts-job',
@@ -430,7 +430,7 @@ def build_parser() -> argparse.ArgumentParser:
     add('register', video=True)
     track = add('track', models=True)
     track.add_argument('--video', type=Path)
-    track.add_argument('--tracker', choices=TRACKER_MODES, default='auto')
+    track.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     add('project')
     add('metrics')
     add('check')
@@ -452,7 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument('--with-ball', action='store_true', help='владение и передачи (приблизительно)')
     run = add('run', video=True, models=True, seconds=True)
     run.add_argument('--redetect', action='store_true')
-    run.add_argument('--tracker', choices=TRACKER_MODES, default='auto')
+    run.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     return parser
 
 

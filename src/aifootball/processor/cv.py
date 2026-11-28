@@ -69,7 +69,7 @@ def run_cv(
     *,
     models: Path,
     ball_model: str | None = None,
-    tracker: str = 'auto',
+    tracker: str = 'bytetrack',
 ) -> Path:
     from aifootball import cli
     from aifootball.perception.detect import detect_batches, pick_device
