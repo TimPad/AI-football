@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from io import BytesIO
 from uuid import uuid4
 from zipfile import ZipFile
@@ -91,3 +92,57 @@ def test_significant_context_hash():
     context = {'pitch': {'length_m': 40, 'width_m': 20}, 'rosters': []}
     assert context_hash(context) == context_hash(dict(context))
     assert context_hash(context) != context_hash({**context, 'rosters': [{'player_id': 'p1'}]})
+
+
+def test_video_upload_queues_one_job_and_imports_result(admin_client, analytics_match, monkeypatch):
+    from test_analysis_exchange import result_zip
+
+    settings = admin_client.app.state.settings
+    monkeypatch.setattr(settings, 'analysis_video_enabled', True)
+    mid = analytics_match['id']
+    base = f'/api/v1/matches/{mid}/analysis'
+    headers = {'X-Request-ID': str(uuid4())}
+
+    def upload(video=b'\x00\x00\x00\x18ftyp synthetic recording'):
+        return admin_client.post(base + '/videos', files={'file': ('game.mp4', video, 'video/mp4')}, headers=headers)
+
+    response = upload()
+    assert response.status_code == 202, response.text
+    task = response.json()
+    assert task['status'] == 'queued'
+    assert upload().json() == task
+    assert upload(b'\x00\x00\x00\x18ftyp different recording').status_code == 409
+
+    from aifootball.service.analysis.video import cleanup_finished_videos, process_next_video
+
+    def process(job, video, output):
+        assert video.read_bytes() == b'\x00\x00\x00\x18ftyp synthetic recording'
+        with ZipFile(job) as archive:
+            contract = json.loads(archive.read('job.json'))
+        coordinates = output.parent / 'processor/artifacts/tracks.parquet'
+        coordinates.parent.mkdir(parents=True)
+        coordinates.write_bytes(b'synthetic coordinates')
+        fingerprint = sha256(video.read_bytes()).hexdigest()
+        output.write_bytes(
+            result_zip(
+                {**contract, 'id': contract['job_id']},
+                mutate=lambda m, r, t, c: m['source_video'].update(sha256=fingerprint),
+            )
+        )
+
+    assert process_next_video(admin_client.app.state.engine, settings, process)
+    status = admin_client.get(base + '/videos').json()['task']
+    assert status['status'] == 'ready', status
+    overview = admin_client.get(base).json()
+    assert len(overview['jobs']) == len(overview['runs']) == 1
+    assert overview['runs'][0]['id'] == status['run_id']
+    saved_video = admin_client.get(base + f'/runs/{status["run_id"]}/source-video')
+    assert saved_video.content == b'\x00\x00\x00\x18ftyp synthetic recording'
+    spool = settings.attachment_root / 'video-queue'
+    assert not list(spool.glob('*/recording.*'))
+    # Emulate a worker exit after committing the completed job but before unlinking its MP4.
+    leftover = spool / task['id']
+    leftover.mkdir()
+    (leftover / 'recording.mp4').write_bytes(b'incomplete cleanup')
+    cleanup_finished_videos(admin_client.app.state.engine, settings)
+    assert not leftover.exists()

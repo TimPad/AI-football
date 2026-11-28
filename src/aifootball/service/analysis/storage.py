@@ -1,4 +1,7 @@
 import os
+import re
+from functools import lru_cache
+from hashlib import file_digest
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -54,3 +57,36 @@ def read_file(root, key, filename):
             return archive.read(filename)
     except (OSError, KeyError):
         raise DomainError('not_found', 'Файл результата недоступен', status=404) from None
+
+
+def read_storyboard(root, key, track_id):
+    # Optional diagnostic assets for old imports are kept outside the immutable result ZIP.
+    cached = Path(root) / 'track-review' / key / f'{track_id}.jpg'
+    try:
+        return cached.read_bytes()
+    except FileNotFoundError:
+        try:
+            return read_file(root, key, f'thumbs/{track_id}-review.jpg')
+        except DomainError:
+            return None
+
+
+@lru_cache(maxsize=32)
+def _source_matches(path: Path, fingerprint: str, version: tuple[int, ...]) -> bool:
+    with path.open('rb') as stream:
+        return file_digest(stream, 'sha256').hexdigest() == fingerprint
+
+
+def review_video(root: Path | None, fingerprint: str) -> Path | None:
+    if root is None or not isinstance(fingerprint, str) or re.fullmatch(r'[a-f0-9]{64}', fingerprint) is None:
+        return None
+    try:
+        directory = root.resolve(strict=True)
+        path = (directory / f'{fingerprint}.mp4').resolve(strict=True)
+        if not path.is_relative_to(directory) or not path.is_file():
+            return None
+        stat = path.stat()
+        version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        return path if _source_matches(path, fingerprint, version) else None
+    except OSError:
+        return None

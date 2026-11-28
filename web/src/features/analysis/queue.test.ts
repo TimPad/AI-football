@@ -11,8 +11,8 @@ const rosters = run.context.rosters;
 const cand = (key: string) => candidates.filter((c) => c.key === key)[0];
 
 describe('identity queue', () => {
-  it('takes open candidates of the team by start time', () => {
-    expect(queueOrder(candidates, 'A', base)).toEqual(['3', '2', '6', '5', '8', '9', '10']);
+  it('takes open candidates with events first, then by duration and start time', () => {
+    expect(queueOrder(candidates, 'A', base, { 5: 2, 6: 1, 7: 5 })).toEqual(['5', '6', '2', '8', '9', '10', '3']);
   });
 
   it('lists players in a fixed order by shirt number, without the absent ones', () => {
@@ -62,5 +62,12 @@ describe('queue with a match model', () => {
   it('falls back to colour for a candidate without an embedding', () => {
     const players = queuePlayers(index, rosters, 'home', [], base);
     expect(confidentHint(index, players, cand('6'), crafted(['p1', 'p2'], [1, 3]))).toBeNull();
+  });
+
+  it('does not mark a weak match confident by excluding the overlapping player', () => {
+    const players = queuePlayers(index, rosters, 'home', [], base);
+    const model = crafted(['p1', 'p2'], [3, 3]);
+    expect(available(index, players.find((p) => p.id === 'p1')!, cand('3'))).toBe(false);
+    expect(confidentHint(index, players, cand('3'), model)).toBeNull();
   });
 });

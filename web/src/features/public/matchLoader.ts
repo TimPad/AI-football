@@ -16,7 +16,7 @@ export const SECTION_SOURCES: Record<string, Source[]> = {
   overview: ['protocol', 'cv', 'ratings', 'actions'],
   events: ['protocol', 'cv'],
   players: ['protocol', 'cv', 'ratings', 'points'],
-  stats: ['protocol', 'cv', 'ratings', 'actions'],
+  stats: ['protocol', 'cv', 'ratings', 'actions', 'points'],
   video: ['protocol', 'cv'],
 };
 

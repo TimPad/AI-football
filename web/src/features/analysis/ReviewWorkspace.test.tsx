@@ -65,6 +65,10 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
 });
+function openTrackBrowser() {
+  fireEvent.click(screen.getByRole('button', { name: 'Все инструменты разметки' }));
+  fireEvent.click(screen.getByRole('button', { name: /По фрагментам/ }));
+}
 
 describe('identity review queue', () => {
   it('saves hidden assignments after filtering and paging', async () => {
@@ -74,6 +78,7 @@ describe('identity review queue', () => {
         <IdentityReview run={runA} actorId="admin" editable onSave={save} />
       </MemoryRouter>,
     );
+    openTrackBrowser();
     expect(screen.getByLabelText('Фильтр треков')).toHaveValue('unassigned');
     fireEvent.change(screen.getByLabelText('Игрок фрагмента 1'), { target: { value: 'p7' } });
     fireEvent.change(screen.getByLabelText('Фильтр треков'), { target: { value: 'all' } });
@@ -96,6 +101,7 @@ describe('identity review queue', () => {
         <IdentityReview run={runA} actorId="admin" editable onSave={save} />
       </MemoryRouter>,
     );
+    openTrackBrowser();
     fireEvent.change(screen.getByLabelText('Игрок фрагмента 1'), { target: { value: 'p7' } });
     expect(screen.getAllByText('Кадр недоступен').length).toBeGreaterThan(0);
     first.unmount();
@@ -104,6 +110,7 @@ describe('identity review queue', () => {
         <IdentityReview run={runB} actorId="admin" editable onSave={save} />
       </MemoryRouter>,
     );
+    openTrackBrowser();
     expect(screen.getByLabelText('Игрок фрагмента 1')).toHaveValue('');
     second.unmount();
     render(
@@ -111,6 +118,7 @@ describe('identity review queue', () => {
         <IdentityReview run={runA} actorId="admin" editable onSave={save} />
       </MemoryRouter>,
     );
+    openTrackBrowser();
     fireEvent.change(screen.getByLabelText('Фильтр треков'), { target: { value: 'assigned' } });
     fireEvent.click(
       within(screen.getByRole('navigation', { name: 'Очередь треков' })).getByRole('button', { name: /Трек 1/ }),
@@ -124,6 +132,7 @@ describe('identity review queue', () => {
           run={runB}
           actorId="admin"
           editable
+          view={{ item: 1, page: 1 }}
           onSave={vi.fn()}
           suggestions={[
             {
@@ -197,8 +206,9 @@ describe('review workspace URL', () => {
     releaseA(runA);
     await new Promise((r) => setTimeout(r, 10));
     expect(screen.queryByText(/фрагментов: 51/)).toBeNull();
+    openTrackBrowser();
     fireEvent.change(screen.getByLabelText('Игрок фрагмента 1'), { target: { value: 'p7' } });
-    expect(screen.getByRole('button', { name: 'Подтвердить аналитику' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Сохранить разметку игроков' })).toBeDisabled();
     fireEvent.click(
       within(screen.getByRole('navigation', { name: 'Очередь треков' })).getByRole('button', { name: /Трек 2/ }),
     );
@@ -235,6 +245,7 @@ describe('identity draft over a changed server version', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Показать версию сервера' }));
     expect(stale()).toBeNull();
     expect(localStorage.getItem(key)).toBeNull();
+    openTrackBrowser();
     fireEvent.change(screen.getByLabelText('Фильтр треков'), { target: { value: 'assigned' } });
     fireEvent.click(
       within(screen.getByRole('navigation', { name: 'Очередь треков' })).getByRole('button', { name: /Трек 30/ }),
@@ -258,6 +269,7 @@ describe('identity draft over a changed server version', () => {
 
   it('stays quiet for a fresh draft and its own save, but notices a save made elsewhere', () => {
     const page = render(view(runB));
+    openTrackBrowser();
     fireEvent.change(screen.getByLabelText('Игрок фрагмента 1'), { target: { value: 'p7' } });
     expect(stale()).toBeNull();
     // Своё сохранение: сервер уже вернул записанное, а черновик ещё не отмечен сохранённым.

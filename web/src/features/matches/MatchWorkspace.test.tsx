@@ -139,8 +139,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 // Матч перечитывается при смене задачи: ссылку дожидаемся, а не ищем сразу.
-const go = async (user: ReturnType<typeof userEvent.setup>, name: string) =>
-  user.click(await screen.findByRole('link', { name }));
+const go = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  if (!['Протокол', 'Видео и статистика'].includes(name)) {
+    const summary = await screen.findByText('Другие настройки матча', { exact: true });
+    if (!summary.closest('details')?.open) await user.click(summary);
+  }
+  await user.click(await screen.findByRole('link', { name }));
+};
 
 describe('match workspace', () => {
   it('keeps at most one protocol queue and none in read-only tasks', async () => {
@@ -148,13 +153,13 @@ describe('match workspace', () => {
     show('?tab=history');
     expect(await screen.findByText('Все изменения сохранены')).toBeInTheDocument();
     expect(owners.active).toBe(1);
-    // Шаги раздела видны, когда он открыт: «Протокол» → «Состав».
-    expect(screen.queryByRole('link', { name: 'Состав' })).toBeNull();
+    // Старые задачи доступны из раскрывающихся настроек.
+    expect(screen.getByText('Другие настройки матча').closest('details')).not.toHaveAttribute('open');
     await go(user, 'Протокол');
     await go(user, 'Состав');
     expect(await screen.findByText('форма состава')).toBeInTheDocument();
     expect(owners.mounts).toBe(1);
-    await go(user, 'Публикация');
+    await go(user, 'Публикация и версии');
     expect(await screen.findByText('разрешение статистики')).toBeInTheDocument();
     expect(owners.active).toBe(0);
     await go(user, 'Предпросмотр');
@@ -170,10 +175,10 @@ describe('match workspace', () => {
   it('hides Admin+ tasks from an ordinary admin without requesting them', async () => {
     owners.analytics = false;
     show('?tab=participation');
-    expect(await screen.findByRole('heading', { name: 'Подготовка' })).toBeInTheDocument();
-    await waitFor(() => expect(new URLSearchParams(search).get('tab')).toBe('overview'));
+    expect(await screen.findByRole('heading', { name: 'Голы, ассисты и другие события' })).toBeInTheDocument();
+    await waitFor(() => expect(new URLSearchParams(search).get('tab')).toBe('protocol'));
     // У обычного администратора в «Видео» один шаг — строки шагов нет.
-    await userEvent.setup().click(screen.getByRole('link', { name: 'Видео' }));
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Видео и статистика' }));
     expect(await screen.findByText('проверка записи обычная')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Проверка' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Участие' })).toBeNull();
@@ -186,7 +191,7 @@ describe('match workspace', () => {
     await waitFor(() => expect(new URLSearchParams(search).get('tab')).toBe('review'));
   });
   it('shows readiness with fix links; missing camera does not block the protocol', async () => {
-    show('');
+    show('?tab=overview');
     expect(await screen.findByText(/Не выбрана — нужна только для видеоанализа/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Выбрать камеру' })).toHaveAttribute('href', '/matches/' + M + '?tab=info');
     expect(screen.getByRole('link', { name: 'Отметить состав' })).toHaveAttribute(
@@ -197,6 +202,13 @@ describe('match workspace', () => {
     const next = screen.getByRole('region', { name: 'Следующий шаг' });
     expect(next).toHaveTextContent('Отметьте состав');
     expect(screen.getByRole('link', { name: /К составу/ })).toHaveAttribute('href', '/matches/' + M + '?tab=lineup');
+  });
+  it('opens the goal editor directly with two primary sections', async () => {
+    show('');
+    expect(await screen.findByRole('heading', { name: 'Голы, ассисты и другие события' })).toBeVisible();
+    const nav = screen.getByRole('navigation', { name: 'Задачи матча' });
+    expect(nav.querySelectorAll('a')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Сохранить и опубликовать' })).toBeDisabled();
   });
   it('records only the result in «Только итог» and keeps the mode', async () => {
     const user = userEvent.setup();

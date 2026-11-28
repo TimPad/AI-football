@@ -117,6 +117,8 @@ def test_valid_result_and_content_hash_ignore_zip_timestamps():
         lambda m, r, t, c: r['periods'][0]['players'][0].update(heatmap_s=[[1]]),
         lambda m, r, t, c: t['tracks'][0].update(intervals=[[0, 999]]),
         lambda m, r, t, c: t['tracks'].append(copy.deepcopy(t['tracks'][0])),
+        lambda m, r, t, c: t.update(manual_splits=[]),
+        lambda m, r, t, c: t['tracks'][0].update(split_from=100),
         lambda m, r, t, c: r['periods'][0]['players'][0].update(track_id=999),
         lambda m, r, t, c: m.update(primary_period_key='missing'),
     ],

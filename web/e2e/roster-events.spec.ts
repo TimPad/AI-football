@@ -43,7 +43,6 @@ test('roster, assists, second yellow and editing a penalty episode', async ({ pa
   await page.getByRole('button', { name: 'Гол', exact: true }).click();
   await page.getByLabel('Автор гола', { exact: true }).selectOption({ label: `7 · ${players[0]}` });
   await page.getByLabel('Голевая передача', { exact: true }).selectOption({ label: `8 · ${players[1]}` });
-  await page.getByLabel('Сведения об ассисте известны (пусто = без ассиста)').check();
   await page.getByRole('button', { name: 'Добавить событие', exact: true }).click();
   await expect(page.locator('.journal')).toContainText(players[0]);
   for (const card of ['yellow', 'second_yellow']) {

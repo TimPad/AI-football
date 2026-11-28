@@ -96,6 +96,7 @@ it('never auto-selects a suggested player and hides a stale side hint', () => {
         actorId="actor"
         editable
         onSave={vi.fn()}
+        view={{ item: 1, page: 1 }}
         suggestions={[
           {
             track_id: 1,
@@ -220,7 +221,7 @@ it('ordinary admin never requests closed understanding even for a v2 report', as
       <VideoAnalysisTab matchId="match" actorId="actor" canManage={false} />
     </MemoryRouter>,
   );
-  await screen.findByText('На проверке');
+  await screen.findByText('Проверьте игроков');
   expect(vi.mocked(api).mock.calls.some(([p]) => String(p).endsWith('/understanding'))).toBe(false);
 });
 it('filters episodes by the current decision without inventing readiness', () => {

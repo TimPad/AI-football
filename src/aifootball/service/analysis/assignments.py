@@ -3,7 +3,7 @@ from collections import defaultdict
 from sqlalchemy import delete, select
 
 from aifootball.analytics.track_groups import IDENTITY_HANDOFF_S
-from aifootball.service.analysis.aggregation import aggregate_player, period_fragments
+from aifootball.service.analysis.aggregation import assigned_metrics, movement_inputs
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisRun, PlayerMatchMetric
 from aifootball.service.errors import DomainError
 
@@ -69,7 +69,30 @@ def set_assignments(db, run, job, data):
     run.absent_players = sorted(absent)
 
 
-def create_metrics(db, run, job):
+def has_identity_overlap(intervals):
+    """Check the shared time, including when an interval sits inside a longer one."""
+    previous_end = -1
+    for start, end in sorted(intervals):
+        if min(previous_end, end) > start + IDENTITY_HANDOFF_S:
+            return True
+        previous_end = max(previous_end, end)
+    return False
+
+
+def check_split_assignments(run, parts, assignments):
+    tracks = {track['track_id']: track['intervals'] for track in run.tracks['tracks']}
+    for part in parts:
+        for item in assignments:
+            if item.player_id != part.player_id or item.track_id == part.track_id:
+                continue
+            if has_identity_overlap([*tracks[part.track_id], *tracks[item.track_id]]):
+                raise DomainError(
+                    'overlapping_identity',
+                    f'Выбранный игрок уже назначен треку {item.track_id} в это время. Уточните игрока или время разреза.',
+                )
+
+
+def create_metrics(db, run, job, attachment_root=None):
     if not run.checks['passed'] or run.checks['critical_errors']:
         raise DomainError(
             'analysis_quality', 'Критические проверки качества не пройдены. Исправьте источник и пересчитайте.'
@@ -81,25 +104,18 @@ def create_metrics(db, run, job):
         raise DomainError('identity_required', 'Подтвердите хотя бы одного игрока состава')
     tracks = {t['track_id']: t for t in run.tracks['tracks']}
     roster = {p['player_id']: p for p in job.context['rosters']}
-    primary = next(p for p in run.report['periods'] if p['key'] == run.manifest['primary_period_key'])
-    metrics = period_fragments(primary, run.report['pitch'])
+    metrics, split_time, _ = movement_inputs(run, job, attachment_root, {a.track_id for a in assigned})
     by_player = defaultdict(list)
     for assignment in assigned:
         by_player[assignment.player_id].append(assignment.track_id)
     rows = []
     for player_id, ids in by_player.items():
-        observed = sorted((start, end, tid) for tid in ids for start, end in tracks[tid]['intervals'])
-        previous_end = -1
-        for start, end, tid in observed:
-            # Передача игрока между треками даёт короткий дубль — до IDENTITY_HANDOFF_S это один человек.
-            if start < previous_end - IDENTITY_HANDOFF_S:
-                raise DomainError(
-                    'overlapping_identity',
-                    'Одному игроку назначены пересекающиеся фрагменты. Исключите дубль или пересчитайте трек.',
-                )
-            previous_end = max(previous_end, end)
-        values = aggregate_player([metrics.get(tid, {}) for tid in ids])
-        values['missing_track_ids'] = [tid for tid in ids if tid not in metrics]
+        if has_identity_overlap(span for tid in ids for span in tracks[tid]['intervals']):
+            raise DomainError(
+                'overlapping_identity',
+                'Треки одного игрока пересекаются больше чем на 3 с. Если это дубль, оставьте более полный трек.',
+            )
+        values = assigned_metrics(ids, metrics, split_time)
         person = roster[str(player_id)]
         rows.append(
             PlayerMatchMetric(

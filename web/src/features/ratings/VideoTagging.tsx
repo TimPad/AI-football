@@ -54,8 +54,19 @@ const newId = () => crypto.randomUUID();
 // Разметка ударов и защиты по видео: запись открывается с компьютера (на сервер не уходит), отметка ставится
 // кнопкой или клавишей в текущий момент записи. Закладки — голы по табло, повторы трансляции и удары,
 // найденные обработчиком (находится треть ударов, верны две трети), — помогают не смотреть матч подряд.
-export function VideoTagging({ match, actorId, onSaved }: { match: Match; actorId: string; onSaved?: () => void }) {
-  const state = useLoad(() => api<Actions>(`/matches/${match.id}/performance-actions`), match.id);
+export function VideoTagging({
+  match,
+  actorId,
+  selectedRunId,
+  onSaved,
+}: {
+  match: Match;
+  actorId: string;
+  selectedRunId?: string;
+  onSaved?: () => void;
+}) {
+  const suffix = selectedRunId ? `?run_id=${encodeURIComponent(selectedRunId)}` : '';
+  const state = useLoad(() => api<Actions>(`/matches/${match.id}/performance-actions${suffix}`), match.id + suffix);
   const doc = state.data?.current?.document;
   const runId = doc?.clock_basis === 'video' ? (doc.source_analysis_run_id ?? null) : null;
   const moments = useLoad(
@@ -63,12 +74,13 @@ export function VideoTagging({ match, actorId, onSaved }: { match: Match; actorI
     runId ?? '',
   );
   if (!state.data) return <Loading error={state.error} retry={state.reload} />;
-  if (!runId) return null;
+  if (!runId) return selectedRunId ? <p className="muted">У этой версии нет действий для правки по видео.</p> : null;
   if (!moments.data) return <Loading error={moments.error} retry={moments.reload} />;
   return (
     <TaggingForm
       key={state.data.revision}
       value={state.data}
+      selectedRunId={selectedRunId}
       moments={moments.data}
       match={match}
       actorId={actorId}
@@ -83,29 +95,29 @@ export function VideoTagging({ match, actorId, onSaved }: { match: Match; actorI
 function TaggingForm({
   value,
   moments,
+  selectedRunId,
   match,
   actorId,
   onSaved,
 }: {
   value: Actions;
   moments: Moments;
+  selectedRunId?: string;
   match: Match;
   actorId: string;
   onSaved: () => void;
 }) {
   const current = value.current!;
+  const scope = selectedRunId ? `${value.match_id}:${selectedRunId}` : value.match_id;
   const draft = useDraft<Draft>(
-    `aifootball:video-tagging:${actorId}:${value.match_id}`,
+    `aifootball:video-tagging:${actorId}:${scope}`,
     { revision: value.revision, tags: tagsFromDoc(current.document), complete: false },
     validDraft,
   );
-  const command = useRatingCommand<ActionsVersion>(
-    `aifootball:video-tagging-command:${actorId}:${value.match_id}`,
-    () => {
-      draft.clear();
-      onSaved();
-    },
-  );
+  const command = useRatingCommand<ActionsVersion>(`aifootball:video-tagging-command:${actorId}:${scope}`, () => {
+    draft.clear();
+    onSaved();
+  });
   const [selected, setSelected] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const [pushing, setPushing] = useState<string | null>(null);
@@ -221,6 +233,14 @@ function TaggingForm({
       label: `Удар? по видео${s.on_target ? ', в створ' : ''} · ${team(s.side)}`,
       side: s.side,
       done: near(s.t_s - 4, s.t_s + 4, (k) => SHOT_TAGS.has(k)),
+    })),
+    ...(moments.interceptions ?? []).map((s, i) => ({
+      key: `interception:${i}`,
+      at: s.t_s,
+      seek: s.t_s - 2,
+      label: `Возможный перехват · ${team(s.side)} · ${videoClock(s.t_s * 1000)}`,
+      side: s.side,
+      done: tags.some((t) => t.kind === 'interception' && t.side === s.side && Math.abs(t.ms - s.t_s * 1000) <= 2000),
     })),
   ].sort((a, b) => a.at - b.at);
   const counts = (side: Side, kinds: TagKind[]) => tags.filter((t) => t.side === side && kinds.includes(t.kind)).length;

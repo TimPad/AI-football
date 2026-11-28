@@ -124,6 +124,7 @@ test('two captains confirm their own players, then Admin+ technically confirms a
   );
   await page.goto(`/matches/${match.id}`);
   await matchTask(page, 'Проверка').click();
+  await page.getByText('Эпизоды и проверка командами', { exact: true }).click();
   await page.getByRole('button', { name: `Выдать проверку ${teams[0].name}`, exact: true }).click();
   await expect(page.getByText('У капитана', { exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: `Выдать проверку ${teams[1].name}`, exact: true }).click();
@@ -183,14 +184,13 @@ test('two captains confirm their own players, then Admin+ technically confirms a
     await caps[0].screenshot({ path: `test-results/captain-identity-${width}.png`, fullPage: true });
   }
   await page.reload();
+  await page.getByText('Эпизоды и проверка командами', { exact: true }).click();
   await expect(page.getByText('Игроки обеих команд подтверждены', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Подтвердить аналитику', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Подтверждённый отчёт', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить разметку игроков', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Результат обработки', exact: true })).toBeVisible();
   expect((await guest.request.get(`/api/v1/public/matches/${match.id}/analysis`)).status()).toBe(404);
-  await page.getByRole('button', { name: 'Опубликовать аналитику', exact: true }).click();
-  await expect(page.getByLabel('Версия отчёта', { exact: true }).locator('option:checked')).toContainText(
-    'опубликован',
-  );
+  await page.getByRole('button', { name: 'Опубликовать статистику', exact: true }).click();
+  await expect(page.getByText('Аналитика на сайте', { exact: true })).toBeVisible();
   expect((await guest.request.get(`/api/v1/public/matches/${match.id}/analysis`)).status()).toBe(200);
   const published = await call(base, undefined, 'GET');
   const review = await call(base + '/reviews', {

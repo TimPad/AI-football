@@ -1,28 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 
-// Задачи матча: четыре раздела, шаги раздела видны, когда он открыт. task открывает раздел шага, если нужно.
-const SECTION: Record<string, string> = {
-  Сведения: 'Протокол',
-  Состав: 'Протокол',
-  События: 'Протокол',
-  Проверка: 'Видео',
-  Участие: 'Видео',
-  Действия: 'Видео',
-  Опубликовать: 'Публикация',
-  Предпросмотр: 'Публикация',
-};
+// Основные задачи в навигации, расширенные — в настройках матча.
+const TASK_LABEL: Record<string, string> = { Проверка: 'Видео и статистика', Публикация: 'Публикация и версии' };
 export const task = (page: Page, name: string) => {
-  const nav = page.getByRole('navigation', { name: 'Задачи матча' });
-  const link = nav.getByRole('link', { name, exact: true });
+  const link = page.getByRole('link', { name: TASK_LABEL[name] ?? name, exact: true });
   return {
     link,
     click: async () => {
-      if (SECTION[name] && !(await link.isVisible())) {
-        const section = nav.getByRole('link', { name: SECTION[name], exact: true });
-        await section.click();
-        // Раздел открыт: подчёркнут сам (один шаг — строки шагов нет) или показывает свои шаги.
-        await expect(section.and(page.locator('[aria-current],.open'))).toBeVisible();
-        if (!(await link.count())) return;
+      if (!(await link.isVisible()) && !['Протокол', 'Проверка'].includes(name)) {
+        await page.getByText('Другие настройки матча', { exact: true }).click();
       }
       await link.click();
     },
@@ -111,7 +97,16 @@ export async function totals(page: Page, home: number, away: number) {
 }
 
 // Проверка записи: трек выбирается в очереди, игрок назначается в инспекторе.
+export async function openTrackBrowser(page: Page) {
+  if (await page.getByRole('navigation', { name: 'Очередь треков' }).isVisible()) return;
+  const tools = page.getByRole('button', { name: 'Все инструменты разметки' });
+  await expect(tools).toBeVisible();
+  if ((await tools.getAttribute('aria-expanded')) !== 'true') await tools.click();
+  await page.getByRole('button', { name: /По фрагментам/ }).click();
+}
+
 export async function assignTrack(page: Page, id: number, player: string) {
+  await openTrackBrowser(page);
   await page
     .getByRole('navigation', { name: 'Очередь треков' })
     .getByRole('button', { name: new RegExp(`Трек ${id}(?!\\d)`) })

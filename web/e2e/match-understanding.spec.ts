@@ -16,6 +16,7 @@ test('private episode review, safe retry, confirmation and a new review version'
   await login('e2e-analyst');
   await page.goto(`/matches/${data.match_id}`);
   await task(page, 'Проверка').click();
+  await page.getByText('Эпизоды и проверка командами', { exact: true }).click();
   await page.getByRole('button', { name: 'Эпизоды', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Эпизоды матча', exact: true })).toBeVisible();
   await expect(page.getByText('Полнота записи не установлена', { exact: true })).toBeVisible();
@@ -23,7 +24,7 @@ test('private episode review, safe retry, confirmation and a new review version'
   const image = page.getByAltText(/Кадр.*00:01/);
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Личности', exact: true }).click();
+  await page.getByRole('button', { name: 'К проверке игроков', exact: true }).click();
   await assignTrack(page, 1, data.home_player_id);
   await assignTrack(page, 2, data.home_player_id);
   await assignTrack(page, 3, data.away_player_id);
@@ -65,11 +66,14 @@ test('private episode review, safe retry, confirmation and a new review version'
   await page.getByRole('button', { name: 'Принять эпизод e1' }).click();
   await page.getByRole('button', { name: 'Сохранить решение', exact: true }).click();
   await expect(page.getByText('Принят', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Подтвердить аналитику', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Подтверждённый отчёт', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить разметку игроков', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Результат обработки', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Исправить эпизод e1' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Новая проверка игроков' }).click();
-  await expect(page.getByRole('heading', { name: 'На проверке', exact: true })).toBeVisible();
+  await page.getByText('Исправить данные', { exact: true }).click();
+  await page.getByRole('button', { name: 'Исправить игроков' }).click();
+  await expect(page.getByRole('heading', { name: 'Проверьте игроков', exact: true })).toBeVisible();
+  await page.getByText('Эпизоды и проверка командами', { exact: true }).click();
+  await page.getByRole('button', { name: 'Эпизоды', exact: true }).click();
   await expect(page.getByText('Принят', { exact: true })).toBeVisible();
   const guest = await browser.newContext();
   const r = await guest.request.get(

@@ -13,15 +13,10 @@ test('result-only protocol, independent publication and guest path through the m
   await page.getByLabel('Счёт гостей', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Сохранить итоги', exact: true }).click();
   await expect(page.getByText(/Все изменения сохранены/)).toBeVisible();
-  await page.getByRole('button', { name: 'Завершить матч', exact: true }).click();
   await page.getByLabel('Подтверждаю протокол с указанными пропусками').check();
-  await page.getByRole('button', { name: 'Подтвердить протокол', exact: true }).click();
+  await page.getByRole('button', { name: 'Завершить и опубликовать', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Протокол на сайте' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Открыть для исправления' })).toBeVisible();
-  await task(page, 'Публикация').click();
-  await expect(page.getByRole('heading', { name: 'Сейчас видит зритель' })).toBeVisible();
-  await expect(page.locator('.guest-sources')).toContainText('не опубликован');
-  await page.getByRole('button', { name: 'Опубликовать протокол', exact: true }).click();
-  await expect(page.locator('.guest-sources')).toContainText('версия 1');
   const guest = await browser.newContext();
   const viewer = await guest.newPage();
   const api: string[] = [];

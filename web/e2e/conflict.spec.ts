@@ -15,6 +15,8 @@ test('two sessions conflict rather than silently overwrite notes', async ({ page
     await gate;
     await route.continue();
   });
+  await second.getByText('Примечания и документы', { exact: true }).click();
+  await page.getByText('Примечания и документы', { exact: true }).click();
   await second.getByLabel('Внутренние заметки').fill('Второе окно');
   await second.waitForRequest((r) => r.url().endsWith('/commands'));
   await page.getByLabel('Внутренние заметки').fill('Первое окно');

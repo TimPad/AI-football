@@ -4,6 +4,7 @@ import type {
   AnalysisOverview,
   AnalysisRun,
   Match,
+  MatchPoints,
   MatchRatingsView,
   PublicMatch,
   PublicProtocol,
@@ -17,7 +18,7 @@ import { MatchReport } from '../match-report/MatchReport';
 import type { PlayerSelection, ReportModel, Resource } from '../match-report/model';
 import { MatchRatings } from '../ratings/MatchRating';
 
-type Sources = Pick<ReportModel, 'protocol' | 'cv' | 'ratings' | 'actions'>;
+type Sources = Pick<ReportModel, 'protocol' | 'cv' | 'ratings' | 'actions' | 'points'>;
 const SECTIONS = [
   { id: 'overview', label: 'Обзор' },
   { id: 'events', label: 'События' },
@@ -71,20 +72,24 @@ export function MatchReportTab({
   match: m,
   tournament,
   analytics,
+  run,
 }: {
   match: Match;
   tournament: Tournament | null;
   analytics: boolean;
+  run?: AnalysisRun;
 }) {
   const [sources, setSources] = useState<Sources>({
     protocol: { status: 'loading' },
     cv: { status: 'loading' },
     ratings: { status: 'loading' },
     actions: { status: 'loading' },
+    points: { status: 'loading' },
   });
   const [publicId, setPublicId] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
-  const [section, setSection] = useState('overview');
+  const [selectedSection, setSection] = useState('overview');
+  const section = run ? 'stats' : selectedSection;
   const [group, setGroup] = useState<StatGroup | null>(null);
   const [selection, setSelection] = useState<PlayerSelection | null>(null);
   const [period, setPeriod] = useState('all');
@@ -97,9 +102,10 @@ export function MatchReportTab({
         ? await api<PublicMatch>(`/public/matches/${m.id}`, { signal }).catch(() => null)
         : null;
       const pid = header?.public_protocol_id ?? null;
-      const [protocol, cv, ratings, actions] = await Promise.all([
+      const [protocol, cv, ratings, actions, points] = await Promise.all([
         load(async () => (pid ? api<PublicProtocol>(`/public/protocols/${pid}`, { signal }) : null)),
         load(async () => {
+          if (run) return publicAnalysisFromRun(run);
           const o = await api<AnalysisOverview>(`/matches/${m.id}/analysis`, { signal });
           const rid = o.active_run_id ?? o.published_run_id;
           return rid
@@ -114,16 +120,23 @@ export function MatchReportTab({
           : Promise.resolve({ status: 'absent' } as Resource<MatchRatingsView>),
         // Действия — закрытые данные Админ+: последняя подтверждённая версия кабинета.
         analytics
-          ? load(() => api<TeamActionStats>(`/matches/${m.id}/action-stats?period=${actionsPeriod}`, { signal }))
+          ? load(() => {
+              const query = new URLSearchParams({ period: actionsPeriod });
+              if (run) query.set('run_id', run.id);
+              return api<TeamActionStats>(`/matches/${m.id}/action-stats?${query}`, { signal });
+            })
           : Promise.resolve({ status: 'absent' } as Resource<TeamActionStats>),
+        analytics && run
+          ? load(() => api<MatchPoints>(`/matches/${m.id}/match-rating?run_id=${run.id}`, { signal }))
+          : Promise.resolve({ status: 'absent' } as Resource<MatchPoints>),
       ]);
       if (!signal.aborted) {
         setPublicId(pid);
-        setSources({ protocol, cv, ratings, actions });
+        setSources({ protocol, cv, ratings, actions, points });
       }
     })();
     return () => controller.abort();
-  }, [m.id, m.published_version_id, analytics, tick, actionsPeriod]);
+  }, [m.id, m.published_version_id, analytics, tick, actionsPeriod, run]);
   const model: ReportModel = {
     ...sources,
     context: {
@@ -137,23 +150,28 @@ export function MatchReportTab({
   };
   return (
     <div className="report-tab">
-      <SourceStatus
-        label="Отчёт в кабинете"
-        detail="Протокол — опубликованная версия; видеоанализ — активная версия кабинета; оценки — последний частный срез. Гости видят только опубликованное."
-      />
-      <div className="report-sections" role="group" aria-label="Раздел отчёта">
-        {SECTIONS.map((s) => (
-          <button key={s.id} aria-pressed={section === s.id} onClick={() => setSection(s.id)}>
-            {s.label}
-          </button>
-        ))}
-      </div>
+      {!run && (
+        <>
+          <SourceStatus
+            label="Отчёт в кабинете"
+            detail="Протокол — опубликованная версия; видеоанализ — активная версия кабинета; оценки — последний частный срез. Гости видят только опубликованное."
+          />
+          <div className="report-sections" role="group" aria-label="Раздел отчёта">
+            {SECTIONS.map((s) => (
+              <button key={s.id} aria-pressed={section === s.id} onClick={() => setSection(s.id)}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <MatchReport
         audience="cabinet"
         match={publicShapeOf(m, tournament, publicId)}
         model={model}
         section={section}
         group={group}
+        showAll={!!run}
         selection={selection}
         onSelect={setSelection}
         onClose={() => setSelection(null)}
@@ -163,7 +181,7 @@ export function MatchReportTab({
         onCurrentEdition={() => undefined}
         historyHref={(pid) => `/players/${pid}/analysis?tournament_id=${m.tournament_id}`}
       />
-      {analytics && <MatchRatings matchId={m.id} refresh={tick} />}
+      {analytics && !run && <MatchRatings matchId={m.id} refresh={tick} />}
     </div>
   );
 }

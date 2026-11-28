@@ -19,7 +19,7 @@ BOX_BGR = (0, 230, 255)
 
 
 def grab_images(video: Path, requests: dict[str, dict]) -> dict[str, str]:
-    """requests: ключ -> {kind: thumb|still, frame_id, ts, box: [x1, y1, x2, y2] | None}. Нечитаемые кадры пропускаются.
+    """requests: ключ -> {kind: thumb|still|review, ts, box: [x1, y1, x2, y2] | None}. Нечитаемые кадры пропускаются.
 
     Кадр ищется по метке времени ts: номер кадра на записи с плавающим шагом указывает на другой момент.
     """
@@ -29,7 +29,13 @@ def grab_images(video: Path, requests: dict[str, dict]) -> dict[str, str]:
             frame = reader.read(req['ts'])
             if frame is None:
                 continue
-            image = _thumb(frame, req['box']) if req['kind'] == 'thumb' else _still(frame, req['box'])
+            kind, box = req['kind'], req['box']
+            if kind == 'thumb':
+                image = _thumb(frame, box)
+            elif kind == 'review':
+                image = _review(frame, box)
+            else:
+                image = _still(frame, box)
             ok, buf = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
             if ok:
                 out[key] = 'data:image/jpeg;base64,' + base64.b64encode(buf.tobytes()).decode('ascii')
@@ -49,6 +55,18 @@ def _thumb(frame: np.ndarray, box) -> np.ndarray:
     crop = _clip(frame, x1 - pw, y1 - ph, x2 + pw, y2 + ph)
     scale = THUMB_H / crop.shape[0]
     return cv2.resize(crop, (max(1, int(round(crop.shape[1] * scale))), THUMB_H))
+
+
+def _review(frame: np.ndarray, box) -> np.ndarray:
+    x1, y1, x2, y2 = map(int, box)
+    width = max(x2 - x1, (y2 - y1) * 1.15)
+    pad_y = (y2 - y1) * 0.2
+    center_x = (x1 + x2) / 2
+    left, top = max(0, int(center_x - width / 2)), max(0, int(y1 - pad_y))
+    crop = _clip(frame, left, top, center_x + width / 2, y2 + pad_y).copy()
+    cv2.rectangle(crop, (x1 - left, y1 - top), (x2 - left, y2 - top), BOX_BGR, 1)
+    scale = 320 / crop.shape[0]
+    return cv2.resize(crop, (max(1, round(crop.shape[1] * scale)), 320))
 
 
 def _still(frame: np.ndarray, box) -> np.ndarray:

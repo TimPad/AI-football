@@ -1,6 +1,10 @@
+from collections import Counter
+
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
+from aifootball.service.analysis.aggregation import restored_movement
+from aifootball.service.analysis.group_edits import BREAKS_KEY, JOINS_KEY
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun, PlayerMatchMetric
 from aifootball.service.common import get_entity
 from aifootball.service.matches.models import Match
@@ -33,7 +37,15 @@ def run_summary(run):
     }
 
 
-def run_view(db, run):
+def track_event_counts(events):
+    return Counter(
+        item['track_id']
+        for item in [*events.get('events', []), *events.get('candidates', [])]
+        if item['kind'] in ('pass', 'shot') and item.get('track_id') is not None
+    )
+
+
+def run_view(db, run, attachment_root=None):
     from aifootball.service.ratings.auto import auto_sources_view
 
     job = get_entity(db, AnalysisJob, run.job_id)
@@ -46,6 +58,7 @@ def run_view(db, run):
         .where(PlayerMatchMetric.run_id == run.id)
         .order_by(PlayerMatchMetric.side, PlayerMatchMetric.player_id)
     ).all()
+    movement = restored_movement(run, job, attachment_root, metrics)
     return jsonable_encoder(
         {
             **run_summary(run),
@@ -58,6 +71,9 @@ def run_view(db, run):
             'tracks': run.tracks['tracks'],
             'checks': run.checks,
             'groups': [g['track_ids'] for g in run.tracks.get('groups', [])],
+            'group_breaks': run.tracks.get(BREAKS_KEY, []),
+            'group_joins': run.tracks.get(JOINS_KEY, []),
+            'track_event_counts': track_event_counts(run.events or {}),
             'context': job.context,
             'side_map': run.side_map,
             'side_map_verified': run.side_map_verified,
@@ -66,20 +82,20 @@ def run_view(db, run):
                 {'track_id': a.track_id, 'player_id': a.player_id, 'excluded_reason': a.excluded_reason}
                 for a in assigned
             ],
-            'players': [metric_view(m) for m in metrics],
+            'players': [metric_view(row, movement.get(row.player_id)) for row in metrics],
             'auto_sources': auto_sources_view(db, run) if run.status == 'confirmed' else None,
         }
     )
 
 
-def metric_view(metric):
+def metric_view(metric, movement=None):
     return {
         'player_id': metric.player_id,
         'display_name': metric.display_name,
         'shirt_number': metric.shirt_number,
         'side': metric.side,
         'track_ids': metric.track_ids,
-        'metrics': metric.metrics,
+        'metrics': metric.metrics if movement is None else movement,
     }
 
 
@@ -140,7 +156,7 @@ def get_player_history(db, player_id):
     return {'player_id': player_id, 'match_count': len(matches), 'totals': total, 'matches': matches}
 
 
-def get_public_analysis(db, match_id):
+def get_public_analysis(db, match_id, attachment_root=None):
     from aifootball.service.errors import DomainError
     from aifootball.service.public_visibility import require_public_match
 
@@ -154,10 +170,12 @@ def get_public_analysis(db, match_id):
         .where(PlayerMatchMetric.run_id == run.id)
         .order_by(PlayerMatchMetric.side, PlayerMatchMetric.player_id)
     ).all()
+    movement = restored_movement(run, job, attachment_root, rows)
     players = []
     for row in rows:
+        source = movement.get(row.player_id, row.metrics)
         values = {
-            key: row.metrics.get(key)
+            key: source.get(key)
             for key in ['distance_m', 'observed_s', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms', 'heatmap_s']
         }
         players.append(
@@ -254,7 +272,7 @@ def run_moments(run):
     periods = {p['key']: p for p in run.report['periods']}
     primary = periods.get(run.manifest['primary_period_key']) or run.report['periods'][0]
     board = run.report.get('scoreboard') or {}
-    candidates = (run.events or {}).get('candidates', [])
+    events = run.events or {}
     return {
         'run_id': run.id,
         'video_s': run.manifest['source_video']['duration_s'],
@@ -265,7 +283,12 @@ def run_moments(run):
         'replays': (run.checks.get('camera_registration') or {}).get('replays', []),
         'shots': [
             {'t_s': c['start_s'], 'side': run.side_map[c['team']], 'on_target': c['on_target']}
-            for c in candidates
+            for c in events.get('candidates', [])
             if c['team'] in run.side_map
+        ],
+        'interceptions': [
+            {'t_s': e['start_s'], 'side': run.side_map[e['team']]}
+            for e in events.get('interceptions', [])
+            if e['team'] in run.side_map
         ],
     }

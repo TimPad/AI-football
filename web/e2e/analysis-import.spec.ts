@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
-import { assignTrack, task } from './helpers';
+import { assignTrack, openTrackBrowser, task } from './helpers';
 
 function packageFor(job: unknown, mode: 'valid' | 'foreign' | 'events' = 'valid') {
   // events — пакет версии 3 с передачами по мячу (две передачи команды A)
@@ -103,7 +103,9 @@ test('external report → identities → one-match history → separate publicat
   const path = `/matches/${match.id}`;
   await page.goto(path);
   await task(page, 'Проверка').click();
+  await openUpload(page);
   await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
+  await page.getByText('Задания и версии отчёта', { exact: true }).click();
   await expect(page.getByRole('link', { name: 'Скачать job.zip' })).toBeVisible();
   const overview = await (await page.request.get(`/api/v1${path}/analysis`)).json();
   const job = overview.jobs[0];
@@ -124,27 +126,35 @@ test('external report → identities → one-match history → separate publicat
   await page.getByRole('button', { name: 'Загрузить результат', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Повторить отправку', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Повторить отправку', exact: true }).click();
+  await openTrackBrowser(page);
   await expect(page.getByLabel('Игрок фрагмента 1')).toBeVisible();
   expect(ids[0]).toBe(ids[1]);
   for (const id of [1, 2]) await assignTrack(page, id, people[0].id);
   await assignTrack(page, 3, people[1].id);
   await page.getByRole('button', { name: 'Сохранить сопоставление', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Подтвердить аналитику' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Подтвердить аналитику' }).click();
-  await expect(page.getByRole('heading', { name: 'Подтверждённый отчёт' })).toBeVisible();
-  await page.getByText('Показатели этой версии').click();
+  await expect(page.getByRole('button', { name: 'Сохранить разметку игроков' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Сохранить разметку игроков' }).click();
+  await expect(page.getByRole('heading', { name: 'Результат обработки' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Передачи: карта и точность' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Рейтинг матча' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Перемещения игроков' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   // Подтверждённое сопоставление сразу даёт оценкам время на площадке и передачи из видео
   await expect(page.locator('.auto-sources')).toContainText(
     /Для оценок создано автоматически: участие №\d+ — время на площадке у \d+ игрок/,
   );
   await expect(page.locator('.auto-sources')).toContainText('2 передачи');
-  await expect(page.getByRole('cell', { name: '210', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('table', { name: 'Показатели игроков' }).getByRole('cell', { name: '210', exact: true }),
+  ).toBeVisible();
   const guest = await browser.newContext();
   const spectator = await guest.newPage();
   let r = await spectator.request.get(`/api/v1/public${path}/analysis`);
   expect(r.status()).toBe(404);
-  await page.getByRole('button', { name: 'Опубликовать аналитику' }).click();
-  await expect(page.getByLabel('Версия отчёта').locator('option:checked')).toContainText('опубликован');
+  await page.getByRole('button', { name: 'Опубликовать статистику' }).click();
+  await expect(page.getByText('Аналитика на сайте', { exact: true })).toBeVisible();
   await expect(page.locator('.auto-sources .warning')).toContainText('Протокол матча не опубликован');
   r = await spectator.request.get(`/api/v1/public${path}/analysis`);
   expect(r.ok()).toBeTruthy();
@@ -168,6 +178,7 @@ test('external report → identities → one-match history → separate publicat
     .getByRole('img', { name: /время наблюдения по ячейкам/ })
     .boundingBox();
   expect(mapSize!.height).toBeGreaterThan(100);
+  await page.getByText('Показатели этой версии').click();
   await page.getByRole('link', { name: `7 · ${people[0].name}`, exact: true }).click();
   await expect(page.getByText(/1 матчей с активным отчётом/)).toBeVisible();
   await expect(page.getByRole('cell', { name: '210', exact: true })).toBeVisible();
@@ -180,17 +191,58 @@ test('external report → identities → one-match history → separate publicat
     .getByLabel('Пакет результата ZIP')
     .setInputFiles({ name: 'second.zip', mimeType: 'application/zip', buffer: second });
   await page.getByRole('button', { name: 'Загрузить результат' }).click();
-  await expect(page.getByRole('heading', { name: 'На проверке', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Проверьте игроков', exact: true })).toBeVisible();
   for (const id of [1, 2]) await assignTrack(page, id, people[0].id);
   await assignTrack(page, 3, people[1].id);
   await page.getByRole('button', { name: 'Сохранить сопоставление' }).click();
-  await expect(page.getByRole('button', { name: 'Подтвердить аналитику' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Подтвердить аналитику' }).click();
-  await expect(page.getByRole('heading', { name: 'Подтверждённый отчёт' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Сохранить разметку игроков' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Сохранить разметку игроков' }).click();
+  await expect(page.getByRole('heading', { name: 'Результат обработки' })).toBeVisible();
   const history = await (await page.request.get(`/api/v1/players/${people[0].id}/analysis`)).json();
   expect(history.match_count).toBe(1);
   expect(history.totals.distance_m).toBe(210);
   expect((await (await spectator.request.get(`/api/v1/public${path}/analysis`)).json()).run_id).toBe(published.run_id);
+  await page.getByText('Исправить данные', { exact: true }).click();
+  await page.getByRole('button', { name: 'Исправить игроков' }).click();
+  await openTrackBrowser(page);
+  await expect(page.getByLabel('Игрок фрагмента 1')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Разрезать трек', exact: true }).click();
+  await page.getByText('Видео целиком и ввод времени').click();
+  await page.getByLabel('Момент разреза').fill('0:20');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Сохранить разрез' }).click();
+  await page.getByRole('button', { name: 'Трек после разреза · 5' }).click();
+  await expect(page.getByLabel('Игрок фрагмента 5')).toHaveValue('');
+  await expect(
+    page.getByRole('article', { name: 'Материал трека' }).getByText('0:20–1:00', { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Игрок фрагмента 5')).toHaveValue('');
+  await page.getByLabel('Игрок фрагмента 5').selectOption(people[0].id);
+  await page.getByRole('button', { name: 'Разрезать трек', exact: true }).click();
+  await page.getByText('Видео целиком и ввод времени').click();
+  await page.getByLabel('Момент разреза').fill('0:40');
+  await page.getByLabel('Игрок до разреза').selectOption(people[0].id);
+  await page.getByLabel('Игрок после разреза').selectOption(people[0].id);
+  await page.route(
+    '**/track-split',
+    async (route) => {
+      expect((await route.fetch()).ok()).toBeTruthy();
+      await route.abort('failed');
+    },
+    { times: 1 },
+  );
+  await page.getByRole('button', { name: 'Сохранить разрез' }).click();
+  await page.getByRole('button', { name: 'Повторить отправку', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'По фрагментам · 5' })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Сохранение' })).toHaveText('сохранено');
+  await expect(page.getByRole('region', { name: 'Разрезание трека' })).toHaveCount(0);
+  await expect(page.getByRole('alert', { name: 'Черновик устарел' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Трек после разреза · 7' }).click();
+  await expect(page.getByLabel('Игрок фрагмента 7')).toHaveValue(people[0].id);
+  expect((await (await spectator.request.get(`/api/v1/public${path}/analysis`)).json()).run_id).toBe(published.run_id);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await openUpload(page);
   await page
     .getByLabel('Пакет результата ZIP')
@@ -205,7 +257,6 @@ test('external report → identities → one-match history → separate publicat
   await expect(spectator.getByRole('heading', { name: 'Турниры', exact: true })).toBeVisible();
   await spectator.goto(path);
   await task(spectator, 'Проверка').click();
-  await expect(spectator.getByText(/Для выдачи заданий/)).toBeVisible();
   await expect(spectator.getByRole('button', { name: 'Создать задание' })).toHaveCount(0);
   await guest.close();
 });

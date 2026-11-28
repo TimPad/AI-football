@@ -132,6 +132,38 @@ def test_shots_are_candidates_not_events(venue, tmp_path):
     assert 4.5 <= shot['start_s'] <= 5.5 and 0 < shot['confidence'] <= 1
 
 
+@pytest.mark.parametrize('controls_ball', [True, False])
+def test_interception_requires_contact_and_team_control(venue, tmp_path, controls_ball):
+    from aifootball.processor.job import ball_events
+
+    def ball_at(t):
+        x = 10.3 + 8 * max(t - 2, 0)
+        return (min(x, 16.0 if controls_ball else 23.7), 10.0)
+
+    state = _state(6).with_columns(
+        x_m=pl.when(pl.col('track_id') == 3).then(16.0).otherwise(pl.col('x_m')).cast(pl.Float32),
+        y_m=pl.when(pl.col('track_id') == 3).then(10.0).otherwise(pl.col('y_m')).cast(pl.Float32),
+    )
+    tracks = state.select(
+        'frame_id',
+        'track_id',
+        x1=pl.col('x_m') * 10 - 4,
+        x2=pl.col('x_m') * 10 + 4,
+        y1=pl.col('y_m') * 10 - 18,
+        y2=pl.col('y_m') * 10,
+    )
+    events, warning = ball_events(
+        _artifacts(tmp_path, ball_at), venue, state, [(0.0, 6.0)], {1, 2, 3, 4}, tracks=tracks
+    )
+    assert warning is None
+    if controls_ball:
+        [interception] = events['interceptions']
+        assert (interception['track_id'], interception['opponent_track_id'], interception['team']) == (3, 1, 'B')
+        assert 2.6 <= interception['start_s'] <= 2.9
+    else:
+        assert events['interceptions'] == []
+
+
 @pytest.mark.parametrize(
     'case,expected',
     [

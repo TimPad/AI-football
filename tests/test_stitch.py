@@ -2,7 +2,7 @@ import numpy as np
 import polars as pl
 
 from aifootball import schemas
-from aifootball.perception.stitch import split_on_color_change, stitch_tracks
+from aifootball.perception.stitch import split_on_color_change, split_on_observation_gap, stitch_tracks
 
 
 def _track(track_id, start_ts, duration=2.0, a=100.0, b=100.0, foot_x=100.0, foot_y=100.0):
@@ -57,6 +57,30 @@ def test_does_not_stitch_overlapping_tracks():
     stitched = stitch_tracks(df, max_gap_s=2.0)
 
     assert stitched['track_id'].n_unique() == 2
+
+
+def test_same_color_reacquisition_stays_separate_after_a_long_gap():
+    early = _track(1, start_ts=0.0)
+    late = _track(1, start_ts=4.5, foot_x=112.0)
+    nearby = _track(2, start_ts=7.0, foot_x=122.0)
+    df = pl.DataFrame([*late, *nearby, *early], schema=schemas.TRACKS)
+
+    result = stitch_tracks(split_on_observation_gap(df, 1.0), max_gap_s=1.0).sort('ts')
+
+    assert result.height == df.height
+    assert result.filter(pl.col('ts') < 2)['track_id'].unique().to_list() == [1]
+    tail = result.filter(pl.col('ts') >= 4.5)['track_id'].unique().to_list()
+    assert len(tail) == 1 and tail[0] != 1
+
+
+def test_color_evidence_does_not_hide_simultaneous_observations_from_stitching():
+    first = _track(1, start_ts=0.0, duration=3.0)
+    second = _track(2, start_ts=2.0, foot_x=114.0)
+    for row in first[20:]:
+        row['torso_a'] = float('nan')
+    df = pl.DataFrame([*first, *second], schema=schemas.TRACKS)
+
+    assert stitch_tracks(df, max_gap_s=1.0)['track_id'].n_unique() == 2
 
 
 def test_does_not_stitch_different_colors():

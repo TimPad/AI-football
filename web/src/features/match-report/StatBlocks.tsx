@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { leader, type StatLine } from './stats';
 
-export const AUTO_HINT = 'Автоматически по видео: распознаётся не каждая передача, поэтому их число занижено';
+export const AUTO_HINT = 'Автоматически по видео · возможны ошибки и пропуски';
 export const REVIEWED_HINT =
   'По видео с ручной проверкой; разбор матча ещё не опубликован, распознаётся не каждая передача — точность не 100%';
 

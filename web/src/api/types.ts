@@ -1485,6 +1485,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Video Queue */
+        get: operations["video_queue_api_v1_matches__mid__analysis_videos_get"];
+        put?: never;
+        /** Video Upload */
+        post: operations["video_upload_api_v1_matches__mid__analysis_videos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/analysis/imports": {
         parameters: {
             query?: never;
@@ -1570,6 +1588,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-storyboards/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Storyboard */
+        get: operations["storyboard_api_v1_matches__mid__analysis_runs__rid__track_storyboards__tid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-frames/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Track Frames */
+        get: operations["track_frames_api_v1_matches__mid__analysis_runs__rid__track_frames__tid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-boxes/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Track Boxes */
+        get: operations["track_boxes_api_v1_matches__mid__analysis_runs__rid__track_boxes__tid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/source-video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Source Video */
+        get: operations["source_video_api_v1_matches__mid__analysis_runs__rid__source_video_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/analysis/runs/{rid}/assignments": {
         parameters: {
             query?: never;
@@ -1581,6 +1667,57 @@ export interface paths {
         /** Assign */
         put: operations["assign_api_v1_matches__mid__analysis_runs__rid__assignments_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Break Group */
+        post: operations["break_group_api_v1_matches__mid__analysis_runs__rid__track_group_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join Group */
+        post: operations["join_group_api_v1_matches__mid__analysis_runs__rid__track_join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Split */
+        post: operations["split_api_v1_matches__mid__analysis_runs__rid__track_split_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1939,6 +2076,23 @@ export interface paths {
         };
         /** Match Action Stats */
         get: operations["match_action_stats_api_v1_matches__mid__action_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/match-rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Match Points View */
+        get: operations["preview_match_points_view_api_v1_matches__mid__match_rating_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4029,6 +4183,16 @@ export interface components {
              * @default false
              */
             acknowledge_incomplete?: boolean;
+            /**
+             * Publish
+             * @default false
+             */
+            publish?: boolean;
+            /**
+             * Use Goal Events
+             * @default false
+             */
+            use_goal_events?: boolean;
         };
         /** ConfirmCommand */
         ConfirmCommand: {
@@ -5638,6 +5802,16 @@ export interface components {
             };
             /** Missing Track Ids */
             missing_track_ids?: number[];
+        };
+        /** MomentAction */
+        MomentAction: {
+            /** T S */
+            t_s: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "home" | "away";
         };
         /** MomentGoal */
         MomentGoal: {
@@ -8123,6 +8297,36 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** ReviewFrame */
+        ReviewFrame: {
+            /** At S */
+            at_s: number;
+            /** Image */
+            image: string;
+        };
+        /** ReviewFramePage */
+        ReviewFramePage: {
+            /** Frames */
+            frames: components["schemas"]["ReviewFrame"][];
+            previous: components["schemas"]["ReviewFrame"] | null;
+            /** Page */
+            page: number;
+            /** Pages */
+            pages: number;
+        };
+        /** ReviewTrackBoxes */
+        ReviewTrackBoxes: {
+            /** Hold S */
+            hold_s: number;
+            /** Boxes */
+            boxes: [
+                number,
+                number,
+                number,
+                number,
+                number
+            ][];
+        };
         /** RoleIntervals */
         "RoleIntervals-Input": {
             /**
@@ -8313,6 +8517,8 @@ export interface components {
             replays: number[][];
             /** Shots */
             shots: components["schemas"]["MomentShot"][];
+            /** Interceptions */
+            interceptions: components["schemas"]["MomentAction"][];
         };
         /** RunSummary */
         RunSummary: {
@@ -8443,6 +8649,14 @@ export interface components {
              * @default []
              */
             groups?: number[][];
+            /** Group Breaks */
+            group_breaks?: number[][];
+            /** Group Joins */
+            group_joins?: number[][];
+            /** Track Event Counts */
+            track_event_counts?: {
+                [key: string]: number;
+            };
             /** Side Map */
             side_map: {
                 [key: string]: "home" | "away";
@@ -9702,6 +9916,80 @@ export interface components {
              */
             standings_public?: boolean;
         };
+        /** TrackGroupUpdate */
+        TrackGroupUpdate: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Side Map */
+            side_map: {
+                [key: string]: "home" | "away";
+            };
+            /** Assignments */
+            assignments: components["schemas"]["AssignmentInput"][];
+            /** Absent Players */
+            absent_players?: string[] | null;
+            /** Break After Track Ids */
+            break_after_track_ids: number[];
+        };
+        /** TrackJoinUpdate */
+        TrackJoinUpdate: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Side Map */
+            side_map: {
+                [key: string]: "home" | "away";
+            };
+            /** Assignments */
+            assignments: components["schemas"]["AssignmentInput"][];
+            /** Absent Players */
+            absent_players?: string[] | null;
+            /** Before Track Id */
+            before_track_id: number;
+            /** After Track Id */
+            after_track_id: number;
+        };
+        /** TrackSplitUpdate */
+        TrackSplitUpdate: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Side Map */
+            side_map: {
+                [key: string]: "home" | "away";
+            };
+            /** Assignments */
+            assignments: components["schemas"]["AssignmentInput"][];
+            /** Absent Players */
+            absent_players?: string[] | null;
+            /** Track Id */
+            track_id: number;
+            /** At S */
+            at_s: number;
+            /** Part Player Ids */
+            part_player_ids?: [
+                string | null,
+                string | null
+            ] | null;
+            /**
+             * Use Player Teams
+             * @default false
+             */
+            use_player_teams?: boolean;
+        };
         /** TrackView */
         TrackView: {
             /** Track Id */
@@ -9716,10 +10004,16 @@ export interface components {
             thumb: string | null;
             /** Has Metrics */
             has_metrics: boolean;
+            /** Review Frames */
+            review_frames?: number[] | null;
+            /** Review Join S */
+            review_join_s?: number | null;
             /** Appearance */
             appearance?: string | null;
             /** Embedding */
             embedding?: string | null;
+            /** Split From */
+            split_from?: number | null;
         };
         /** UnderstandingReviewUpdate */
         UnderstandingReviewUpdate: {
@@ -9874,6 +10168,31 @@ export interface components {
             published_at: string | null;
             /** Public Id */
             public_id: string | null;
+        };
+        /** VideoQueueView */
+        VideoQueueView: {
+            /** Enabled */
+            enabled: boolean;
+            /** Max Bytes */
+            max_bytes: number;
+            task: components["schemas"]["VideoTaskView"] | null;
+        };
+        /** VideoTaskView */
+        VideoTaskView: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "processing" | "ready" | "failed";
+            /** Run Id */
+            run_id: string | null;
+            /** Error */
+            error: string | null;
         };
         /** WithdrawalInput */
         WithdrawalInput: {
@@ -13375,6 +13694,77 @@ export interface operations {
             };
         };
     };
+    video_queue_api_v1_matches__mid__analysis_videos_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoQueueView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    video_upload_api_v1_matches__mid__analysis_videos_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Request-ID": string;
+            };
+            path: {
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoTaskView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_api_v1_matches__mid__analysis_imports_post: {
         parameters: {
             query?: never;
@@ -13540,6 +13930,139 @@ export interface operations {
             };
         };
     };
+    storyboard_api_v1_matches__mid__analysis_runs__rid__track_storyboards__tid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                tid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_frames_api_v1_matches__mid__analysis_runs__rid__track_frames__tid__get: {
+        parameters: {
+            query?: {
+                page?: number;
+                dense?: boolean;
+                near_s?: number | null;
+            };
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                tid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewFramePage"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_boxes_api_v1_matches__mid__analysis_runs__rid__track_boxes__tid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                tid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewTrackBoxes"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_video_api_v1_matches__mid__analysis_runs__rid__source_video_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     assign_api_v1_matches__mid__analysis_runs__rid__assignments_put: {
         parameters: {
             query?: never;
@@ -13553,6 +14076,114 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AssignmentsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    break_group_api_v1_matches__mid__analysis_runs__rid__track_group_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackGroupUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    join_group_api_v1_matches__mid__analysis_runs__rid__track_join_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackJoinUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_api_v1_matches__mid__analysis_runs__rid__track_split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackSplitUpdate"];
             };
         };
         responses: {
@@ -13876,7 +14507,9 @@ export interface operations {
     };
     actions_api_v1_matches__mid__performance_actions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                run_id?: string | null;
+            };
             header?: never;
             path: {
                 mid: string;
@@ -14355,6 +14988,7 @@ export interface operations {
         parameters: {
             query?: {
                 period?: string;
+                run_id?: string | null;
             };
             header?: never;
             path: {
@@ -14371,6 +15005,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeamActionStats"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_match_points_view_api_v1_matches__mid__match_rating_get: {
+        parameters: {
+            query: {
+                run_id: string;
+            };
+            header?: never;
+            path: {
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchPointsView"];
                 };
             };
             /** @description Validation Error */

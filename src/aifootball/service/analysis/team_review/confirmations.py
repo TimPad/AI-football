@@ -4,8 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 
-from aifootball.analytics.track_groups import IDENTITY_HANDOFF_S
-from aifootball.service.analysis.assignments import set_assignments
+from aifootball.service.analysis.assignments import has_identity_overlap, set_assignments
 from aifootball.service.analysis.context import build_context, context_hash
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
 from aifootball.service.analysis.schemas import AssignmentInput
@@ -74,14 +73,10 @@ def check_overlaps(run, assignments):
     for a in assignments:
         if a.player_id:
             by_person[a.player_id].extend(tracks[a.track_id]['intervals'])
-    for intervals in by_person.values():
-        end = -1
-        for start, stop in sorted(intervals):
-            if start < end - IDENTITY_HANDOFF_S:
-                raise DomainError(
-                    'overlapping_identity', 'Игроку назначены пересекающиеся фрагменты. Сообщите об ошибке материала.'
-                )
-            end = max(end, stop)
+    if any(has_identity_overlap(intervals) for intervals in by_person.values()):
+        raise DomainError(
+            'overlapping_identity', 'Треки одного игрока пересекаются больше чем на 3 с. Проверьте фрагменты.'
+        )
 
 
 def record_confirmation(db, run, job, side, team_id, actor_kind, actor_id, reason, decisions, task=None):

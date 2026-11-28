@@ -139,10 +139,14 @@ def test_correction_blocks_freeze_and_admin_fallback_is_explicit(admin_client, a
     assert command(admin_client, analytics_match, current, 'confirm').status_code == 200
 
 
-@pytest.mark.parametrize('start,expected', [(57.2, 200), (56.9, 422)])
-def test_existing_overlap_tolerance_applies_to_captain_confirmation(admin_client, analytics_match, start, expected):
+@pytest.mark.parametrize('start,end,expected', [(57.2, 240, 200), (56.9, 240, 422), (20, 20.7, 200), (20, 24, 422)])
+def test_existing_overlap_tolerance_applies_to_captain_confirmation(
+    admin_client, analytics_match, start, end, expected
+):
     def overlap(m, r, t, c):
-        t['tracks'][1]['intervals'] = [[start, 240]]
+        t['tracks'][1]['intervals'] = [[start, end]]
+        if end <= 60:
+            r['periods'][0]['players'][1].update(observed_s=end - start, distance_m=0, m_per_min=0)
 
     cap, team_id, _ = owner(admin_client, analytics_match)
     run = save_assignments(admin_client, analytics_match, import_run(admin_client, analytics_match, overlap), []).json()

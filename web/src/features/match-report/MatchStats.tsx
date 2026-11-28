@@ -1,8 +1,10 @@
 import type { PublicAnalysis, PublicMatch, PublicProtocol, TeamActionStats } from '../../api/domain';
+import { PassNetwork } from '../../components/pitch/PassNetwork';
 import { type Shot, ShotMap } from '../../components/pitch/ShotMap';
 import { boardGoals } from './board';
 import { matchFlow } from './flow';
 import { MatchFlow } from './MatchFlow';
+import { breakdown, decimal, missingNotes } from './matchPoints';
 import type { ReportModel, Resource } from './model';
 import { PassNetworkStats, PassStats } from './PassStats';
 import { AUTO_HINT, StatCard } from './StatBlocks';
@@ -147,6 +149,7 @@ export function MatchStats({
   onPeriod,
   players,
   onOpenPlayer,
+  showAll = false,
 }: {
   match: PublicMatch;
   model: ReportModel;
@@ -154,6 +157,7 @@ export function MatchStats({
   onPeriod: (k: string) => void;
   players: React.ReactNode;
   onOpenPlayer?: (playerId: string) => void;
+  showAll?: boolean;
 }) {
   const protocol = ready(model.protocol),
     actions = ready(model.actions),
@@ -163,14 +167,25 @@ export function MatchStats({
   const physical = cv && cvKey ? cvLines(cv, cvKey) : null;
   const thirds = cv && cvKey ? cvThirds(cv, cvKey) : null;
   const name = playerName(model);
+  const number = playerNumber(model);
   // Ход матча — по всему матчу: у тайма свой отрезок графика не нужен.
   const flow = period === 'all' ? matchFlow(cv, actions, protocol) : [];
+  const points = model.points && ready(model.points);
   const shots: Shot[] = actions ? actions.shots.map((s) => ({ ...s, player: name(s.player_id ?? null) })) : [];
   const passes = actions?.pitch && actions.rows.some((r) => r.category === 'passes') && actions.pass_players.length > 0;
   // «Главное» здесь не повторяется: каждая строка уже есть в своей карточке, голы — вместе с дисциплиной.
   const discipline = protocol ? protocolLines(protocol, period) : [];
   const anything = protocol || actions || cv;
   const lines = [...discipline, ...(groups ? Object.values(groups).flat() : [])];
+  const missing =
+    showAll && cv && model.actions.status !== 'loading'
+      ? [
+          period === 'all' && !flow.length ? 'давление' : null,
+          !groups?.shots.length ? 'удары' : null,
+          !groups?.passes.length ? 'передачи' : null,
+          !actions?.positions.length ? 'средние позиции' : null,
+        ].filter(Boolean)
+      : [];
   const partial = lines.some((l) => l.partial),
     auto = lines.some((l) => l.auto);
   return (
@@ -186,8 +201,14 @@ export function MatchStats({
           </p>
         ) : (
           <div className="stat-grid">
+            {cv && (
+              <p className="muted small stats-auto-note">
+                По видео автоматически · возможны ошибки.
+                {cv.partial && ' Показатели по обработанному фрагменту.'}
+              </p>
+            )}
             {flow.length > 0 && (
-              <StatCard title="Ход матча" wide>
+              <StatCard title="Давление и ход матча" wide>
                 <MatchFlow
                   minutes={flow}
                   homeName={match.home_name}
@@ -196,17 +217,27 @@ export function MatchStats({
                 />
               </StatCard>
             )}
-            {actions && actions.pitch && actions.rows.some((r) => r.category === 'shots') && (
-              <StatCard title="Карта ударов">
-                <ShotMap
-                  shots={shots}
-                  lengthM={actions.pitch.length_m}
-                  widthM={actions.pitch.width_m}
-                  homeName={match.home_name}
-                  awayName={match.away_name}
-                />
-              </StatCard>
-            )}
+            {actions &&
+              actions.pitch &&
+              (shots.length > 0 || actions.rows.some((r) => r.category === 'shots' && r.source === 'manual')) && (
+                <StatCard
+                  title="Карта ударов"
+                  footer={
+                    actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')
+                      ? 'Авто по видео · только найденные кандидаты'
+                      : undefined
+                  }
+                >
+                  <ShotMap
+                    videoTime={actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')}
+                    shots={shots}
+                    lengthM={actions.pitch.length_m}
+                    widthM={actions.pitch.width_m}
+                    homeName={match.home_name}
+                    awayName={match.away_name}
+                  />
+                </StatCard>
+              )}
             {passes && (
               <StatCard title="Передачи: карта и точность" wide>
                 <PassStats
@@ -225,9 +256,95 @@ export function MatchStats({
                   homeName={match.home_name}
                   awayName={match.away_name}
                   name={name}
-                  number={playerNumber(model)}
+                  number={number}
                   onOpenPlayer={onOpenPlayer}
                 />
+              </StatCard>
+            )}
+            {actions?.pitch && actions.positions.length > 0 && (
+              <StatCard
+                title="Средние позиции"
+                wide
+                footer="Авто по видео · средняя точка по времени наблюдения игрока"
+              >
+                <div className="form-grid">
+                  {(['home', 'away'] as const).map((side) => {
+                    const team = side === 'home' ? match.home_name : match.away_name;
+                    const dots = actions.positions
+                      .filter((p) => p.side === side)
+                      .map((p) => ({
+                        id: p.player_id,
+                        x: p.x,
+                        y: p.y,
+                        touches: 0,
+                        number: number(p.player_id),
+                        label: name(p.player_id) ?? 'Игрок',
+                      }));
+                    return (
+                      <div key={side}>
+                        <h4>{team}</h4>
+                        {dots.length ? (
+                          <PassNetwork
+                            dots={dots}
+                            links={[]}
+                            side={side}
+                            lengthM={actions.pitch!.length_m}
+                            widthM={actions.pitch!.width_m}
+                            selected={null}
+                            onSelect={(id) => {
+                              if (id) onOpenPlayer?.(id);
+                            }}
+                            label={`Средние позиции · ${team}`}
+                          />
+                        ) : (
+                          <p className="muted">Нет наблюдений</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </StatCard>
+            )}
+            {points && (
+              <StatCard
+                title="Рейтинг матча"
+                wide
+                footer={
+                  points.complete
+                    ? 'Оценки рассчитаны по действиям игроков.'
+                    : 'Предварительные оценки по доступным действиям · возможны ошибки.'
+                }
+              >
+                {points.items.length > 0 && (
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Игрок</th>
+                          <th>Оценка</th>
+                          <th>За что</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...points.items]
+                          .sort((a, b) => b.rating - a.rating)
+                          .map((p) => (
+                            <tr key={p.player_id}>
+                              <td>{p.display_name ?? name(p.player_id) ?? 'Игрок'}</td>
+                              <td className="num">{decimal(p.rating)}</td>
+                              <td>{breakdown(p).join(' · ') || 'Базовая оценка'}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {!points.items.length && <p className="muted">Пока недостаточно данных для расчёта оценок.</p>}
+                {missingNotes(points, (s) => (s === 'home' ? match.home_name : match.away_name)).map((note) => (
+                  <p key={note} className="muted small">
+                    {note}
+                  </p>
+                ))}
               </StatCard>
             )}
             {groups && (
@@ -269,6 +386,9 @@ export function MatchStats({
             )}
           </div>
         )}
+        {model.actions.status === 'error' && <p role="alert">{model.actions.message}</p>}
+        {model.points?.status === 'error' && <p role="alert">{model.points.message}</p>}
+        {missing.length > 0 && <p className="muted small">Нет данных для показателей · {missing.join(', ')}.</p>}
         <p className="muted small stats-note">
           {[
             partial ? '* — разметка категории неполная, показаны известные значения' : null,

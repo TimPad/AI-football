@@ -25,6 +25,7 @@ function ProtocolEditorBody() {
   const m = queue.view;
   const id = m.id;
   const [open, setOpen] = useState(false);
+  const [totalsDirty, setTotalsDirty] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const draft = useDraft<EventDraft | null>(`aifootball:event:v1:${session!.id}:${id}`, null, isEventDraft);
   const mode = useProtocolMode(id);
@@ -83,7 +84,7 @@ function ProtocolEditorBody() {
           {mode.value === 'result' ? (
             <div className="protocol-layout result-mode">
               <section className="surface protocol-side">
-                <TotalsForm match={m} dispatch={dispatch} disabled={readOnly} />
+                <TotalsForm match={m} dispatch={dispatch} disabled={readOnly} onDirty={setTotalsDirty} />
               </section>
               <aside className="surface protocol-side">
                 <p className="muted">Полнота разделов не меняется автоматически: отметьте только то, что проверено.</p>
@@ -108,7 +109,7 @@ function ProtocolEditorBody() {
               <div className="protocol-layout">
                 <section className="surface event-panel">
                   <div className="panel-head">
-                    <h2>События матча</h2>
+                    <h2>Голы, ассисты и другие события</h2>
                     {knownDiffers(m) && (
                       <span className="muted">
                         Известные голы: {m.projection.event_score.home} : {m.projection.event_score.away}
@@ -172,16 +173,25 @@ function ProtocolEditorBody() {
                   ))}
                 </section>
                 <aside className="surface protocol-side">
-                  <Completeness match={m} dispatch={dispatch} disabled={readOnly} />
+                  <details>
+                    <summary>Заполненность протокола</summary>
+                    <Completeness match={m} dispatch={dispatch} disabled={readOnly} />
+                  </details>
                   <hr />
                   {/* Итог вручную нужен, только если официальные цифры расходятся с событиями (например, по бумажному протоколу). */}
                   <details className="manual-totals" open={manualTotals(m)}>
                     <summary>Итог вручную — если отличается от событий</summary>
-                    <TotalsForm match={m} dispatch={dispatch} disabled={readOnly} heading={false} />
+                    <TotalsForm
+                      match={m}
+                      dispatch={dispatch}
+                      disabled={readOnly}
+                      heading={false}
+                      onDirty={setTotalsDirty}
+                    />
                   </details>
                 </aside>
               </div>
-              <details className="protocol-extras" key={`extras:${confirmed}`} open={!confirmed}>
+              <details className="protocol-extras" key={`extras:${confirmed}`}>
                 <summary>
                   Примечания и документы{m.protocol.notes || m.protocol.public_notes ? ' · есть записи' : ''}
                 </summary>
@@ -190,7 +200,14 @@ function ProtocolEditorBody() {
               </details>
             </>
           )}
-          {!confirmed && <VersionsPanel match={m} dispatch={dispatch} disabled={disabled} />}
+          {!confirmed && (
+            <>
+              {(totalsDirty || draft.value) && (
+                <p className="muted">Сохраните или уберите незавершённый ввод перед публикацией.</p>
+              )}
+              <VersionsPanel match={m} dispatch={dispatch} disabled={disabled || totalsDirty || !!draft.value} />
+            </>
+          )}
           {open && draft.value && (
             <Modal
               title={`${draft.value.editId ? 'Редактировать: ' : 'Новое событие: '}${kinds[draft.value.kind]}`}

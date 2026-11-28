@@ -47,7 +47,11 @@ export function useMatchModel(
   const trainer = useRef<ReturnType<typeof makeTrainer> | null>(null);
   const args = useRef({ index, candidates, team, playerIds, assignments });
   args.current = { index, candidates, team, playerIds, assignments };
-  const key = `${team}|${playerIds.join(',')}|${assignments
+  const grouping = candidates
+    .filter((candidate) => candidate.team === team)
+    .map((candidate) => candidate.key)
+    .join(',');
+  const key = `${team}|${playerIds.join(',')}|${grouping}|${assignments
     .filter((a) => a.player_id)
     .map((a) => `${a.track_id}:${a.player_id}`)
     .sort()

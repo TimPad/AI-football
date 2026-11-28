@@ -1,13 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { downloadJson, ErrorBox } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
-import { dropConflicts, identityConflicts, rejectedAssignments } from './candidates';
+import { clock, dropConflicts, identityConflicts, overlaps, rejectedAssignments } from './candidates';
+import { FocusedIdentityQueue } from './FocusedIdentityQueue';
 import { IdentityGrid } from './IdentityGrid';
 import { IdentityQueue } from './IdentityQueue';
 import { identityFingerprint } from './identityBase';
 import { PlayersPanel } from './PlayersPanel';
 import { filteredCount, TRACK_FILTERS, type TrackFilter, trackState, visibleTrackIds } from './reviewQueue';
+import {
+  type TrackInspection,
+  type TrackJoin,
+  type TrackSplit,
+  TrackSplitEditor,
+  type TrackTransfer,
+} from './TrackSplitEditor';
 import type { IdentitySuggestion } from './understandingTypes';
 import './review.css';
 
@@ -35,13 +43,18 @@ function valid(v: unknown): v is Review {
   );
 }
 type View = { filter?: TrackFilter; page: number; item: number | null };
+type ReviewMode = 'focused' | 'queue' | 'grid' | 'players' | 'tracks';
 const PAGE = 20;
 export function IdentityReview({
   run,
   actorId,
   editable,
   onSave,
+  onSplit,
+  onBreakGroup,
+  onJoinGroup,
   onDirty,
+  onInspecting,
   suggestions = [],
   onEvidence,
   view: external,
@@ -52,7 +65,11 @@ export function IdentityReview({
   actorId: string;
   editable: boolean;
   onSave: (v: Review) => Promise<unknown>;
+  onSplit?: (split: TrackSplit, v: Review) => Promise<AnalysisRun>;
+  onBreakGroup?: (ids: number[], v: Review) => Promise<AnalysisRun>;
+  onJoinGroup?: (pair: TrackJoin, v: Review) => Promise<AnalysisRun>;
   onDirty?: (dirty: boolean) => void;
+  onInspecting?: (inspecting: boolean) => void;
   suggestions?: IdentitySuggestion[];
   onEvidence?: (ids: string[]) => void;
   view?: View;
@@ -60,24 +77,60 @@ export function IdentityReview({
   autosaveMs?: number | null;
 }) {
   const server = { side_map: run.side_map, assignments: run.assignments, absent_players: run.absent_players ?? [] };
-  const serverBase = identityFingerprint(server);
+  const splits = run.tracks.filter((t) => t.split_from != null).map((t) => [t.track_id, t.intervals]);
+  const fingerprint = (review: Review) =>
+    run.group_joins?.length
+      ? JSON.stringify([identityFingerprint(review), splits, run.group_breaks ?? [], run.group_joins])
+      : run.group_breaks?.length
+        ? JSON.stringify([identityFingerprint(review), splits, run.group_breaks])
+        : splits.length
+          ? JSON.stringify([identityFingerprint(review), splits])
+          : identityFingerprint(review);
+  const serverBase = fingerprint(server);
   const draft = useDraft<Review>(`aifootball:identity:v1:${actorId}:${run.id}`, server, valid, serverBase);
   // Черновик начат с другой версии сервера и с нынешней не совпадает: страница показывает черновик, а его
   // сохранение заменит версию сервера целиком. Своё сохранение сюда не попадает — сервер уже равен черновику.
-  const stale =
-    draft.dirty && !draft.corrupt && draft.base !== serverBase && identityFingerprint(draft.value) !== serverBase;
+  const stale = draft.dirty && !draft.corrupt && draft.base !== serverBase && fingerprint(draft.value) !== serverBase;
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
+  const [inspection, setInspection] = useState<TrackInspection>();
+  const [separateNote, setSeparateNote] = useState('');
+  const [sourceVideo, setSourceVideo] = useState<File>();
+  const [splitResult, setSplitResult] = useState<[number, number]>();
+  const pendingSplit = useRef<{ edit: TrackSplit; trackIds: Set<number> }>(undefined);
+  const [groupSaved, setGroupSaved] = useState(false);
   const [local, setLocal] = useState<View>({ page: 1, item: null });
   const view = external ?? local;
   const navigate = onView ?? ((patch: Partial<View>) => setLocal((v) => ({ ...v, ...patch })));
   const [queueOpen, setQueueOpen] = useState(false);
-  // Есть признаки цвета — очередь; старые версии без признаков открываются по фрагментам, как раньше.
-  const looks = run.tracks.some((t) => t.appearance);
-  const [mode, setMode] = useState<'queue' | 'grid' | 'players' | 'tracks'>(looks ? 'queue' : 'tracks');
+  const advancedId = useId();
+  const hasTrackLink = view.item != null || external?.filter !== undefined || view.page > 1;
+  const gridKey = `aifootball:identity-grid:v1:${actorId}:${run.id}`;
+  const [mode, setMode] = useState<ReviewMode>(() => {
+    if (view.item != null) return 'tracks';
+    try {
+      if (sessionStorage.getItem(`${gridKey}:open`) === '1') return 'grid';
+    } catch {}
+    return hasTrackLink ? 'tracks' : 'focused';
+  });
+  const [advanced, setAdvanced] = useState(mode !== 'focused');
+  const linkedItem = external?.item;
+  useEffect(() => {
+    if (linkedItem == null) return;
+    setMode('tracks');
+    setAdvanced(true);
+  }, [linkedItem]);
   useEffect(() => {
     onDirty?.(draft.dirty);
   }, [draft.dirty, onDirty]);
+  function openMode(next: ReviewMode) {
+    setMode(next);
+    try {
+      if (next === 'grid') sessionStorage.setItem(`${gridKey}:open`, '1');
+      else sessionStorage.removeItem(`${gridKey}:open`);
+    } catch {}
+    if (next !== 'tracks' && view.item != null) navigate({ item: null });
+  }
   function change(next: Review) {
     draft.change(next);
     onDirty?.(true);
@@ -133,16 +186,73 @@ export function IdentityReview({
     draft.value.assignments,
   );
   const blocked = blankReason || rejected.length > 0;
+  const splitting = !!inspection;
   useEffect(() => {
-    if (autosaveMs == null || !editable || !draft.dirty || draft.corrupt || stale || error || blocked) return;
+    if (!splitting) return;
+    onInspecting?.(true);
+    return () => onInspecting?.(false);
+  }, [splitting, onInspecting]);
+  const editedGroup = inspection?.group;
+  useEffect(() => {
+    if (!inspection && !draft.dirty) return;
+    const trackIds = new Set(run.tracks.map((track) => track.track_id));
+    const pending = pendingSplit.current;
+    if (pending && !trackIds.has(pending.edit.track_id)) {
+      const parts = run.tracks.filter((track) => !pending.trackIds.has(track.track_id));
+      if (parts.length === 2) {
+        const expected = draft.value.assignments.filter((a) => a.track_id !== pending.edit.track_id);
+        parts.forEach((part, i) => {
+          const player = pending.edit.part_player_ids?.[i];
+          if (player) expected.push({ track_id: part.track_id, player_id: player });
+        });
+        if (identityFingerprint({ ...draft.value, assignments: expected }) === identityFingerprint(server)) {
+          pendingSplit.current = undefined;
+          draft.clear();
+          onDirty?.(false);
+          setSplitResult([parts[0].track_id, parts[1].track_id]);
+        }
+      }
+    }
+    if (inspection && [...inspection.ids, ...(inspection.blockers ?? [])].some((id) => !trackIds.has(id))) {
+      setInspection(undefined);
+      setError(undefined);
+    }
+    if (
+      editedGroup &&
+      editedGroup.every((id) => trackIds.has(id)) &&
+      !run.groups?.some((group) => group.join() === editedGroup.join())
+    ) {
+      setInspection(undefined);
+      setError(undefined);
+      setGroupSaved(true);
+      if (identityFingerprint(draft.value) === identityFingerprint(server)) {
+        draft.clear();
+        onDirty?.(false);
+      }
+    }
+    if (!draft.dirty || draft.corrupt) return;
+    const remaining = draft.value.assignments.filter((item) => trackIds.has(item.track_id));
+    // A completed split may arrive after retrying a lost response. Its server draft excludes the removed track.
+    if (
+      remaining.length !== draft.value.assignments.length &&
+      identityFingerprint({ ...draft.value, assignments: remaining }) === identityFingerprint(server)
+    ) {
+      draft.clear();
+      onDirty?.(false);
+    }
+  }, [run, inspection, editedGroup, draft, server, onDirty]);
+  useEffect(() => {
+    if (autosaveMs == null || !editable || !draft.dirty || draft.corrupt || stale || error || blocked || splitting)
+      return;
     const timer = setTimeout(() => void saveRef.current(), autosaveMs);
     return () => clearTimeout(timer);
-  }, [autosaveMs, editable, draft.dirty, draft.corrupt, draft.value, stale, error, blocked]);
+  }, [autosaveMs, editable, draft.dirty, draft.corrupt, draft.value, stale, error, blocked, splitting]);
   const sidesChanged = JSON.stringify(draft.value.side_map) !== JSON.stringify(run.side_map);
   const disabled = !editable || busy || draft.corrupt;
   const assignments = draft.value.assignments;
   const absent = draft.value.absent_players ?? [];
   const setAssignments = (next: AnalysisAssignment[]) => change({ ...draft.value, assignments: next });
+  const clearRejected = () => setAssignments(assignments.filter((a) => !rejected.includes(a.track_id)));
   const filter: TrackFilter = view.filter ?? (filteredCount(run, 'unassigned', assignments) ? 'unassigned' : 'all');
   const total = filteredCount(run, filter, assignments);
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -175,6 +285,88 @@ export function IdentityReview({
     );
   const dirtyCount = draft.dirty ? draft.value.assignments.length : 0;
   const conflicts = identityConflicts(run, assignments);
+  const splitEnabled = !!onSplit && editable && !draft.corrupt;
+  const inspect = (target: TrackInspection) => {
+    setError(undefined);
+    setSeparateNote('');
+    setSplitResult(undefined);
+    setGroupSaved(false);
+    setInspection({ ...target, group: target.group ?? run.groups?.find((group) => group.includes(target.ids[0])) });
+  };
+  function choosePlayer(trackId: number, playerId: string) {
+    const blockers = assignments
+      .filter(
+        (item) => item.track_id !== trackId && item.player_id === playerId && overlaps(run, [trackId], [item.track_id]),
+      )
+      .map((item) => item.track_id);
+    if (splitEnabled && blockers.length) inspect({ ids: [trackId], blockers });
+    else assign(trackId, playerId);
+  }
+  function transfer({ from, to, playerId }: TrackTransfer) {
+    if (disabled || stale) return;
+    if (!assignments.some((item) => item.track_id === from && item.player_id === playerId)) {
+      setSeparateNote(`Игрок остаётся в треке ${to}.`);
+      setInspection(undefined);
+      return;
+    }
+    const next = assignments.filter(
+      (item) => item.track_id !== from && (item.track_id !== to || item.player_id === playerId),
+    );
+    if (!next.some((item) => item.track_id === to)) next.push({ track_id: to, player_id: playerId });
+    if (rejectedAssignments(run, draft.value.side_map, absent, next).includes(to)) {
+      setError(Error(`Игрока нельзя назначить треку ${to}. Проверьте команду и состав.`));
+      return;
+    }
+    const clash = identityConflicts(run, next).find((pair) => pair.keep === to || pair.drop === to);
+    if (clash) {
+      setError(Error(`У игрока ещё есть пересечение с треком ${clash.keep === to ? clash.drop : clash.keep}.`));
+      return;
+    }
+    setAssignments(next);
+    setSeparateNote(`Игрок перенесён на трек ${to}. Трек ${from} теперь без игрока.`);
+    setInspection(undefined);
+  }
+  const viewTrack = (id: number) => {
+    openMode('tracks');
+    setAdvanced(true);
+    navigate({ item: id, filter: 'all', page: 1 });
+  };
+  async function editTracks(request: () => Promise<AnalysisRun>, after: (result: AnalysisRun) => void) {
+    if (disabled || saving.current || stale || blocked) return;
+    saving.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await request();
+      draft.markSaved(draft.value);
+      onDirty?.(false);
+      setInspection(undefined);
+      after(result);
+    } catch (e) {
+      setError(e);
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+  function cut(split: TrackSplit) {
+    if (!onSplit) return;
+    void editTracks(
+      () => {
+        pendingSplit.current = { edit: split, trackIds: new Set(run.tracks.map((track) => track.track_id)) };
+        return onSplit(split, draft.value);
+      },
+      (result) => {
+        pendingSplit.current = undefined;
+        const existing = new Set(run.tracks.map((track) => track.track_id));
+        const parts = result.tracks.filter((track) => !existing.has(track.track_id));
+        if (parts.length === 2) {
+          setSplitResult([parts[0].track_id, parts[1].track_id]);
+          if (!split.part_player_ids && mode !== 'focused') viewTrack(parts[0].track_id);
+        }
+      },
+    );
+  }
   return (
     <section className="identity-review" aria-label="Сопоставление игроков">
       {stale && (
@@ -197,349 +389,493 @@ export function IdentityReview({
           </span>
         </div>
       )}
-      <div className="review-bar">
-        <div className="form-grid side-map">
-          {(['A', 'B'] as const).map((s) => (
-            <label className="field" key={s}>
-              <span>Команда {s} на видео</span>
-              <select
-                aria-label={`Команда ${s} на видео`}
-                value={draft.value.side_map[s]}
-                disabled={disabled}
-                onChange={(e) =>
-                  change({
-                    ...draft.value,
-                    side_map: {
-                      A: e.target.value as 'home' | 'away',
-                      B: e.target.value === 'home' ? 'away' : 'home',
-                      ...(s === 'B'
-                        ? { B: e.target.value as 'home' | 'away', A: e.target.value === 'home' ? 'away' : 'home' }
-                        : {}),
-                    },
-                  })
-                }
-              >
-                <option value="home">{run.context.teams.home.name}</option>
-                <option value="away">{run.context.teams.away.name}</option>
-              </select>
-            </label>
-          ))}
-        </div>
-        <div className="segmented review-mode" role="group" aria-label="Сопоставлять">
-          <button type="button" aria-pressed={mode === 'queue'} onClick={() => setMode('queue')}>
-            Очередь
-          </button>
-          <button type="button" aria-pressed={mode === 'grid'} onClick={() => setMode('grid')}>
-            Сетка
-          </button>
-          <button type="button" aria-pressed={mode === 'players'} onClick={() => setMode('players')}>
-            Игроки
-          </button>
-          <button type="button" aria-pressed={mode === 'tracks'} onClick={() => setMode('tracks')}>
-            По фрагментам · {run.tracks.length}
-          </button>
-        </div>
-        {mode === 'tracks' && (
-          <>
-            <label className="field">
-              <span>Показать треки</span>
-              <select
-                aria-label="Фильтр треков"
-                value={filter}
-                onChange={(e) => navigate({ filter: e.target.value as TrackFilter, page: 1 })}
-              >
-                {TRACK_FILTERS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label} · {filteredCount(run, f.id, assignments)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="queue-toggle" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>
-              Очередь · {total}
-            </button>
-          </>
-        )}
+      <FocusedIdentityQueue
+        key={run.id}
+        run={run}
+        assignments={assignments}
+        sideMap={draft.value.side_map}
+        absent={absent}
+        conflicts={conflicts}
+        suggestions={sidesChanged ? [] : suggestions}
+        visible={mode === 'focused' && !inspection}
+        disabled={disabled || stale}
+        onInspect={splitEnabled ? inspect : undefined}
+        onCheckLink={splitEnabled && onBreakGroup ? inspect : undefined}
+        onAssign={assign}
+      />
+      <div hidden={splitting}>
+        <button
+          type="button"
+          className="review-tools-toggle"
+          aria-expanded={advanced}
+          aria-controls={advancedId}
+          onClick={() => {
+            if (advanced) openMode('focused');
+            setAdvanced(!advanced);
+          }}
+        >
+          Все инструменты разметки
+        </button>
       </div>
-      {mode === 'queue' ? (
-        <IdentityQueue
-          run={run}
-          assignments={assignments}
-          sideMap={draft.value.side_map}
-          absent={absent}
-          disabled={disabled}
-          onChange={setAssignments}
-        />
-      ) : mode === 'grid' ? (
-        <IdentityGrid
-          run={run}
-          assignments={assignments}
-          sideMap={draft.value.side_map}
-          absent={absent}
-          disabled={disabled}
-          onChange={setAssignments}
-        />
-      ) : mode === 'players' ? (
-        <PlayersPanel
-          run={run}
-          assignments={assignments}
-          absent={absent}
-          disabled={disabled}
-          onChange={(next, nextAbsent) => change({ ...draft.value, assignments: next, absent_players: nextAbsent })}
-        />
-      ) : (
-        <div className={`review-panes${queueOpen ? ' queue-open' : ''}`}>
-          <nav className="surface review-queue" aria-label="Очередь треков">
-            <div className="queue-head">
-              <h3>Треки</h3>
-              <span className="muted small num">
-                {total ? `${(page - 1) * PAGE + 1}–${(page - 1) * PAGE + visible.length} из ${total}` : '0'}
-              </span>
-            </div>
-            {visible.length ? (
-              <ul>
-                {visible.map((id) => {
-                  const track = run.tracks.find((x) => x.track_id === id)!;
-                  const st = trackState(assignments, id);
-                  const saved = trackState(run.assignments, id);
-                  return (
-                    <li key={id}>
-                      <button
-                        aria-current={id === selectedId ? 'true' : undefined}
-                        onClick={() => {
-                          navigate({ item: id });
-                          setQueueOpen(false);
-                        }}
-                      >
-                        {thumb(id, !!track.thumb, 'small')}
-                        <span>
-                          <b>Трек {id}</b>
-                          <small className="num">
-                            {track.intervals[0]
-                              ? `${track.intervals[0][0].toFixed(1)}–${track.intervals[track.intervals.length - 1][1].toFixed(1)} с`
-                              : 'интервал неизвестен'}
-                          </small>
-                          <small className={st !== saved ? 'changed' : ''}>
-                            {st === 'assigned' ? 'Назначен' : st === 'excluded' ? 'Исключён' : 'Не назначен'}
-                            {st !== saved ? ' · не сохранено' : ''}
-                          </small>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="muted small">Треков с таким условием нет.</p>
-            )}
-            {pages > 1 && (
-              <div className="pager">
-                <button
-                  aria-label="Предыдущая страница"
-                  disabled={page <= 1}
-                  onClick={() => navigate({ page: page - 1 })}
+      <div id={advancedId} hidden={!advanced || splitting} className="review-tools">
+        <div className="review-bar">
+          <div className="form-grid side-map">
+            {(['A', 'B'] as const).map((s) => (
+              <label className="field" key={s}>
+                <span>Команда {s} на видео</span>
+                <select
+                  aria-label={`Команда ${s} на видео`}
+                  value={draft.value.side_map[s]}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    change({
+                      ...draft.value,
+                      side_map: {
+                        A: e.target.value as 'home' | 'away',
+                        B: e.target.value === 'home' ? 'away' : 'home',
+                        ...(s === 'B'
+                          ? { B: e.target.value as 'home' | 'away', A: e.target.value === 'home' ? 'away' : 'home' }
+                          : {}),
+                      },
+                    })
+                  }
                 >
-                  ‹
-                </button>
-                <span className="muted small num">
-                  Страница {page} из {pages}
-                </span>
-                <button
-                  aria-label="Следующая страница"
-                  disabled={page >= pages}
-                  onClick={() => navigate({ page: page + 1 })}
+                  <option value="home">{run.context.teams.home.name}</option>
+                  <option value="away">{run.context.teams.away.name}</option>
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="segmented review-mode" role="group" aria-label="Сопоставлять">
+            <button type="button" aria-pressed={mode === 'focused'} onClick={() => openMode('focused')}>
+              Выборочная проверка
+            </button>
+            <button type="button" aria-pressed={mode === 'queue'} onClick={() => openMode('queue')}>
+              Очередь
+            </button>
+            <button type="button" aria-pressed={mode === 'grid'} onClick={() => openMode('grid')}>
+              Сетка
+            </button>
+            <button type="button" aria-pressed={mode === 'players'} onClick={() => openMode('players')}>
+              Игроки
+            </button>
+            <button type="button" aria-pressed={mode === 'tracks'} onClick={() => openMode('tracks')}>
+              По фрагментам · {run.tracks.length}
+            </button>
+          </div>
+          {mode === 'tracks' && (
+            <>
+              <label className="field">
+                <span>Показать треки</span>
+                <select
+                  aria-label="Фильтр треков"
+                  value={filter}
+                  onChange={(e) => navigate({ filter: e.target.value as TrackFilter, page: 1 })}
                 >
-                  ›
+                  {TRACK_FILTERS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label} · {filteredCount(run, f.id, assignments)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="queue-toggle" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>
+                Очередь · {total}
+              </button>
+            </>
+          )}
+        </div>
+        <button type="button" onClick={() => downloadJson(draft.raw ?? draft.value, 'сопоставление.json')}>
+          Скачать черновик
+        </button>
+      </div>
+      {inspection && (
+        <TrackSplitEditor
+          key={[...inspection.ids, '|', ...(inspection.blockers ?? [])].join(',')}
+          run={run}
+          inspection={inspection}
+          disabled={disabled || stale}
+          busy={busy}
+          assignments={assignments}
+          playersFor={() => run.context.rosters.filter((person) => !absent.includes(person.player_id))}
+          saveBlocked={blocked}
+          validation={
+            rejected.length > 0 ? (
+              <div className="warning row wrap">
+                <span>Нужно снять недопустимые назначения треков {rejected.join(', ')} перед сохранением.</span>
+                <button type="button" disabled={disabled || stale} onClick={clearRejected}>
+                  Снять недопустимые назначения ({rejected.length})
                 </button>
               </div>
-            )}
-          </nav>
-          <article className="surface review-material" aria-label="Материал трека">
-            {t ? (
-              <>
-                <div className="material-head">
-                  <h2>Трек {t.track_id}</h2>
-                  <span className="muted small">
-                    {t.team ? `Команда ${t.team} на видео` : 'Команда не определена'} · {t.role}
-                  </span>
-                </div>
-                {thumb(t.track_id, !!t.thumb, 'large')}
-                {!t.thumb && (
-                  <p className="muted small">
-                    Кадр не приложен к результату. Проверьте трек по интервалам записи и составу.
-                  </p>
-                )}
-                <h3>Интервалы в записи</h3>
-                <p className="intervals num">
-                  {t.intervals.map(([start, end], i) => (
-                    <span key={i}>
-                      {start.toFixed(1)}–{end.toFixed(1)} с
-                    </span>
-                  ))}
-                </p>
-                {!t.has_metrics && <p className="muted small">Короткий фрагмент · метрик нет</p>}
-                {hint && (
-                  <div className="identity-hint">
-                    {sidesChanged ? (
-                      <small>Сохраните стороны для обновления подсказок.</small>
-                    ) : (
-                      <>
-                        <b>
-                          {hint.status === 'conflict' ? 'Конфликт номера' : 'Предположение'}: №{hint.number ?? '?'}
-                          {hint.player_id
-                            ? ` · ${run.context.rosters.find((p) => p.player_id === hint.player_id)?.display_name ?? 'Игрок состава'}`
-                            : ''}
-                        </b>
-                        <small>Подсказка, требует проверки — игрок не назначается автоматически.</small>
-                        {hint.reasons.map((r, i) => (
-                          <small key={i}>{r}</small>
-                        ))}
-                      </>
-                    )}
-                    {hint.evidence_ids.length > 0 && onEvidence && (
-                      <button onClick={() => onEvidence(hint.evidence_ids)}>Кадры номера #{t.track_id}</button>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <p className="muted">Треков в этой версии нет.</p>
-            )}
-          </article>
-          <aside className="surface review-inspector" aria-label="Назначение трека">
-            {t ? (
-              <>
-                <h3>Назначение трека {t.track_id}</h3>
-                <div className="decision" role="radiogroup" aria-label="Решение по треку">
-                  {(
-                    [
-                      ['player', 'Игрок из заявки', 'Назначить постоянную личность'],
-                      ['unknown', 'Неизвестный участник', 'Личность не установлена'],
-                      ['exclude', 'Исключить трек', 'Не игрок: судья, зритель, ошибка'],
-                    ] as const
-                  ).map(([key, label, hintText]) => (
-                    <label key={key}>
-                      <input
-                        type="radio"
-                        name={`decision-${t.track_id}`}
-                        checked={decision === key}
-                        disabled={disabled}
-                        onChange={() =>
-                          assign(
-                            t.track_id,
-                            key === 'player'
-                              ? (a?.player_id ??
-                                  run.context.rosters.find((p) => !side || p.side === side)?.player_id ??
-                                  '')
-                              : key === 'exclude'
-                                ? 'exclude'
-                                : '',
-                          )
-                        }
-                      />
-                      <span>
-                        <b>{label}</b>
-                        <small>{hintText}</small>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                <label className="field">
-                  <span>Игрок</span>
-                  <select
-                    aria-label={`Игрок фрагмента ${t.track_id}`}
-                    value={a?.player_id ?? (a?.excluded_reason != null ? 'exclude' : '')}
-                    disabled={disabled}
-                    onChange={(e) => assign(t.track_id, e.target.value)}
-                  >
-                    <option value="">Не определён</option>
-                    {run.context.rosters
-                      .filter((p) => !side || p.side === side)
-                      .map((p) => (
-                        <option key={p.player_id} value={p.player_id}>
-                          {p.shirt_number ?? '—'} · {p.display_name}
-                        </option>
-                      ))}
-                    <option value="exclude">Исключить фрагмент</option>
-                  </select>
-                </label>
-                {a?.excluded_reason != null && (
-                  <label className="field">
-                    <span>Причина исключения</span>
-                    <input
-                      aria-label={`Причина исключения ${t.track_id}`}
-                      value={a.excluded_reason}
-                      disabled={disabled}
-                      maxLength={500}
-                      placeholder="Причина исключения"
-                      onChange={(e) => reason(t.track_id, e.target.value)}
-                    />
-                  </label>
-                )}
-                <details>
-                  <summary>Источник</summary>
-                  <dl className="small num">
-                    <dt>Версия</dt>
-                    <dd>
-                      {String(run.id).slice(0, 8)} · ревизия {run.revision}
-                    </dd>
-                    <dt>Задание</dt>
-                    <dd>{run.job_id ? String(run.job_id).slice(0, 8) : '—'}</dd>
-                    <dt>UUID игрока</dt>
-                    <dd>{a?.player_id ?? '—'}</dd>
-                  </dl>
-                </details>
-                <button onClick={next}>Следующий трек</button>
-              </>
-            ) : null}
-          </aside>
+            ) : blankReason ? (
+              <p className="warning">Перед сохранением укажите причину исключения в разметке.</p>
+            ) : undefined
+          }
+          sourceVideo={sourceVideo}
+          onChooseVideo={setSourceVideo}
+          onSplit={cut}
+          onExcludeDuplicate={
+            editable
+              ? (id) => {
+                  setAssignments([
+                    ...assignments.filter((item) => item.track_id !== id),
+                    { track_id: id, excluded_reason: 'Дублирующая рамка' },
+                  ]);
+                  setInspection(undefined);
+                }
+              : undefined
+          }
+          onBreakGroup={
+            onBreakGroup
+              ? (ids) =>
+                  void editTracks(
+                    () => onBreakGroup(ids, draft.value),
+                    () => setGroupSaved(true),
+                  )
+              : undefined
+          }
+          onJoin={
+            onJoinGroup
+              ? (pair) =>
+                  void editTracks(
+                    () => onJoinGroup(pair, draft.value),
+                    () => setSeparateNote(`Сохранена склейка треков ${pair[0]} и ${pair[1]}.`),
+                  )
+              : undefined
+          }
+          onSeparate={() => {
+            setSeparateNote('Треки оставлены раздельно.');
+            setInspection(undefined);
+          }}
+          onTransfer={transfer}
+          onClose={() => setInspection(undefined)}
+        />
+      )}
+      {inspection && <ErrorBox error={error || draft.error} />}
+      {separateNote && !inspection && (
+        <p className="muted small" role="status">
+          {separateNote}
+        </p>
+      )}
+      {groupSaved && (
+        <p className="muted small" role="status">
+          Склейка исправлена. Очередь обновлена.
+        </p>
+      )}
+      {splitResult && (
+        <div className="row wrap">
+          <span role="status">Разрез и выбранные назначения сохранены.</span>
+          <button type="button" onClick={() => viewTrack(splitResult[0])}>
+            Трек до разреза · {splitResult[0]}
+          </button>
+          <button type="button" onClick={() => viewTrack(splitResult[1])}>
+            Трек после разреза · {splitResult[1]}
+          </button>
         </div>
       )}
-      {rejected.length > 0 && (
+      <div hidden={splitting || mode === 'focused'}>
+        {mode === 'focused' ? null : mode === 'queue' ? (
+          <IdentityQueue
+            run={run}
+            assignments={assignments}
+            sideMap={draft.value.side_map}
+            absent={absent}
+            disabled={disabled || splitting}
+            inspecting={splitting}
+            onInspect={splitEnabled ? inspect : undefined}
+            onChange={setAssignments}
+          />
+        ) : mode === 'grid' ? (
+          <IdentityGrid
+            run={run}
+            storageKey={gridKey}
+            assignments={assignments}
+            sideMap={draft.value.side_map}
+            absent={absent}
+            disabled={disabled || splitting}
+            onInspect={splitEnabled ? inspect : undefined}
+            onChange={setAssignments}
+          />
+        ) : mode === 'players' ? (
+          <PlayersPanel
+            run={run}
+            assignments={assignments}
+            absent={absent}
+            disabled={disabled || splitting}
+            onChange={(next, nextAbsent) => change({ ...draft.value, assignments: next, absent_players: nextAbsent })}
+          />
+        ) : (
+          <div className={`review-panes${queueOpen ? ' queue-open' : ''}`}>
+            <nav className="surface review-queue" aria-label="Очередь треков">
+              <div className="queue-head">
+                <h3>Треки</h3>
+                <span className="muted small num">
+                  {total ? `${(page - 1) * PAGE + 1}–${(page - 1) * PAGE + visible.length} из ${total}` : '0'}
+                </span>
+              </div>
+              {visible.length ? (
+                <ul>
+                  {visible.map((id) => {
+                    const track = run.tracks.find((x) => x.track_id === id)!;
+                    const st = trackState(assignments, id);
+                    const saved = trackState(run.assignments, id);
+                    return (
+                      <li key={id}>
+                        <button
+                          aria-current={id === selectedId ? 'true' : undefined}
+                          onClick={() => {
+                            navigate({ item: id });
+                            setQueueOpen(false);
+                          }}
+                        >
+                          {thumb(id, !!track.thumb, 'small')}
+                          <span>
+                            <b>Трек {id}</b>
+                            <small className="num">
+                              {track.intervals[0]
+                                ? `${track.intervals[0][0].toFixed(1)}–${track.intervals[track.intervals.length - 1][1].toFixed(1)} с`
+                                : 'интервал неизвестен'}
+                            </small>
+                            <small className={st !== saved ? 'changed' : ''}>
+                              {st === 'assigned' ? 'Назначен' : st === 'excluded' ? 'Исключён' : 'Не назначен'}
+                              {st !== saved ? ' · не сохранено' : ''}
+                            </small>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="muted small">Треков с таким условием нет.</p>
+              )}
+              {pages > 1 && (
+                <div className="pager">
+                  <button
+                    aria-label="Предыдущая страница"
+                    disabled={page <= 1}
+                    onClick={() => navigate({ page: page - 1 })}
+                  >
+                    ‹
+                  </button>
+                  <span className="muted small num">
+                    Страница {page} из {pages}
+                  </span>
+                  <button
+                    aria-label="Следующая страница"
+                    disabled={page >= pages}
+                    onClick={() => navigate({ page: page + 1 })}
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
+            </nav>
+            <article className="surface review-material" aria-label="Материал трека">
+              {t ? (
+                <>
+                  <div className="material-head">
+                    <h2>Трек {t.track_id}</h2>
+                    <span className="muted small">
+                      {t.team ? `Команда ${t.team} на видео` : 'Команда не определена'} · {t.role}
+                    </span>
+                  </div>
+                  {thumb(t.track_id, !!t.thumb, 'large')}
+                  {!t.thumb && (
+                    <p className="muted small">
+                      Кадр не приложен к результату. Проверьте трек по интервалам записи и составу.
+                    </p>
+                  )}
+                  <h3>Интервалы в записи</h3>
+                  <p className="intervals num">
+                    {t.intervals.map(([start, end], i) => (
+                      <span key={i}>
+                        {clock(start)}–{clock(end)}
+                      </span>
+                    ))}
+                  </p>
+                  {!t.has_metrics && (
+                    <p className="muted small">
+                      {t.split_from != null
+                        ? `Часть трека ${t.split_from} · метрики движения требуют пересчёта`
+                        : 'Короткий фрагмент · метрик нет'}
+                    </p>
+                  )}
+                  {splitEnabled && ['player', 'goalkeeper'].includes(t.role) && (
+                    <button
+                      type="button"
+                      disabled={disabled || splitting}
+                      onClick={() => inspect({ ids: [t.track_id] })}
+                    >
+                      {onBreakGroup && run.groups?.some((group) => group.length > 1 && group.includes(t.track_id))
+                        ? 'Проверить склейку'
+                        : 'Разрезать трек'}
+                    </button>
+                  )}
+                  {hint && (
+                    <div className="identity-hint">
+                      {sidesChanged ? (
+                        <small>Сохраните стороны для обновления подсказок.</small>
+                      ) : (
+                        <>
+                          <b>
+                            {hint.status === 'conflict' ? 'Конфликт номера' : 'Предположение'}: №{hint.number ?? '?'}
+                            {hint.player_id
+                              ? ` · ${run.context.rosters.find((p) => p.player_id === hint.player_id)?.display_name ?? 'Игрок состава'}`
+                              : ''}
+                          </b>
+                          <small>Подсказка, требует проверки — игрок не назначается автоматически.</small>
+                          {hint.reasons.map((r, i) => (
+                            <small key={i}>{r}</small>
+                          ))}
+                        </>
+                      )}
+                      {hint.evidence_ids.length > 0 && onEvidence && (
+                        <button onClick={() => onEvidence(hint.evidence_ids)}>Кадры номера #{t.track_id}</button>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="muted">Треков в этой версии нет.</p>
+              )}
+            </article>
+            <aside className="surface review-inspector" aria-label="Назначение трека">
+              {t ? (
+                <>
+                  <h3>Назначение трека {t.track_id}</h3>
+                  <div className="decision" role="radiogroup" aria-label="Решение по треку">
+                    {(
+                      [
+                        ['player', 'Игрок из заявки', 'Назначить постоянную личность'],
+                        ['unknown', 'Неизвестный участник', 'Личность не установлена'],
+                        ['exclude', 'Исключить трек', 'Не игрок: судья, зритель, ошибка'],
+                      ] as const
+                    ).map(([key, label, hintText]) => (
+                      <label key={key}>
+                        <input
+                          type="radio"
+                          name={`decision-${t.track_id}`}
+                          checked={decision === key}
+                          disabled={disabled}
+                          onChange={() =>
+                            assign(
+                              t.track_id,
+                              key === 'player'
+                                ? (a?.player_id ??
+                                    run.context.rosters.find((p) => !side || p.side === side)?.player_id ??
+                                    '')
+                                : key === 'exclude'
+                                  ? 'exclude'
+                                  : '',
+                            )
+                          }
+                        />
+                        <span>
+                          <b>{label}</b>
+                          <small>{hintText}</small>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <label className="field">
+                    <span>Игрок</span>
+                    <select
+                      aria-label={`Игрок фрагмента ${t.track_id}`}
+                      value={a?.player_id ?? (a?.excluded_reason != null ? 'exclude' : '')}
+                      disabled={disabled}
+                      onChange={(e) => choosePlayer(t.track_id, e.target.value)}
+                    >
+                      <option value="">Не определён</option>
+                      {run.context.rosters
+                        .filter((p) => !side || p.side === side)
+                        .map((p) => (
+                          <option key={p.player_id} value={p.player_id}>
+                            {p.shirt_number ?? '—'} · {p.display_name}
+                          </option>
+                        ))}
+                      <option value="exclude">Исключить фрагмент</option>
+                    </select>
+                  </label>
+                  {a?.excluded_reason != null && (
+                    <label className="field">
+                      <span>Причина исключения</span>
+                      <input
+                        aria-label={`Причина исключения ${t.track_id}`}
+                        value={a.excluded_reason}
+                        disabled={disabled || splitting}
+                        maxLength={500}
+                        placeholder="Причина исключения"
+                        onChange={(e) => reason(t.track_id, e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <details>
+                    <summary>Источник</summary>
+                    <dl className="small num">
+                      <dt>Версия</dt>
+                      <dd>
+                        {String(run.id).slice(0, 8)} · ревизия {run.revision}
+                      </dd>
+                      <dt>Задание</dt>
+                      <dd>{run.job_id ? String(run.job_id).slice(0, 8) : '—'}</dd>
+                      <dt>UUID игрока</dt>
+                      <dd>{a?.player_id ?? '—'}</dd>
+                    </dl>
+                  </details>
+                  <button onClick={next}>Следующий трек</button>
+                </>
+              ) : null}
+            </aside>
+          </div>
+        )}
+      </div>
+      {rejected.length > 0 && !inspection && (
         <div className="warning conflict-banner" role="alert" aria-label="Неверные назначения">
           <span>
-            Назначения, которые сервер не примет: {rejected.length} — игрок другой команды, не участвовал в матче или не
-            из состава этой версии. Пока они есть, разметка не сохраняется.
+            Назначения, которые сервер не примет: {rejected.length}. Проверьте состав и фрагменты в текущей версии.
           </span>
-          <button
-            disabled={disabled}
-            onClick={() =>
-              change({
-                ...draft.value,
-                assignments: draft.value.assignments.filter((a) => !rejected.includes(a.track_id)),
-              })
-            }
-          >
+          <button disabled={disabled} onClick={clearRejected}>
             Снять их ({rejected.length})
           </button>
         </div>
       )}
-      {conflicts.length > 0 && (
+      {mode !== 'focused' && conflicts.length > 0 && !inspection && (
         <div className="warning conflict-banner" role="alert">
           <span>
             У одного игрока фрагменты, видные одновременно: {conflicts.length} {conflicts.length === 1 ? 'пара' : 'пар'}
-            . Сервер не подтвердит такую версию — обычно это короткие дубли трекера внутри длинного фрагмента.
+            . Пересечение длится больше 3 с. Сверьте фрагменты. Если это дубль, оставьте более полный трек.
           </span>
+          {splitEnabled && (
+            <div className="row wrap">
+              {conflicts.map(({ keep, drop }) => (
+                <button
+                  key={`${keep}-${drop}`}
+                  type="button"
+                  disabled={disabled || splitting}
+                  onClick={() => inspect({ ids: [keep], blockers: [drop] })}
+                >
+                  Сверить треки {keep} и {drop}
+                </button>
+              ))}
+            </div>
+          )}
           <button
-            disabled={disabled}
+            disabled={disabled || splitting}
             onClick={() => change({ ...draft.value, assignments: dropConflicts(run, draft.value.assignments) })}
           >
             Снять более короткие ({new Set(conflicts.map((c) => c.drop)).size})
           </button>
         </div>
       )}
-      {draft.dirty && (
+      {draft.dirty && !splitting && (
         <p className="draft-banner">
           Черновик сопоставления сохранён в этом браузере{dirtyCount ? ` · назначений в черновике: ${dirtyCount}` : ''}.
           Подтверждение версии недоступно до сохранения.
         </p>
       )}
-      <p className="muted small">
-        Несколько треков можно назначить одному игроку. Пересекающиеся по времени треки нужно проверить. Неопределённые
-        треки не попадают в индивидуальную статистику.
-      </p>
-      <ErrorBox error={error || draft.error} />
-      {editable && (
+      {!inspection && <ErrorBox error={error || draft.error} />}
+      {editable && !splitting && (
         <div className="row">
           <span className="muted small" role="status" aria-label="Сохранение">
             {busy
@@ -552,10 +888,9 @@ export function IdentityReview({
                     ? 'изменения сохранятся сами'
                     : 'сохранено'}
           </span>
-          <button className="primary" disabled={disabled || stale || blocked} onClick={save}>
+          <button className="primary" disabled={disabled || stale || blocked || splitting} onClick={save}>
             Сохранить сопоставление
           </button>
-          <button onClick={() => downloadJson(draft.raw ?? draft.value, 'сопоставление.json')}>Скачать черновик</button>
           {draft.corrupt && <button onClick={draft.clear}>Очистить повреждённый черновик</button>}
         </div>
       )}

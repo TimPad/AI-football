@@ -83,7 +83,7 @@ it('retains identity input and short fragments after failed saving and remount',
   const save = vi.fn().mockRejectedValue(new Error('Ошибка связи'));
   const view = render(
     <MemoryRouter>
-      <IdentityReview run={run} actorId="actor" editable onSave={save} />
+      <IdentityReview run={run} actorId="actor" editable onSave={save} view={{ item: 1, page: 1 }} />
     </MemoryRouter>,
   );
   fireEvent.change(screen.getByLabelText('Игрок фрагмента 1'), { target: { value: 'person' } });
@@ -92,7 +92,7 @@ it('retains identity input and short fragments after failed saving and remount',
   view.unmount();
   render(
     <MemoryRouter>
-      <IdentityReview run={run} actorId="actor" editable onSave={save} />
+      <IdentityReview run={run} actorId="actor" editable onSave={save} view={{ item: 1, page: 1 }} />
     </MemoryRouter>,
   );
   expect(screen.getByLabelText('Игрок фрагмента 1')).toHaveValue('person');
@@ -158,7 +158,7 @@ it('excluding a fragment fills a reason, and a blank reason is not sent', async 
     const save = vi.fn().mockResolvedValue(undefined);
     render(
       <MemoryRouter>
-        <IdentityReview run={run} actorId="actor" editable onSave={save} />
+        <IdentityReview run={run} actorId="actor" editable onSave={save} view={{ item: 1, page: 1 }} />
       </MemoryRouter>,
     );
     fireEvent.change(screen.getByLabelText('Игрок фрагмента 1'), { target: { value: 'exclude' } });

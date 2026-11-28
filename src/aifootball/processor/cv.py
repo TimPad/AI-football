@@ -62,15 +62,33 @@ def _ensure_registration(job, video: Path, venue, source: dict, workspace: Works
     return result.summary
 
 
-def run_cv(job_path: Path, video: Path, workspace: Workspace, *, models: Path, ball_model: str | None = None) -> Path:
+def run_cv(
+    job_path: Path,
+    video: Path,
+    workspace: Workspace,
+    *,
+    models: Path,
+    ball_model: str | None = None,
+    tracker: str = 'auto',
+) -> Path:
     from aifootball import cli
     from aifootball.perception.detect import detect_batches, pick_device
     from aifootball.perception.frames import video_fps
+    from aifootball.perception.track import TrackerSettings, select_tracker
     from aifootball.processor.job import EVENTS_MIN_FPS, ball_model_path, ball_settings
 
     job = read_job(job_path)
     source = source_for_job(job, video)
     with workspace.exclusive():
+        previous_tracker = workspace.get_json('cv:tracker')
+        if previous_tracker is None and workspace.get_json('cv:complete') is not None:
+            previous_tracker = TrackerSettings('bytetrack').provenance()
+        if tracker == 'auto' and previous_tracker is not None:
+            tracker = previous_tracker['name']
+        tracking = select_tracker(tracker, video, models)
+        if previous_tracker is not None and previous_tracker != tracking.provenance():
+            raise ValueError('Трекер рабочего каталога изменился. Для новой обработки выберите другой --work-dir')
+        workspace.put_json('cv:tracker', tracking.provenance())
         root = workspace.root / 'artifacts'
         venue_root = workspace.root / 'venue'
         chunks = workspace.root / 'detections'
@@ -255,7 +273,7 @@ def run_cv(job_path: Path, video: Path, workspace: Workspace, *, models: Path, b
             'created_at': datetime.now(UTC).isoformat(timespec='seconds'),
         }
         Workspace._atomic(root / 'meta.json', canonical(meta))
-        args = SimpleNamespace(video=Path(video), match=root, models=Path(models))
+        args = SimpleNamespace(video=Path(video), match=root, models=Path(models), tracker_settings=tracking)
         # Replay one tracker across the whole source, never one tracker per chunk.
         cli.cmd_track(args, venue)
         if schemas.read(root / 'tracks.parquet', 'tracks').is_empty():

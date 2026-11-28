@@ -38,7 +38,7 @@ def action_view(value):
     } | {'auto': is_auto(value)}
 
 
-def action_overview(db, match_id):
+def action_overview(db, match_id, *, run=None):
     context = participation_overview(db, match_id)
     match = get_entity(db, Match, match_id)
     versions = list(
@@ -46,19 +46,26 @@ def action_overview(db, match_id):
             select(ActionVersion).where(ActionVersion.match_id == match_id).order_by(ActionVersion.revision.desc())
         )
     )
-    hall = match.hall_snapshot
+    current = next((v for v in versions if run is None or v.source_analysis_run_id == run.id), None)
+    hall = run.report['pitch'] if run else match.hall_snapshot
     return {
         key: context[key]
         for key in ('match_id', 'match_revision', 'lineup', 'rules', 'protocol_versions', 'analysis_runs')
     } | {
         'revision': versions[0].revision if versions else 0,
-        'current': action_view(versions[0]) if versions else None,
+        'current': action_view(current) if current else None,
         'versions': [
             {'id': v.id, 'revision': v.revision, 'status': v.status, 'created_at': v.created_at, 'auto': is_auto(v)}
             for v in versions
         ],
         'participation_versions': context['versions'],
-        'pitch': {'length_m': hall['pitch_length_m'], 'width_m': hall['pitch_width_m']} if hall else None,
+        'pitch': (
+            {'length_m': hall['length_m'], 'width_m': hall['width_m']}
+            if run
+            else {'length_m': hall['pitch_length_m'], 'width_m': hall['pitch_width_m']}
+            if hall
+            else None
+        ),
     }
 
 

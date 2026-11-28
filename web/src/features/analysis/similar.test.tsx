@@ -59,13 +59,15 @@ describe('similar fragments', () => {
 });
 
 describe('simultaneous fragments of one player', () => {
-  it('treats a short tracker duplicate inside a long fragment as a clash, like the server', () => {
-    // 0,7 с внутри 49 с: пересечение меньше секунды, но начинается за 40 с до конца — сервер отклонит.
-    expect(intervalsClash([[1670, 1719.5]], [[1678.2, 1678.9]])).toBe(true);
+  it('measures only the overlap shared by both fragments, regardless of their order', () => {
+    expect(intervalsClash([[1670, 1719.5]], [[1678.2, 1678.9]])).toBe(false);
+    expect(intervalsClash([[1678.2, 1678.9]], [[1670, 1719.5]])).toBe(false);
+    expect(intervalsClash([[10, 40]], [[20, 23]])).toBe(false);
+    expect(intervalsClash([[10, 40]], [[20, 23.1]])).toBe(true);
     // Передача между треками: новый начинается за 0,5 с до конца прежнего — один человек.
     expect(intervalsClash([[0, 10]], [[9.5, 20]])).toBe(false);
     expect(intervalsClash([[0, 10]], [[12, 20]])).toBe(false);
-    // До 3 с перекрытия — та же передача (ВШЭ Ю — JWH: 2,0 с); больше — два человека.
+    // До 3 с перекрытия — та же передача (ВШЭ Ю — JWH: 2,0 с); большее пересечение требует проверки.
     expect(intervalsClash([[790, 841.7]], [[839.7, 861.4]])).toBe(false);
     expect(intervalsClash([[0, 10]], [[6.5, 20]])).toBe(true);
   });
@@ -73,9 +75,9 @@ describe('simultaneous fragments of one player', () => {
   it('drops the shorter fragment of each clashing pair from the draft', () => {
     const nested = {
       ...run,
-      tracks: [...run.tracks, { ...run.tracks[0], track_id: 7, intervals: [[60, 61]], appearance: RED }],
+      tracks: [...run.tracks, { ...run.tracks[0], track_id: 7, intervals: [[60, 65]], appearance: RED }],
     } as AnalysisRun;
-    // 2 (50–90 с) и 7 (60–61 с) у одного игрока: снимается 7.
+    // 2 (50–90 с) и 7 (60–65 с) у одного игрока: снимается 7.
     const draft = [
       { track_id: 2, player_id: 'p1' },
       { track_id: 7, player_id: 'p1' },
@@ -91,7 +93,7 @@ describe('simultaneous fragments of one player', () => {
   it('warns about conflicts in the draft and fixes them with one button', () => {
     const nested = {
       ...run,
-      tracks: [...run.tracks, { ...run.tracks[0], track_id: 7, intervals: [[60, 61]], appearance: RED }],
+      tracks: [...run.tracks, { ...run.tracks[0], track_id: 7, intervals: [[60, 65]], appearance: RED }],
       assignments: [
         { track_id: 2, player_id: 'p1' },
         { track_id: 7, player_id: 'p1' },
@@ -99,7 +101,7 @@ describe('simultaneous fragments of one player', () => {
     } as AnalysisRun;
     render(
       <MemoryRouter>
-        <IdentityReview run={nested} actorId="admin" editable onSave={vi.fn()} />
+        <IdentityReview run={nested} actorId="admin" editable onSave={vi.fn()} view={{ item: 7, page: 1 }} />
       </MemoryRouter>,
     );
     expect(screen.getByRole('alert')).toHaveTextContent('видные одновременно: 1 пара');

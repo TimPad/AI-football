@@ -2,6 +2,50 @@
   display: grid;
   gap: 12px;
 }
+.focused-review {
+  display: grid;
+  gap: 12px;
+}
+.focused-review h3 {
+  margin: 0;
+}
+.focused-review-heading {
+  justify-content: space-between;
+}
+.track-evidence.focused-review-media {
+  justify-items: center;
+  background: var(--surface-2);
+}
+.track-evidence.focused-review-media .track-thumb,
+.track-evidence.focused-review-media .thumb-missing {
+  inline-size: min(100%, 10rem);
+}
+.focused-review-picker select {
+  inline-size: min(100%, 20rem);
+}
+.focused-review-picker,
+.focused-review .field {
+  margin-block: 4px 0;
+}
+.review-tools-toggle {
+  color: var(--text-muted);
+}
+.review-tools:not([hidden]) {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.review-tools .review-bar {
+  inline-size: 100%;
+}
+@media (pointer: coarse) {
+  .focused-review-actions button,
+  .focused-review-picker button,
+  .focused-review-picker select,
+  .review-tools-toggle {
+    min-block-size: 44px;
+  }
+}
 .review-bar {
   display: flex;
   flex-wrap: wrap;
@@ -544,6 +588,84 @@
 .queue-player.hinted {
   border-color: var(--ok);
   background: var(--ok-soft);
+}
+.track-split,
+.track-split form,
+.track-cut:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.track-split h3,
+.track-split h4,
+.track-split p {
+  margin: 0;
+}
+.track-split input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.track-split-error {
+  color: var(--danger);
+}
+.track-split-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  inline-size: min(100%, 50rem);
+  gap: 12px;
+}
+.track-split-pair:has(.track-storyboard:not([hidden])) {
+  grid-template-columns: 1fr;
+}
+.track-evidence {
+  min-inline-size: 0;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.track-evidence .track-thumb,
+.track-evidence .thumb-missing {
+  display: block;
+  inline-size: min(100%, 8rem);
+  aspect-ratio: 4 / 5;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+.track-storyboard {
+  inline-size: min(100%, 48rem);
+  block-size: auto;
+}
+.track-evidence-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--font-caption);
+}
+.track-gap-list,
+.track-cut .track-video-details[open] {
+  display: grid;
+  gap: 8px;
+}
+.track-part-players {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 8px 12px;
+  inline-size: min(100%, 42rem);
+}
+.track-cut:not([hidden]) {
+  inline-size: 100%;
+}
+.track-split video {
+  width: min(100%, 680px);
+}
+.track-video-file {
+  min-width: 0;
+}
+.track-video-file input {
+  max-width: 100%;
 }
 @media (max-width: 600px) {
   .queue-body {

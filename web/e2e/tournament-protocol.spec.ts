@@ -7,6 +7,7 @@ test('manual protocol snapshots, publication, recovery and responsive layouts', 
   await goal(page);
   await totals(page, 3, 2);
   await expect(page.getByText('Известные голы: 1 : 0', { exact: true })).toBeVisible();
+  await page.getByText('Примечания и документы', { exact: true }).click();
   await page.getByLabel('Прикрепить документ', { exact: true }).setInputFiles({
     name: 'protocol.png',
     mimeType: 'image/png',
@@ -19,12 +20,14 @@ test('manual protocol snapshots, publication, recovery and responsive layouts', 
   await expect(page.getByRole('link', { name: 'protocol.png', exact: true })).toBeVisible();
   await page.getByLabel('Внутренние заметки').fill('PRIVATE-ONLY-NOTE');
   await expect(page.getByText(/Сохранено · Внутренние/)).toBeVisible();
+  await page.getByText('Сохранение без публикации', { exact: true }).click();
   await page.getByRole('button', { name: 'Завершить матч', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Подтвердить протокол', exact: true })).toBeEnabled();
   await page.getByLabel('Подтверждаю протокол с указанными пропусками').check();
+  await expect(page.getByRole('button', { name: 'Подтвердить протокол', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Подтвердить протокол', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Открыть для исправления' })).toBeVisible();
-  await page.getByRole('button', { name: 'Опубликовать версию 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Опубликовать протокол', exact: true }).click();
+  await page.getByText('Версии протокола', { exact: true }).click();
   const publicLink = page.getByRole('link', { name: 'Публичная версия ↗', exact: true });
   await expect(publicLink).toBeVisible();
   const url = await publicLink.getAttribute('href');

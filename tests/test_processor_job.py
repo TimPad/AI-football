@@ -75,6 +75,10 @@ def test_package_has_real_thumbnails_short_tracks_and_absolute_times(venue, tmp_
     assert short['has_metrics'] is False
     assert short['thumb'] is not None
     assert result.files[short['thumb']].startswith(b'\xff\xd8')
+    assert result.files['thumbs/1-review.jpg'].startswith(b'\xff\xd8')
+    assert 2 <= len(short['review_frames']) <= 9
+    assert short['review_frames'] == sorted(set(short['review_frames']))
+    assert all(10 <= ts < 20 for ts in short['review_frames'])
     assert result.checks['partial']
     assert str(video).encode() not in result.files['manifest.json']
     assert all(not name.endswith('.mp4') for name in result.files)

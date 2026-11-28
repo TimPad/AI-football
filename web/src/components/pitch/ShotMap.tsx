@@ -24,7 +24,12 @@ const RESULT = (s: Shot) =>
         : s.outcome === 'off_target'
           ? 'Мимо ворот'
           : 'Исход неизвестен';
-const minute = (ms: number | null) => (ms == null ? null : `${Math.floor(ms / 60000) + 1}'`);
+function shotTime(ms: number | null, video: boolean) {
+  if (ms == null) return null;
+  const minutes = Math.floor(ms / 60000);
+  const seconds = String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+  return video ? `${minutes}:${seconds} на видео` : `${minutes + 1}'`;
+}
 
 // Точки ударов в координатах площадки из проверенных действий; без xG и без разворота по атаке.
 export function ShotMap({
@@ -33,12 +38,14 @@ export function ShotMap({
   widthM,
   homeName,
   awayName,
+  videoTime = false,
 }: {
   shots: Shot[];
   lengthM: number;
   widthM: number;
   homeName: string;
   awayName: string;
+  videoTime?: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(shots.find((s) => s.goal)?.id ?? shots[0]?.id ?? null);
   if (!shots.length) return <p className="muted">Ударов с отмеченной точкой нет.</p>;
@@ -73,7 +80,7 @@ export function ShotMap({
           <span className="shot-detail">
             <i className={`side-dot ${current.side}`} aria-hidden="true" />
             {[
-              minute(current.start_ms),
+              shotTime(current.start_ms, videoTime),
               current.player ?? (current.side === 'home' ? homeName : awayName),
               RESULT(current),
             ]
@@ -87,7 +94,7 @@ export function ShotMap({
           </span>
           <span>
             <i className="dot hollow" />
-            мимо или заблокирован
+            остальные удары
           </span>
           <span>
             <i className="dot goal" />

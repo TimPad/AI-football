@@ -1,7 +1,7 @@
 import { Plus, Trash2, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type FormEvent, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, all, api, post } from '../../api/client';
 import { type Player, type ProfilePlayer, positions, type TeamProfile } from '../../api/domain';
 import { ErrorBox, Field, Loading, useLoad } from '../../components/ui';
@@ -101,6 +101,8 @@ export function TeamPage() {
 }
 function TeamPageContent({ id }: { id?: string }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [saved, setSaved] = useState(Boolean(location.state?.teamCreated));
   const state = useLoad(async () => {
     const [existing, players] = await Promise.all([
       id ? api<TeamProfile>(`/teams/${id}`) : Promise.resolve(undefined),
@@ -114,9 +116,11 @@ function TeamPageContent({ id }: { id?: string }) {
       <TeamEditor
         key={`${id ?? 'new'}:${state.data.existing?.revision ?? 0}`}
         {...state.data}
+        savedInitially={saved}
         onSaved={(team) => {
           state.setData({ ...state.data!, existing: team });
-          if (!id) navigate(`/teams/${team.id}`, { replace: true });
+          setSaved(true);
+          if (!id) navigate(`/teams/${team.id}`, { replace: true, state: { teamCreated: true } });
         }}
       />
       {state.data.existing && <CaptainAccessPanel teamId={state.data.existing.id} players={state.data.players} />}
@@ -130,6 +134,7 @@ export function TeamEditor({
   onSaved,
   onSubmit,
   embedded = false,
+  savedInitially = false,
   draftScope,
   actorId,
   imagePrefix = '/catalog/images',
@@ -141,6 +146,7 @@ export function TeamEditor({
   onSaved: (team: TeamProfile) => void;
   onSubmit?: (body: TeamSave) => Promise<TeamProfile>;
   embedded?: boolean;
+  savedInitially?: boolean;
   draftScope?: string;
   actorId?: string;
   imagePrefix?: string;
@@ -161,7 +167,7 @@ export function TeamEditor({
   const [uploads, setUploads] = useState(0);
   const [selected, setSelected] = useState('');
   const [restored] = useState(draft.dirty);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(savedInitially);
   const locked = busy || d.attempted || draft.corrupt || !!existing?.archived;
   function change(next: Draft) {
     setSaved(false);
@@ -463,12 +469,8 @@ export function TeamEditor({
           >
             {busy ? 'Сохраняем…' : d.attempted ? 'Повторить сохранение' : 'Сохранить'}
           </button>
-          <span className="muted">
-            {saved
-              ? 'Сохранено'
-              : draft.dirty
-                ? 'Изменения сохраняются в черновике'
-                : 'Команда и игроки сохранятся вместе'}
+          <span className="muted" role="status">
+            {draft.dirty ? 'Изменения в черновике' : saved ? 'Команда сохранена' : null}
           </span>
         </div>
       </form>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { ApiError, api } from '../../api/client';
 import type { AnalysisJob, AnalysisOverview, AnalysisRun, PublicAnalysis } from '../../api/domain';
 import { plural } from '../../components/plural';
@@ -11,6 +11,8 @@ import { MatchUnderstanding } from './MatchUnderstanding';
 import { TRACK_FILTERS } from './reviewQueue';
 import { TeamReviewPanel } from './TeamReviewPanel';
 import type { UnderstandingView } from './understandingTypes';
+import { VideoUpload } from './VideoUpload';
+import './review-workspace.css';
 
 export type ReviewNav = {
   params: URLSearchParams;
@@ -21,17 +23,23 @@ export function VideoAnalysisTab({
   actorId,
   canManage,
   nav,
+  renderReport,
 }: {
   matchId: string;
   actorId: string;
   canManage: boolean;
   nav?: ReviewNav;
+  renderReport?: (run: AnalysisRun) => ReactNode;
 }) {
   const state = useLoad(() => api<AnalysisOverview>(`/matches/${matchId}/analysis`), matchId);
   const [localSelected, setLocal] = useState<string>();
   // Выбор версии — в URL рабочего места; материал другой версии не подставляется.
   const selected = nav ? (nav.params.get('run_id') ?? undefined) : localSelected;
-  const setSelected = (id: string) => (nav ? nav.update({ run_id: id, item_id: null, page: null }) : setLocal(id));
+  const setSelected = (id: string) => {
+    if (id === selected) return;
+    if (nav) nav.update({ run_id: id, item_id: null, page: null, task: null });
+    else setLocal(id);
+  };
   const key = `aifootball:analysis-command:v1:${actorId}:${matchId}`;
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -71,6 +79,10 @@ export function VideoAnalysisTab({
       result(value);
       return value;
     } catch (e) {
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+        localStorage.removeItem(key);
+        state.reload();
+      }
       setError(e);
       throw e;
     } finally {
@@ -136,153 +148,135 @@ export function VideoAnalysisTab({
     (canManage ? newestId : undefined) ??
     state.data?.active_run_id ??
     state.data?.runs[0]?.id;
-  return (
-    <div className="analysis-workflow">
-      <section className="surface">
-        <h2>Видеоанализ</h2>
-        {canManage ? (
-          <details className="analysis-upload" key={`upload:${hasRuns}`} open={!hasRuns}>
-            <summary>
-              <b>{hasRuns ? 'Новая обработка записи' : 'Как получить видеоанализ'}</b>
-            </summary>
-            <p>
-              Скачайте задание матча, обработайте запись на своём компьютере и загрузите результат. Само видео остаётся
-              у вас.
-            </p>
-            <div className="analysis-steps">
-              <div>
-                <b>1. Получить задание</b>
-                <p>Сначала выберите зал и камеру, заполните составы матча.</p>
-                <button
-                  disabled={busy || !!pending || !!(corrupt && !resetCorrupt)}
-                  onClick={() => void json(`/matches/${matchId}/analysis/jobs`, {}).catch(() => {})}
-                >
-                  Создать задание
-                </button>
-              </div>
-              <details className="analysis-step-details" key={`cli:${hasJobs}`} open={!hasJobs}>
-                <summary>
-                  <b>2. Обработать запись</b>
-                  {hasJobs && <span className="muted"> · команда CLI</span>}
-                </summary>
-                <p>Запустите CLI из проекта на компьютере с видео:</p>
-                <code className="processor-command">
-                  python -m aifootball.cli process-job --job job.zip --video match.mp4 --output result.zip
-                </code>
-                <p className="muted">На сайте нет прогресса локальной программы. Результат: result.zip.</p>
-              </details>
-              <div>
-                <b>3. Загрузить результат</b>
-                <label className="field">
-                  <span>Пакет результата ZIP</span>
-                  <input
-                    aria-label="Пакет результата ZIP"
-                    type="file"
-                    accept=".zip,application/zip"
-                    disabled={busy}
-                    onChange={(e) => setFile(e.target.files?.[0])}
-                  />
-                </label>
-                <button
-                  className="primary"
-                  disabled={
-                    busy || !file || !!(corrupt && !resetCorrupt) || (!!pending && !pending.path.endsWith('/imports'))
-                  }
-                  onClick={() => void upload()}
-                >
-                  Загрузить результат
-                </button>
-                <small>До 100 МБ. Задание, камера и составы должны совпадать.</small>
-              </div>
-            </div>
+  const videoUpload = (
+    <VideoUpload
+      matchId={matchId}
+      onReady={(runId, select) => {
+        state.reload();
+        if (select) setSelected(runId);
+      }}
+    />
+  );
+  const uploadPanel = (
+    <section className="surface">
+      {canManage &&
+        (hasRuns ? (
+          <details>
+            <summary>Загрузить другую запись</summary>
+            {videoUpload}
           </details>
         ) : (
-          <p className="muted">
-            Для выдачи заданий, загрузки и подтверждения требуется право Админ+. Его выдаёт владелец установки.
+          <>
+            <h2>Загрузить запись</h2>
+            {videoUpload}
+          </>
+        ))}
+      {canManage ? (
+        <details className="analysis-upload">
+          <summary>Импорт ZIP и внешняя обработка</summary>
+          <p>
+            Скачайте задание матча, обработайте запись на своём компьютере и загрузите результат. Само видео остаётся у
+            вас.
           </p>
-        )}
-        <ErrorBox error={error || (!resetCorrupt && corrupt)} />
-        {pending && (
-          <div className="draft-banner">
-            <p>
-              Есть незавершённая отправка. При потере ответа повтор возвращает прежний результат.
-              {pending.path.endsWith('/imports') && ' Выберите тот же ZIP перед повтором.'}
-            </p>
-            <div className="row">
-              <button disabled={busy || (pending.path.endsWith('/imports') && !file)} onClick={() => void retry()}>
-                Повторить отправку
-              </button>
+          <div className="analysis-steps">
+            <div>
+              <b>1. Получить задание</b>
+              <p>Сначала выберите зал и камеру, заполните составы матча.</p>
               <button
-                disabled={busy}
-                onClick={() => {
-                  downloadJson(pending, 'команда-аналитики.json');
-                  localStorage.removeItem(key);
-                  setPending(null);
-                  state.reload();
-                }}
+                disabled={busy || !!pending || !!(corrupt && !resetCorrupt)}
+                onClick={() => void json(`/matches/${matchId}/analysis/jobs`, {}).catch(() => {})}
               >
-                Скачать команду и снять блокировку
+                Создать задание
               </button>
             </div>
+            <details className="analysis-step-details" key={`cli:${hasJobs}`} open={!hasJobs}>
+              <summary>
+                <b>2. Обработать запись</b>
+                {hasJobs && <span className="muted"> · команда CLI</span>}
+              </summary>
+              <p>Запустите CLI из проекта на компьютере с видео:</p>
+              <code className="processor-command">
+                python -m aifootball.cli process-job --job job.zip --video match.mp4 --output result.zip
+              </code>
+              <p className="muted">На сайте нет прогресса локальной программы. Результат: result.zip.</p>
+            </details>
+            <div>
+              <b>3. Загрузить результат</b>
+              <label className="field">
+                <span>Пакет результата ZIP</span>
+                <input
+                  aria-label="Пакет результата ZIP"
+                  type="file"
+                  accept=".zip,application/zip"
+                  disabled={busy}
+                  onChange={(e) => setFile(e.target.files?.[0])}
+                />
+              </label>
+              <button
+                className="primary"
+                disabled={
+                  busy || !file || !!(corrupt && !resetCorrupt) || (!!pending && !pending.path.endsWith('/imports'))
+                }
+                onClick={() => void upload()}
+              >
+                Загрузить результат
+              </button>
+              <small>До 100 МБ. Задание, камера и составы должны совпадать.</small>
+            </div>
           </div>
-        )}
-        {corrupt && !resetCorrupt && (
-          <button
-            onClick={() => {
-              downloadJson(localStorage.getItem(key), 'повреждённая-команда.json');
-              localStorage.removeItem(key);
-              setResetCorrupt(true);
-            }}
-          >
-            Скачать и очистить повреждённую команду
-          </button>
-        )}
-      </section>
+        </details>
+      ) : (
+        <p className="muted">
+          Для выдачи заданий, загрузки и подтверждения требуется право Админ+. Его выдаёт владелец установки.
+        </p>
+      )}
+      <ErrorBox error={error || (!resetCorrupt && corrupt)} />
+      {pending && (
+        <div className="draft-banner">
+          <p>
+            Есть незавершённая отправка. При потере ответа повтор возвращает прежний результат.
+            {pending.path.endsWith('/imports') && ' Выберите тот же ZIP перед повтором.'}
+          </p>
+          <div className="row">
+            <button disabled={busy || (pending.path.endsWith('/imports') && !file)} onClick={() => void retry()}>
+              Повторить отправку
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => {
+                downloadJson(pending, 'команда-аналитики.json');
+                localStorage.removeItem(key);
+                setPending(null);
+                state.reload();
+              }}
+            >
+              Скачать команду и снять блокировку
+            </button>
+          </div>
+        </div>
+      )}
+      {corrupt && !resetCorrupt && (
+        <button
+          onClick={() => {
+            downloadJson(localStorage.getItem(key), 'повреждённая-команда.json');
+            localStorage.removeItem(key);
+            setResetCorrupt(true);
+          }}
+        >
+          Скачать и очистить повреждённую команду
+        </button>
+      )}
+    </section>
+  );
+  return (
+    <div className="analysis-workflow">
+      {state.data && !hasRuns && uploadPanel}
       {!state.data ? (
         <Loading error={state.error} retry={state.reload} />
       ) : (
         <>
           <ErrorBox error={state.error} />
-          <section className="surface">
-            <h2>Версии отчёта</h2>
-            {!state.data.jobs.length && !state.data.runs.length && <p>Отчётов пока нет</p>}
-            {state.data.jobs.length > 0 && (
-              <details className="analysis-jobs" key={`jobs:${hasRuns}`} open={!hasRuns}>
-                <summary>Задания на обработку · {state.data.jobs.length}</summary>
-                {state.data.jobs.map((j) => (
-                  <div className="analysis-job" key={j.id}>
-                    <span>
-                      <JobStatus jobId={j.id} overview={state.data!} /> ·{' '}
-                      {new Date(j.created_at).toLocaleString('ru-RU')}
-                    </span>
-                    <a className="button" href={`/api/v1/matches/${matchId}/analysis/jobs/${j.id}/package`}>
-                      Скачать job.zip
-                    </a>
-                  </div>
-                ))}
-              </details>
-            )}
-            {state.data.runs.length > 0 && (
-              <label className="field">
-                <span>Версия отчёта</span>
-                <select
-                  aria-label="Версия отчёта"
-                  value={selectedId ?? ''}
-                  disabled={busy}
-                  onChange={(e) => setSelected(e.target.value)}
-                >
-                  {state.data.runs.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.status === 'confirmed' ? 'Подтверждён' : 'На проверке'} ·{' '}
-                      {new Date(r.created_at).toLocaleString('ru-RU')}
-                      {r.id === state.data!.active_run_id ? ' · активный' : ''}
-                      {r.id === state.data!.published_run_id ? ' · опубликован' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </section>
+          {!state.data.runs.length && <p className="muted">Отчётов пока нет</p>}
           {selectedId && (
             <RunContent
               key={selectedId}
@@ -297,8 +291,51 @@ export function VideoAnalysisTab({
               nav={nav}
               newestId={newestId}
               onSelect={setSelected}
+              renderReport={renderReport}
             />
           )}
+          {(state.data.jobs.length > 0 || state.data.runs.length > 1) && (
+            <details className="surface match-extra">
+              <summary>Задания и версии отчёта</summary>
+              {state.data.jobs.length > 0 && (
+                <details className="analysis-jobs" key={`jobs:${hasRuns}`} open={!hasRuns}>
+                  <summary>Задания на обработку · {state.data.jobs.length}</summary>
+                  {state.data.jobs.map((j) => (
+                    <div className="analysis-job" key={j.id}>
+                      <span>
+                        <JobStatus jobId={j.id} overview={state.data!} /> ·{' '}
+                        {new Date(j.created_at).toLocaleString('ru-RU')}
+                      </span>
+                      <a className="button" href={`/api/v1/matches/${matchId}/analysis/jobs/${j.id}/package`}>
+                        Скачать job.zip
+                      </a>
+                    </div>
+                  ))}
+                </details>
+              )}
+              {state.data.runs.length > 0 && (
+                <label className="field">
+                  <span>Версия отчёта</span>
+                  <select
+                    aria-label="Версия отчёта"
+                    value={selectedId ?? ''}
+                    disabled={busy}
+                    onChange={(e) => setSelected(e.target.value)}
+                  >
+                    {state.data.runs.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.status === 'confirmed' ? 'Подтверждён' : 'На проверке'} ·{' '}
+                        {new Date(r.created_at).toLocaleString('ru-RU')}
+                        {r.id === state.data!.active_run_id ? ' · активный' : ''}
+                        {r.id === state.data!.published_run_id ? ' · опубликован' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </details>
+          )}
+          {hasRuns && canManage && uploadPanel}
         </>
       )}
     </div>
@@ -316,8 +353,10 @@ function RunContent({
   nav,
   newestId,
   onSelect,
+  renderReport,
 }: {
   nav?: ReviewNav;
+  renderReport?: (run: AnalysisRun) => ReactNode;
   newestId?: string;
   onSelect: (id: string) => void;
   id: string;
@@ -334,6 +373,7 @@ function RunContent({
     `${id}:${overview.analysis_revision}:${JSON.stringify(overview.runs)}`,
   );
   const [dirty, setDirty] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [episodeDirty, setEpisodeDirty] = useState(false);
   const [focusedEvidence, setFocusedEvidence] = useState<string[]>([]);
   const [autoNote, setAutoNote] = useState<string | null>(null);
@@ -357,7 +397,9 @@ function RunContent({
       `${base}/${kind}`,
       {
         expected_revision: run.revision,
-        ...(kind === 'assignments' ? {} : { expected_analysis_revision: overview.analysis_revision }),
+        ...(['assignments', 'track-split', 'track-group'].includes(kind)
+          ? {}
+          : { expected_analysis_revision: overview.analysis_revision }),
         ...extra,
       },
       method,
@@ -373,182 +415,226 @@ function RunContent({
   return (
     <>
       <section className="surface">
-        <h2>{run.status === 'review' ? 'На проверке' : 'Подтверждённый отчёт'}</h2>
-        <p>
-          Запись: {measure(source.duration_s)} с · обработано: {measure(match.processed_s)} с · фрагментов:{' '}
-          {run.tracks.length}
-        </p>
+        <h2>{run.status === 'review' ? 'Проверьте игроков' : 'Результат обработки'}</h2>
         <ErrorBox error={state.error} />
         {(run.checks.critical_errors as string[]).map((text, i) => (
           <p className="error" key={i}>
             {text}
           </p>
         ))}
-        {(run.checks.warnings as string[]).map((text, i) => (
-          <p className="warning" key={i}>
-            {text}
+        <details className="review-quality">
+          <summary>Данные обработки</summary>
+          <p>
+            Запись: {measure(source.duration_s)} с · обработано: {measure(match.processed_s)} с · фрагментов:{' '}
+            {run.tracks.length}
           </p>
-        ))}
+          {(run.checks.warnings as string[]).map((text, i) => (
+            <p className="warning" key={i}>
+              {text}
+            </p>
+          ))}
+        </details>
         {!run.passed && <p className="error">Проверка качества не пройдена. Подтверждение заблокировано.</p>}
-        {canManage && (
+        {canManage && run.status === 'confirmed' && (
           <div className="row">
-            {run.status === 'review' ? (
-              <button
-                className="primary"
-                disabled={busy || dirty || episodeDirty || !run.passed}
-                onClick={() => void change('confirm').catch(() => {})}
-              >
-                Подтвердить аналитику
-              </button>
-            ) : (
+            {run.status === 'confirmed' && (
               <>
-                <button
-                  disabled={busy || run.id === overview.active_run_id}
-                  onClick={() => void change('activate').catch(() => {})}
-                >
-                  Выбрать активным
-                </button>
-                <button
-                  className="primary"
-                  disabled={busy || run.id === overview.published_run_id}
-                  onClick={() => void change('publish').catch(() => {})}
-                >
-                  Опубликовать аналитику
-                </button>
-                <button disabled={busy} onClick={() => void change('reviews').catch(() => {})}>
-                  Новая проверка игроков
-                </button>
+                {run.id === overview.published_run_id ? (
+                  <span className="chip ok" role="status">
+                    Аналитика на сайте
+                  </span>
+                ) : (
+                  <button className="primary" disabled={busy} onClick={() => void change('publish').catch(() => {})}>
+                    Опубликовать статистику
+                  </button>
+                )}
+                <details>
+                  <summary>Исправить данные</summary>
+                  <div className="row">
+                    {nav ? (
+                      <button type="button" onClick={() => nav.update({ tab: 'actions', run_id: id })}>
+                        Изменить пасы и удары
+                      </button>
+                    ) : (
+                      <a className="button" href={`?tab=actions&run_id=${encodeURIComponent(id)}`}>
+                        Изменить пасы и удары
+                      </a>
+                    )}
+                    <button disabled={busy} onClick={() => void change('reviews').catch(() => {})}>
+                      Исправить игроков
+                    </button>
+                    {run.id !== overview.active_run_id && (
+                      <button disabled={busy} onClick={() => void change('activate').catch(() => {})}>
+                        Выбрать активным
+                      </button>
+                    )}
+                  </div>
+                </details>
               </>
             )}
-            {(dirty || episodeDirty) && <small>Завершите сохранение проверки.</small>}
           </div>
         )}
         <AutoSources run={run} note={autoNote} />
       </section>
-      {privateEnabled && (
-        <div className="segmented review-task" role="group" aria-label="Вид задачи">
-          <button
-            aria-pressed={task === 'identity'}
-            className={task === 'identity' ? 'active' : ''}
-            onClick={() => setTask('identity')}
-          >
-            Личности
-          </button>
-          <button
-            aria-pressed={task === 'episode'}
-            className={task === 'episode' ? 'active' : ''}
-            onClick={() => setTask('episode')}
-          >
-            Эпизоды
-          </button>
-        </div>
-      )}
-      {canManage && (
-        <TeamReviewPanel
-          run={run}
-          actorId={actorId}
-          onChanged={() => {
-            state.reload();
-            refresh();
-          }}
-        />
-      )}
-      {task === 'identity' && canManage && newestId && run.id !== newestId && (
-        <p className="warning row wrap" role="status" aria-label="Разметка в новой версии">
-          Разметка игроков ведётся в самой новой версии матча.
-          <button type="button" onClick={() => onSelect(newestId)}>
-            Перейти к разметке
-          </button>
-        </p>
-      )}
-      {task === 'identity' && canManage && run.id === newestId && run.status === 'confirmed' && (
-        <p className="row wrap" role="status" aria-label="Продолжить разметку">
-          Версия подтверждена: изменения пойдут в новую проверку с копией всех решений.
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              void change('reviews')
-                .then((r) => onSelect(r.id))
-                .catch(() => {})
-            }
-          >
-            Продолжить разметку
-          </button>
-        </p>
-      )}
-      {task === 'identity' && (
-        <IdentityReview
-          run={run}
-          actorId={actorId}
-          editable={canManage && run.status === 'review' && run.id === newestId && !busy && !episodeDirty}
-          onDirty={setDirty}
-          onSave={async (values) => {
-            try {
-              const result = await change('assignments', values, 'PUT');
-              understanding.reload();
-              return result;
-            } catch (e) {
-              // Загружена более новая версия: обновить список версий, чтобы появился переход к ней.
-              if (e instanceof ApiError && e.code === 'stale_analysis_run') refresh();
-              throw e;
-            }
-          }}
-          suggestions={understanding.data?.identity_suggestions}
-          onEvidence={(ids) => {
-            setFocusedEvidence(ids);
-            if (privateEnabled) setTask('episode');
-          }}
-          view={
-            nav
-              ? {
-                  filter: TRACK_FILTERS.find((f) => f.id === nav.params.get('filter'))?.id,
-                  page: Math.max(1, Number(nav.params.get('page')) || 1),
-                  item:
-                    Number.isInteger(Number(nav.params.get('item_id'))) && nav.params.get('item_id')
-                      ? Number(nav.params.get('item_id'))
-                      : null,
-                }
-              : undefined
-          }
-          onView={
-            nav
-              ? (patch) =>
-                  nav.update(
-                    {
-                      ...(patch.filter !== undefined ? { filter: patch.filter } : {}),
-                      ...(patch.page !== undefined ? { page: String(patch.page) } : {}),
-                      ...(patch.item !== undefined ? { item_id: patch.item == null ? null : String(patch.item) } : {}),
-                    },
-                    { replace: patch.item === undefined },
-                  )
-              : undefined
-          }
-        />
-      )}
-      {privateEnabled && task === 'episode' && (
+      {run.status === 'confirmed' && renderReport ? (
+        renderReport(run)
+      ) : (
         <>
-          <ErrorBox error={understanding.error} />
-          {understanding.data ? (
-            <MatchUnderstanding
-              value={understanding.data}
+          {task === 'episode' && (
+            <div className="row">
+              <button type="button" onClick={() => setTask('identity')}>
+                К проверке игроков
+              </button>
+            </div>
+          )}
+          {task === 'identity' && canManage && newestId && run.id !== newestId && (
+            <p className="warning row wrap" role="status" aria-label="Разметка в новой версии">
+              Разметка игроков ведётся в самой новой версии матча.
+              <button type="button" onClick={() => onSelect(newestId)}>
+                Перейти к разметке
+              </button>
+            </p>
+          )}
+          {task === 'identity' && canManage && run.id === newestId && run.status === 'confirmed' && (
+            <p className="row wrap" role="status" aria-label="Продолжить разметку">
+              Версия подтверждена: изменения пойдут в новую проверку с копией всех решений.
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void change('reviews')
+                    .then((r) => onSelect(r.id))
+                    .catch(() => {})
+                }
+              >
+                Продолжить разметку
+              </button>
+            </p>
+          )}
+          {task === 'identity' && (
+            <IdentityReview
               run={run}
               actorId={actorId}
-              editable={run.status === 'review' && !busy && !dirty}
-              focusedEvidence={focusedEvidence}
-              onDirty={setEpisodeDirty}
-              onChanged={(value) => {
-                understanding.setData(value);
-                state.setData({ ...run, revision: value.revision });
-                refresh();
+              editable={canManage && run.status === 'review' && run.id === newestId && !busy && !episodeDirty}
+              onDirty={setDirty}
+              onInspecting={setInspecting}
+              onSave={async (values) => {
+                try {
+                  const result = await change('assignments', values, 'PUT');
+                  understanding.reload();
+                  return result;
+                } catch (e) {
+                  // Загружена более новая версия: обновить список версий, чтобы появился переход к ней.
+                  if (e instanceof ApiError && e.code === 'stale_analysis_run') refresh();
+                  throw e;
+                }
               }}
+              onSplit={async (split, values) => {
+                const result = await change('track-split', { ...values, ...split });
+                if (!('status' in result)) throw Error('Сервер не вернул разрезанный трек');
+                understanding.reload();
+                return result;
+              }}
+              onBreakGroup={async (ids, values) => {
+                const result = await change('track-group', { ...values, break_after_track_ids: ids });
+                if (!('status' in result)) throw Error('Сервер не вернул обновлённые группы');
+                return result;
+              }}
+              onJoinGroup={async ([before_track_id, after_track_id], values) => {
+                const result = await change('track-join', { ...values, before_track_id, after_track_id });
+                if (!('status' in result)) throw Error('Сервер не вернул сохранённую склейку');
+                return result;
+              }}
+              suggestions={understanding.data?.identity_suggestions}
+              onEvidence={(ids) => {
+                setFocusedEvidence(ids);
+                if (privateEnabled) setTask('episode');
+              }}
+              view={
+                nav
+                  ? {
+                      filter: TRACK_FILTERS.find((f) => f.id === nav.params.get('filter'))?.id,
+                      page: Math.max(1, Number(nav.params.get('page')) || 1),
+                      item:
+                        Number.isInteger(Number(nav.params.get('item_id'))) && nav.params.get('item_id')
+                          ? Number(nav.params.get('item_id'))
+                          : null,
+                    }
+                  : undefined
+              }
+              onView={
+                nav
+                  ? (patch) =>
+                      nav.update(
+                        {
+                          ...(patch.filter !== undefined ? { filter: patch.filter } : {}),
+                          ...(patch.page !== undefined ? { page: String(patch.page) } : {}),
+                          ...(patch.item !== undefined
+                            ? { item_id: patch.item == null ? null : String(patch.item) }
+                            : {}),
+                        },
+                        { replace: patch.item === undefined },
+                      )
+                  : undefined
+              }
             />
-          ) : (
-            <Loading error={understanding.error} retry={understanding.reload} />
+          )}
+          {privateEnabled && task === 'episode' && (
+            <>
+              <ErrorBox error={understanding.error} />
+              {understanding.data ? (
+                <MatchUnderstanding
+                  value={understanding.data}
+                  run={run}
+                  actorId={actorId}
+                  editable={run.status === 'review' && !busy && !dirty}
+                  focusedEvidence={focusedEvidence}
+                  onDirty={setEpisodeDirty}
+                  onChanged={(value) => {
+                    understanding.setData(value);
+                    state.setData({ ...run, revision: value.revision });
+                    refresh();
+                  }}
+                />
+              ) : (
+                <Loading error={understanding.error} retry={understanding.reload} />
+              )}
+            </>
           )}
         </>
       )}
-      <details className="surface review-metrics">
+      {!inspecting && canManage && run.status === 'review' && (
+        <section className="surface review-finish" aria-label="Завершить проверку">
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || dirty || episodeDirty || !run.passed || !run.assignments.some((a) => a.player_id)}
+            onClick={() => void change('confirm').catch(() => {})}
+          >
+            Сохранить разметку игроков
+          </button>
+          {(dirty || episodeDirty) && <small role="status">Сохраняем решения…</small>}
+        </section>
+      )}
+      {!inspecting && canManage && (
+        <details className="surface review-other">
+          <summary>Эпизоды и проверка командами</summary>
+          {privateEnabled && task === 'identity' && (
+            <button type="button" onClick={() => setTask('episode')}>
+              Эпизоды
+            </button>
+          )}
+          <TeamReviewPanel
+            run={run}
+            actorId={actorId}
+            onChanged={() => {
+              state.reload();
+              refresh();
+            }}
+          />
+        </details>
+      )}
+      <details className="surface review-metrics" hidden={inspecting}>
         <summary>
           {run.status === 'review' ? 'Предварительные показатели записи' : 'Показатели этой версии'}
           <span className="muted"> · таблицы треков и игроков; карты команд — в «Отчёте»</span>
@@ -677,7 +763,7 @@ function AutoSources({ run, note }: { run: AnalysisRun; note: string | null }) {
           время на площадке у {plural(auto.players ?? 0, ['игрока', 'игроков', 'игроков'])}
           {auto.action_version_id ? (
             <>
-              , <a href="?tab=actions">действия №{auto.action_revision}</a> —{' '}
+              , <a href={`?tab=actions&run_id=${encodeURIComponent(run.id)}`}>действия №{auto.action_revision}</a> —{' '}
               {plural(auto.passes ?? 0, ['передача', 'передачи', 'передач'])}
             </>
           ) : null}

@@ -229,7 +229,9 @@ def test_ordinary_admin_cannot_read_private_stats(admin_client, analytics_match)
     assert admin_client.get(f'/api/v1/matches/{analytics_match["id"]}/action-stats').status_code == 403
 
 
-def _cv_run_with_passes(client, match, *, side_map=None, publish=True, report=None, manifest=None, checks=None):
+def _cv_run_with_passes(
+    client, match, *, side_map=None, publish=True, report=None, manifest=None, checks=None, extra_events=None
+):
     """Импорт пакета версии 3 (две передачи команды A: точная и неточная), подтверждение и публикация."""
     from uuid import uuid4
 
@@ -252,7 +254,7 @@ def _cv_run_with_passes(client, match, *, side_map=None, publish=True, report=No
                 manifest and manifest(m),
                 checks and checks(c),
             ),
-            extras={'events.json': events_doc()},
+            extras={'events.json': extra_events if extra_events is not None else events_doc()},
         ),
     )
     assert run.status_code == 200, run.text
@@ -453,3 +455,62 @@ def test_manual_actions_take_positions_from_the_published_video_analysis(admin_c
     _cv_run_with_passes(admin_client, match, report=_positions_report)
     stats = admin_client.get(f'/api/v1/matches/{match["id"]}/action-stats').json()
     assert stats['source']['kind'] == 'manual' and len(stats['positions']) == 2
+
+
+def test_model_shots_preview_and_publication(admin_client, analytics_match):
+    import json
+
+    from test_analysis_exchange import events_doc
+
+    from .test_analysis_assignments import command
+
+    doc = json.loads(events_doc())
+    doc['candidates'] = [
+        {
+            'kind': 'shot',
+            'team': 'A',
+            'start_s': 10,
+            'on_target': True,
+            'confidence': 0.7,
+            'track_id': 1,
+            'start_xy': [8, 9],
+        },
+        {'kind': 'shot', 'team': 'B', 'start_s': 40, 'on_target': None, 'confidence': 0.6},
+    ]
+    run = _cv_run_with_passes(admin_client, analytics_match, publish=False, extra_events=json.dumps(doc).encode())
+    mid = analytics_match['id']
+    private = admin_client.get(f'/api/v1/matches/{mid}/action-stats?run_id={run["id"]}')
+    assert private.status_code == 200, private.text
+    data = private.json()
+    assert _row(data, 'shots_total')['home']['value'] == 1
+    assert _row(data, 'shots_on_target')['source'] == 'cv_auto'
+    assert len(data['shots']) == 1 and data['shots'][0]['player_id'] is not None
+    assert data['shots'][0]['x'] == 8 and not data['shots'][0]['goal']
+    url = f'/api/v1/public/matches/{mid}/action-stats'
+    assert admin_client.get(url).status_code == 404
+    published = command(admin_client, analytics_match, run, 'publish')
+    assert published.status_code == 200, published.text
+    assert _row(admin_client.get(url).json(), 'shots_total')['away']['value'] == 1
+
+
+def test_model_interceptions_are_available_for_review_and_publish_as_partial_stats(admin_client, analytics_match):
+    import json
+
+    from test_analysis_exchange import events_doc
+
+    from .test_analysis_assignments import command
+
+    doc = json.loads(events_doc())
+    doc['interceptions'] = [{'team': 'B', 'track_id': 3, 'opponent_track_id': 2, 'opponent_s': 129.5, 'start_s': 130.0}]
+    run = _cv_run_with_passes(admin_client, analytics_match, publish=False, extra_events=json.dumps(doc).encode())
+    mid = analytics_match['id']
+    moments = admin_client.get(f'/api/v1/matches/{mid}/analysis/runs/{run["id"]}/moments').json()
+    assert moments['interceptions'] == [{'t_s': 130.0, 'side': 'away'}]
+    url = f'/api/v1/public/matches/{mid}/action-stats'
+    assert admin_client.get(url).status_code == 404
+    published = command(admin_client, analytics_match, run, 'publish')
+    assert published.status_code == 200, published.text
+    stats = admin_client.get(url).json()
+    row = _row(stats, 'interceptions')
+    assert (row['source'], row['coverage']) == ('cv_auto', 'partial')
+    assert (row['home']['value'], row['away']['value']) == (0, 1)

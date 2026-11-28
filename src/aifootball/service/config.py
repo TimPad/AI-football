@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,6 +12,12 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     session_hours: int = 12
     attachment_root: Path = Path('data/service/attachments')
+    analysis_video_enabled: bool = False
+    analysis_video_limit: int = Field(default=4 * 1024**3, gt=0)
+    analysis_video_models: Path = Path('models')
+    analysis_review_video_root: Path | None = None
+    analysis_video_tracker: Literal['arc-gta', 'bytetrack', 'auto'] = 'arc-gta'
+    analysis_ball_model: str | None = None
     analysis_zip_limit: int = 100 * 1024 * 1024
     analysis_unpacked_limit: int = 300 * 1024 * 1024
     analysis_file_limit: int = 2048
