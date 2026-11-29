@@ -67,7 +67,7 @@ export function useMatchModel(
       const samples = modelSamples(a.index, a.candidates, a.team, a.playerIds, a.assignments);
       const id = ++latest.current;
       // Меньше двух игроков с признаком SigLIP (в том числе старые пакеты без него) — модели нет.
-      if (new Set(samples.map((s) => s.y)).size < 2) {
+      if (new Set(samples.flatMap((s) => (s.y ? [s.y] : []))).size < 2) {
         prev.current = null;
         setState(null);
         return;
