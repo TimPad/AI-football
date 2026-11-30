@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
+import { GlimpseDialog } from './CandidateGlimpse';
 import { CandidateThumb } from './CandidateThumb';
 import { baseGroups, type Candidate, candidatesOf, clock, decisionOf, trackTopology } from './candidates';
 import { applyClass, gridOrder, PAGE_TILES, rangeKeys } from './grid';
@@ -94,6 +95,8 @@ export function IdentityGrid({
   const [brush, setBrush] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string | null>(null);
+  // Плитка в окне быстрого просмотра (начало, середина и конец каждого фрагмента).
+  const [peek, setPeek] = useState<string | null>(null);
   const [clashed, setClashed] = useState<string[]>([]);
   const [blockedBy, setBlockedBy] = useState<Record<string, number>>({});
   const lastTopology = useRef(topology);
@@ -144,6 +147,21 @@ export function IdentityGrid({
     setClashed(skipped);
     setBlockedBy(by);
     if (next !== assignments) onChange(next);
+    return skipped;
+  }
+  // Быстрый просмотр: листание плиток (страница сетки идёт за плиткой) и назначение с переходом к следующей.
+  const peekIndex = peek ? tiles.indexOf(peek) : -1;
+  const peekPrev = peekIndex > 0 ? tiles[peekIndex - 1] : null;
+  const peekNext = peekIndex >= 0 && peekIndex < tiles.length - 1 ? tiles[peekIndex + 1] : null;
+  function peekAt(key: string | null) {
+    setPeek(key);
+    if (key) setPage(Math.floor(tiles.indexOf(key) / PAGE_TILES));
+  }
+  function peekAssign(value: string) {
+    if (!peek || disabled) return;
+    // Не назначено из-за одновременности — остаёмся на плитке: причина видна в окне.
+    if (apply([peek], value).includes(peek)) return;
+    peekAt(peekNext);
   }
   // Кнопка или клавиша класса: меняет кисть; при выделении — присваивает класс всем выделенным.
   function choose(value: string) {
@@ -178,10 +196,20 @@ export function IdentityGrid({
   });
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (disabled) return;
       if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const player = players.find((p) => p.key && p.key === e.key);
+      if (peek) {
+        // В быстром просмотре: ← → — соседние плитки, клавиша класса — назначить и открыть следующую.
+        const value = player ? player.id : EXCLUDE_KEYS.includes(e.key) ? 'exclude' : e.key === 'Delete' ? '' : null;
+        if (e.key === 'ArrowLeft' && peekPrev) peekAt(peekPrev);
+        else if (e.key === 'ArrowRight' && peekNext) peekAt(peekNext);
+        else if (value !== null && !disabled) peekAssign(value);
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (disabled) return;
       if (player) choose(player.id);
       else if (EXCLUDE_KEYS.includes(e.key)) choose('exclude');
       else if (e.key === 'Delete') choose('');
@@ -192,6 +220,7 @@ export function IdentityGrid({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+  const peeked = peek ? byKey.get(peek) : undefined;
   const label = (c: Candidate) => {
     const d = decisionOf(assignments, c.trackIds);
     if (d.kind === 'player') return names.get(d.playerId ?? '') ?? '';
@@ -297,12 +326,68 @@ export function IdentityGrid({
                     {clock(c.span[0])}–{clock(c.span[1])}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  className="grid-peek"
+                  aria-label={`Кадры фрагмента ${clock(c.span[0])}–${clock(c.span[1])}`}
+                  title="Начало, середина и конец каждого фрагмента"
+                  onClick={() => setPeek(key)}
+                >
+                  Кадры
+                </button>
               </li>
             );
           })}
         </ul>
       ) : (
         <p className="muted">Кадров этого класса нет.</p>
+      )}
+      {peek && peeked && (
+        <GlimpseDialog
+          run={run}
+          trackIds={peeked.trackIds}
+          title={`Кадры ${clock(peeked.span[0])}–${clock(peeked.span[1])}`}
+          status={[
+            `Плитка ${peekIndex + 1} из ${tiles.length}`,
+            label(peeked) ? `сейчас: ${label(peeked)}` : 'не назначена',
+            ...(clashed.includes(peek) ? [`не назначено: ${blockText(peek)}`] : []),
+          ].join(' · ')}
+          prefetch={peekNext ? byKey.get(peekNext)?.trackIds : undefined}
+          onPrev={peekPrev ? () => peekAt(peekPrev) : undefined}
+          onNext={peekNext ? () => peekAt(peekNext) : undefined}
+          onClose={() => setPeek(null)}
+          actions={
+            disabled ? undefined : (
+              <>
+                {players.map((p) => {
+                  const d = decisionOf(assignments, peeked.trackIds);
+                  return (
+                    <button
+                      type="button"
+                      key={p.id}
+                      aria-pressed={d.kind === 'player' && d.playerId === p.id}
+                      onClick={() => peekAssign(p.id)}
+                    >
+                      {p.key ? `${p.key} · ` : ''}
+                      {p.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-pressed={decisionOf(assignments, peeked.trackIds).kind === 'excluded'}
+                  onClick={() => peekAssign('exclude')}
+                >
+                  X · Не игрок матча
+                </button>
+                <button type="button" onClick={() => peekAssign('')}>
+                  Снять
+                </button>
+              </>
+            )
+          }
+          hint="Кнопка или клавиша игрока назначает плитку и открывает следующую. ← → — соседние плитки, Esc — закрыть."
+        />
       )}
       {clashed.length > 0 && (
         <div className="warning small">

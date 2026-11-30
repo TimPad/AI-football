@@ -2,15 +2,18 @@ from copy import deepcopy
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 
 from aifootball.service.analysis.assignments import check_split_assignments, create_metrics, set_assignments
 from aifootball.service.analysis.context import build_context, context_hash
 from aifootball.service.analysis.group_edits import break_track_group, join_tracks
 from aifootball.service.analysis.jobs import prior_command, remember
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
+from aifootball.service.analysis.part_teams import apply_kit_teams
 from aifootball.service.analysis.queries import run_view
+from aifootball.service.analysis.review_frames import review_folder
 from aifootball.service.analysis.schemas import AssignmentInput
-from aifootball.service.analysis.splits import split_track
+from aifootball.service.analysis.splits import split_track_at
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
@@ -25,6 +28,10 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
             payload.pop('part_player_ids')
         if not data.use_player_teams:
             payload.pop('use_player_teams')
+        if data.cuts is None:
+            payload.pop('cuts')
+        if data.at_s is None:
+            payload.pop('at_s')
     prior, hashed = prior_command(db, match_id, actor_id, data.request_id, kind, payload)
     if prior:
         return prior.response
@@ -57,10 +64,15 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
             raise DomainError('immutable_analysis', 'Создайте новую версию для исправления треков', status=409)
         part_assignments = []
         if kind == 'track-split':
-            parts = split_track(run, data.track_id, data.at_s)
+            parts = split_track_at(run, data.track_id, data.cut_times)
+            players = data.part_player_ids or [None] * len(parts)
+            if attachment_root is not None:
+                # Часть без игрока получает команду по своей форме; с игроком — команду игрока ниже.
+                coordinates = review_folder(attachment_root, run.storage_key) / 'tracks.parquet'
+                apply_kit_teams(coordinates, [part for part, player in zip(parts, players, strict=True) if not player])
             part_assignments = [
                 AssignmentInput(track_id=part['track_id'], player_id=player)
-                for part, player in zip(parts, data.part_player_ids or (None, None), strict=True)
+                for part, player in zip(parts, players, strict=True)
                 if player is not None
             ]
             if data.use_player_teams and data.part_player_ids is not None:
@@ -70,6 +82,9 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
                     side = roster_sides.get(str(player))
                     if side in team_for_side:
                         part['team'] = team_for_side[side]
+            # Разрез уже записал треки при автосбросе (чтение отложенного understanding): команды частей поменяны
+            # на месте, без пометки JSON ушёл бы в базу со старыми командами, а ответ показал бы новые.
+            flag_modified(run, 'tracks')
             remaining = [a for a in data.assignments if a.track_id != data.track_id]
             data = data.model_copy(update={'assignments': [*remaining, *part_assignments]})
         elif kind == 'track-group':

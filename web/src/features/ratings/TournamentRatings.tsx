@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { all, api } from '../../api/client';
 import type { Entry } from '../../api/domain';
+import { useSortable } from '../../components/sortable';
 import { Empty, Field, Loading, Modal, useLoad } from '../../components/ui';
 import { CommandStatus, useRatingCommand } from './commands';
 import { MetricTable } from './MatchRating';
@@ -381,6 +382,14 @@ export function RankingTable({
   tournamentId?: string;
   snapshotId?: string;
 }) {
+  const table = useSortable(rows, {
+    rank: (r) => (r.rank == null ? null : -r.rank),
+    name: (r) => r.display_name,
+    rating: (r) => r.display_rating,
+    matches: (r) => r.rated_match_count,
+    minutes: (r) => r.eligible_play_minutes,
+    coverage: (r) => r.coverage,
+  });
   return !rows.length ? (
     <Empty>Игроков с такими условиями пока нет.</Empty>
   ) : (
@@ -388,17 +397,17 @@ export function RankingTable({
       <table className="rating-table">
         <thead>
           <tr>
-            <th>Место</th>
-            <th>Игрок</th>
-            <th>Оценка</th>
-            <th>Матчи</th>
-            <th>Минуты</th>
-            <th>Покрытие</th>
+            {table.header('rank', 'Место')}
+            {table.header('name', 'Игрок')}
+            {table.header('rating', 'Оценка')}
+            {table.header('matches', 'Матчи')}
+            {table.header('minutes', 'Минуты')}
+            {table.header('coverage', 'Покрытие')}
             <th>Данные</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {table.rows.map((r) => (
             <tr key={r.player_id}>
               <td>{r.rank ?? '—'}</td>
               <td>

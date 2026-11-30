@@ -1,14 +1,16 @@
 """Build pages of frames using the original track boxes and video timestamps."""
 
 from bisect import bisect_left
+from functools import lru_cache
 from pathlib import Path
 from statistics import median
 
 from aifootball.service.analysis.storage import review_video
 from aifootball.service.errors import DomainError
 
-PAGE_SIZE = 12
+PAGE_SIZE = 48  # 24 с трека на страницу; кадр ~18 мс, страница < 1 с (замер «Мархур» 30.11)
 BOX = ('x1', 'y1', 'x2', 'y2')
+BOX_NEAR_S = 0.4  # рамка игрока для кадра момента: ближайшая в этих пределах
 
 
 def review_folder(root: Path, storage_key: str) -> Path:
@@ -120,3 +122,143 @@ def read_review_frames(settings, run, track, page, dense, near_s):
         'page': page,
         'pages': pages,
     }
+
+
+THUMB_GAP_S = 0.5
+
+
+def read_review_thumb(settings, run, track) -> bytes | None:
+    """Миниатюра трека без кадра из пакета (часть разреза): середина самого длинного непрерывного куска, как у
+    миниатюр обработчика, по записи и рамкам исходного трека."""
+    import base64
+
+    from aifootball.report.frames import grab_images
+
+    rows = _track_rows(settings, run, track)
+    video = source_for_review(settings, run) if rows is not None else None
+    if video is None:
+        return None
+    times = rows['ts'].to_list()
+    start, longest = 0, (0, 1)
+    for i in range(1, len(times) + 1):
+        if i == len(times) or times[i] - times[i - 1] > THUMB_GAP_S:
+            if i - start > longest[1] - longest[0]:
+                longest = (start, i)
+            start = i
+    row = rows.row((longest[0] + longest[1] - 1) // 2, named=True)
+    try:
+        image = grab_images(video, {'thumb': {'kind': 'thumb', 'ts': row['ts'], 'box': [row[c] for c in BOX]}})
+    except (OSError, ValueError):
+        raise DomainError('review_frames', 'Не удалось открыть запись для миниатюры', status=503) from None
+    return base64.b64decode(image['thumb'].split(',', 1)[1]) if 'thumb' in image else None
+
+
+GLIMPSE = (0.0, 0.5, 1.0)  # начало, середина, конец
+
+
+def read_track_glimpse(settings, run, track):
+    """Начало, середина и конец трека с рамкой в окружении: один ли человек на всём треке (неверная склейка)."""
+    from aifootball.report.frames import grab_images
+
+    rows = _track_rows(settings, run, track)
+    video = source_for_review(settings, run) if rows is not None else None
+    if video is None:
+        return None
+    last = rows.height - 1
+    indexes = sorted({round(last * fraction) for fraction in GLIMPSE})
+    requests = {str(i): {'kind': 'review', 'ts': rows['ts'][i], 'box': [rows[col][i] for col in BOX]} for i in indexes}
+    try:
+        images = grab_images(video, requests)
+    except (OSError, ValueError):
+        raise DomainError('review_frames', 'Не удалось открыть запись для кадров трека', status=503) from None
+    return {'frames': [{'at_s': rows['ts'][i], 'image': images[str(i)]} for i in indexes if str(i) in images]}
+
+
+@lru_cache(maxsize=8)
+def _frame_times(path: str, mtime: float):
+    import polars as pl
+
+    return pl.scan_parquet(path).select(pl.col('ts').unique().sort()).collect()['ts'].to_numpy()
+
+
+def _snap(times, t: float) -> float:
+    """Метка ближайшего обработанного кадра: время событий округлено до 1 мс, а кадр читается по точной метке."""
+    import numpy as np
+
+    i = int(np.searchsorted(times, t))
+    near = [float(times[j]) for j in (i - 1, i) if 0 <= j < len(times)]
+    return min(near, key=lambda x: abs(x - t))
+
+
+def _box_near(coordinates: Path, track_id, at: float):
+    import polars as pl
+
+    if track_id is None:
+        return None
+    rows = (
+        pl.scan_parquet(coordinates)
+        .filter((pl.col('track_id') == track_id) & pl.col('ts').is_between(at - BOX_NEAR_S, at + BOX_NEAR_S))
+        .select('ts', *BOX)
+        .collect()
+    )
+    if rows.is_empty():
+        return None
+    row = rows.with_columns(d=(pl.col('ts') - at).abs()).sort('d').row(0, named=True)
+    return [row[col] for col in BOX]
+
+
+def _moment_images(settings, run, shots):
+    """shots: [(подпись, время, номер трека для рамки | None)] → кадры с подписями; None — нет записи или рамок."""
+    from aifootball.report.frames import grab_images
+
+    coordinates = review_folder(settings.attachment_root, run.storage_key) / 'tracks.parquet'
+    video = source_for_review(settings, run) if coordinates.is_file() else None
+    if video is None:
+        return None
+    times = _frame_times(str(coordinates), coordinates.stat().st_mtime)
+    if not len(times):
+        return None
+    requests, labels = {}, {}
+    for i, (label, at, track_id) in enumerate(shots):
+        ts = _snap(times, at)
+        box = _box_near(coordinates, track_id, ts)
+        requests[str(i)] = {'kind': 'still' if box else 'frame', 'ts': ts, 'box': box}
+        labels[str(i)] = label
+    try:
+        images = grab_images(video, requests)
+    except (OSError, ValueError):
+        raise DomainError('review_frames', 'Не удалось открыть запись для кадров момента', status=503) from None
+    return {
+        'frames': [
+            {'at_s': requests[key]['ts'], 'image': images[key], 'label': labels[key]}
+            for key in sorted(requests, key=int)
+            if key in images
+        ]
+    }
+
+
+def read_action_frames(settings, run, action_id: str):
+    """Кадры передачи, найденной по видео: удар по мячу с рамкой отдавшего и приём с рамкой принявшего (у неточной —
+    весь кадр в момент, когда мяч остановился). Неизвестное действие — 404."""
+    from aifootball.service.ratings.auto import auto_action_id
+
+    events = (run.events or {}).get('events', [])
+    event = next((e for i, e in enumerate(events) if auto_action_id(run.id, i) == action_id), None)
+    if event is None:
+        raise DomainError('not_found', 'Действие не найдено в этой версии видеоанализа', status=404)
+    recipient = event.get('recipient_track_id') if event.get('success') else None
+    shots = [('Удар по мячу', event['start_s'], event.get('track_id'))]
+    shots.append(
+        ('Приём', event['end_s'], recipient) if recipient is not None else ('Куда ушёл мяч', event['end_s'], None)
+    )
+    return _moment_images(settings, run, shots)
+
+
+def read_moment_frames(settings, run, at: float):
+    """Три кадра вокруг момента (удар-кандидат, закладка): весь кадр, без рамок."""
+    duration = run.manifest['source_video']['duration_s']
+    if at > duration:
+        raise DomainError('not_found', 'Момент за пределами записи', status=404)
+    return _moment_images(
+        settings, run, [('за 0,5 с', max(0.0, at - 0.5), None), ('момент', at, None), ('через 0,6 с', at + 0.6, None)]
+    )

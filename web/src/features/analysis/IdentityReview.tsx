@@ -16,6 +16,7 @@ import {
   TrackSplitEditor,
   type TrackTransfer,
 } from './TrackSplitEditor';
+import { hasThumb, TrackThumb } from './TrackThumb';
 import type { IdentitySuggestion } from './understandingTypes';
 import './review.css';
 
@@ -45,6 +46,17 @@ function valid(v: unknown): v is Review {
 type View = { filter?: TrackFilter; page: number; item: number | null };
 type ReviewMode = 'focused' | 'queue' | 'grid' | 'players' | 'tracks';
 const PAGE = 20;
+/** Новые части разрезанного трека по порядку времени (номера, которых не было до разреза). */
+function splitParts(tracks: AnalysisRun['tracks'], before: Set<number>) {
+  return tracks
+    .filter((track) => !before.has(track.track_id) && track.intervals.length)
+    .sort((a, b) => a.intervals[0][0] - b.intervals[0][0]);
+}
+
+function splitCount(split: TrackSplit) {
+  return split.cuts?.length ?? 1;
+}
+
 export function IdentityReview({
   run,
   actorId,
@@ -96,7 +108,7 @@ export function IdentityReview({
   const [inspection, setInspection] = useState<TrackInspection>();
   const [separateNote, setSeparateNote] = useState('');
   const [sourceVideo, setSourceVideo] = useState<File>();
-  const [splitResult, setSplitResult] = useState<[number, number]>();
+  const [splitResult, setSplitResult] = useState<number[]>();
   const pendingSplit = useRef<{ edit: TrackSplit; trackIds: Set<number> }>(undefined);
   const [groupSaved, setGroupSaved] = useState(false);
   const [local, setLocal] = useState<View>({ page: 1, item: null });
@@ -198,8 +210,8 @@ export function IdentityReview({
     const trackIds = new Set(run.tracks.map((track) => track.track_id));
     const pending = pendingSplit.current;
     if (pending && !trackIds.has(pending.edit.track_id)) {
-      const parts = run.tracks.filter((track) => !pending.trackIds.has(track.track_id));
-      if (parts.length === 2) {
+      const parts = splitParts(run.tracks, pending.trackIds);
+      if (parts.length === splitCount(pending.edit) + 1) {
         const expected = draft.value.assignments.filter((a) => a.track_id !== pending.edit.track_id);
         parts.forEach((part, i) => {
           const player = pending.edit.part_player_ids?.[i];
@@ -209,7 +221,7 @@ export function IdentityReview({
           pendingSplit.current = undefined;
           draft.clear();
           onDirty?.(false);
-          setSplitResult([parts[0].track_id, parts[1].track_id]);
+          setSplitResult(parts.map((part) => part.track_id));
         }
       }
     }
@@ -273,16 +285,6 @@ export function IdentityReview({
     const following = order.find((id, k) => k > i && id !== selectedId);
     navigate({ item: following ?? order[0] ?? null });
   };
-  const thumb = (id: number, has: boolean, cls = '') =>
-    has ? (
-      <img
-        className={`track-thumb ${cls}`}
-        src={`/api/v1/matches/${run.match_id}/analysis/runs/${run.id}/thumbs/${id}`}
-        alt={`Фрагмент ${id}`}
-      />
-    ) : (
-      <span className={`thumb-missing ${cls}`}>Кадр недоступен</span>
-    );
   const dirtyCount = draft.dirty ? draft.value.assignments.length : 0;
   const conflicts = identityConflicts(run, assignments);
   const splitEnabled = !!onSplit && editable && !draft.corrupt;
@@ -359,9 +361,9 @@ export function IdentityReview({
       (result) => {
         pendingSplit.current = undefined;
         const existing = new Set(run.tracks.map((track) => track.track_id));
-        const parts = result.tracks.filter((track) => !existing.has(track.track_id));
-        if (parts.length === 2) {
-          setSplitResult([parts[0].track_id, parts[1].track_id]);
+        const parts = splitParts(result.tracks, existing);
+        if (parts.length === splitCount(split) + 1) {
+          setSplitResult(parts.map((part) => part.track_id));
           if (!split.part_player_ids && mode !== 'focused') viewTrack(parts[0].track_id);
         }
       },
@@ -564,13 +566,23 @@ export function IdentityReview({
       )}
       {splitResult && (
         <div className="row wrap">
-          <span role="status">Разрез и выбранные назначения сохранены.</span>
-          <button type="button" onClick={() => viewTrack(splitResult[0])}>
-            Трек до разреза · {splitResult[0]}
-          </button>
-          <button type="button" onClick={() => viewTrack(splitResult[1])}>
-            Трек после разреза · {splitResult[1]}
-          </button>
+          <span role="status">{splitResult.length > 2 ? 'Разрезы' : 'Разрез'} и выбранные назначения сохранены.</span>
+          {splitResult.length === 2 ? (
+            <>
+              <button type="button" onClick={() => viewTrack(splitResult[0])}>
+                Трек до разреза · {splitResult[0]}
+              </button>
+              <button type="button" onClick={() => viewTrack(splitResult[1])}>
+                Трек после разреза · {splitResult[1]}
+              </button>
+            </>
+          ) : (
+            splitResult.map((id, i) => (
+              <button key={id} type="button" onClick={() => viewTrack(id)}>
+                Часть {i + 1} · {id}
+              </button>
+            ))
+          )}
         </div>
       )}
       <div hidden={splitting || mode === 'focused'}>
@@ -628,7 +640,7 @@ export function IdentityReview({
                             setQueueOpen(false);
                           }}
                         >
-                          {thumb(id, !!track.thumb, 'small')}
+                          <TrackThumb run={run} track={track} className="small" />
                           <span>
                             <b>Трек {id}</b>
                             <small className="num">
@@ -680,8 +692,8 @@ export function IdentityReview({
                       {t.team ? `Команда ${t.team} на видео` : 'Команда не определена'} · {t.role}
                     </span>
                   </div>
-                  {thumb(t.track_id, !!t.thumb, 'large')}
-                  {!t.thumb && (
+                  <TrackThumb run={run} track={t} className="large" />
+                  {!hasThumb(t) && (
                     <p className="muted small">
                       Кадр не приложен к результату. Проверьте трек по интервалам записи и составу.
                     </p>

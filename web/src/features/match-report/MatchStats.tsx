@@ -1,10 +1,11 @@
 import type { PublicAnalysis, PublicMatch, PublicProtocol, TeamActionStats } from '../../api/domain';
 import { PassNetwork } from '../../components/pitch/PassNetwork';
 import { type Shot, ShotMap } from '../../components/pitch/ShotMap';
+import { useSortable } from '../../components/sortable';
 import { boardGoals } from './board';
 import { matchFlow } from './flow';
 import { MatchFlow } from './MatchFlow';
-import { breakdown, decimal, missingNotes } from './matchPoints';
+import { breakdown, decimal, missingNotes, type PointsItem } from './matchPoints';
 import type { ReportModel, Resource } from './model';
 import { PassNetworkStats, PassStats } from './PassStats';
 import { AUTO_HINT, StatCard } from './StatBlocks';
@@ -316,28 +317,11 @@ export function MatchStats({
                 }
               >
                 {points.items.length > 0 && (
-                  <div className="table-scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Игрок</th>
-                          <th>Оценка</th>
-                          <th>За что</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[...points.items]
-                          .sort((a, b) => b.rating - a.rating)
-                          .map((p) => (
-                            <tr key={p.player_id}>
-                              <td>{p.display_name ?? name(p.player_id) ?? 'Игрок'}</td>
-                              <td className="num">{decimal(p.rating)}</td>
-                              <td>{breakdown(p).join(' · ') || 'Базовая оценка'}</td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <RatingPointsTable
+                    items={[...points.items].sort((a, b) => b.rating - a.rating)}
+                    name={(p) => p.display_name ?? name(p.player_id) ?? 'Игрок'}
+                    reasons={(p) => breakdown(p).join(' · ') || 'Базовая оценка'}
+                  />
                 )}
                 {!points.items.length && <p className="muted">Пока недостаточно данных для расчёта оценок.</p>}
                 {missingNotes(points, (s) => (s === 'home' ? match.home_name : match.away_name)).map((note) => (
@@ -402,5 +386,41 @@ export function MatchStats({
       </section>
       {players}
     </>
+  );
+}
+
+type PointsRow = PointsItem;
+
+function RatingPointsTable({
+  items,
+  name,
+  reasons,
+}: {
+  items: PointsRow[];
+  name: (row: PointsRow) => string;
+  reasons: (row: PointsRow) => string;
+}) {
+  const table = useSortable(items, { name, rating: (p) => p.rating, reasons });
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            {table.header('name', 'Игрок')}
+            {table.header('rating', 'Оценка')}
+            <th>За что</th>
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((p) => (
+            <tr key={p.player_id}>
+              <td>{name(p)}</td>
+              <td className="num">{decimal(p.rating)}</td>
+              <td>{reasons(p)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

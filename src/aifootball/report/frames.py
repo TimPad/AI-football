@@ -15,11 +15,13 @@ JPEG_QUALITY = 80
 THUMB_PAD = 0.15  # запас вокруг рамки игрока
 STILL_CONTEXT = 6.0  # стоп-кадр с игроком: окно шириной в столько ростов игрока
 STILL_MIN_W = 480  # px исходного кадра
+FRAME_W = 960  # весь кадр для проверки момента (удар, передача без принявшего)
 BOX_BGR = (0, 230, 255)
 
 
 def grab_images(video: Path, requests: dict[str, dict]) -> dict[str, str]:
-    """requests: ключ -> {kind: thumb|still|review, ts, box: [x1, y1, x2, y2] | None}. Нечитаемые кадры пропускаются.
+    """requests: ключ -> {kind: thumb|still|review|frame, ts, box: [x1, y1, x2, y2] | None}. Нечитаемые кадры
+    пропускаются.
 
     Кадр ищется по метке времени ts: номер кадра на записи с плавающим шагом указывает на другой момент.
     """
@@ -34,6 +36,8 @@ def grab_images(video: Path, requests: dict[str, dict]) -> dict[str, str]:
                 image = _thumb(frame, box)
             elif kind == 'review':
                 image = _review(frame, box)
+            elif kind == 'frame':
+                image = _frame(frame, box)
             else:
                 image = _still(frame, box)
             ok, buf = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
@@ -67,6 +71,15 @@ def _review(frame: np.ndarray, box) -> np.ndarray:
     cv2.rectangle(crop, (x1 - left, y1 - top), (x2 - left, y2 - top), BOX_BGR, 1)
     scale = 320 / crop.shape[0]
     return cv2.resize(crop, (max(1, round(crop.shape[1] * scale)), 320))
+
+
+def _frame(frame: np.ndarray, box) -> np.ndarray:
+    image = frame.copy()
+    if box is not None:
+        x1, y1, x2, y2 = box
+        cv2.rectangle(image, (int(x1), int(y1)), (int(x2), int(y2)), BOX_BGR, 3)
+    scale = FRAME_W / image.shape[1]
+    return cv2.resize(image, (FRAME_W, max(1, int(round(image.shape[0] * scale)))))
 
 
 def _still(frame: np.ndarray, box) -> np.ndarray:

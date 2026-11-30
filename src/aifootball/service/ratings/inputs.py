@@ -15,6 +15,7 @@ from aifootball.service.analysis.models import AnalysisRun, PlayerMatchMetric
 from aifootball.service.matches.models import Match
 from aifootball.service.matches.operations import get_match_view
 from aifootball.service.protocol.models import ProtocolVersion
+from aifootball.service.ratings.auto import video_scope, with_video_roles
 from aifootball.service.ratings.models import ActionVersion, ParticipationVersion, RatingMatchPublication, is_auto
 from aifootball.service.ratings.operations import participation_view
 
@@ -65,12 +66,15 @@ def selected_inputs(db, tid, scope, *, lock=False):
     run_of = {m.id: m.active_analysis_run_id if scope == 'private' else m.published_analysis_run_id for m in matches}
     latest_protocol = {v.match_id: v for v in protocols}
     latest_part = _prefer_manual(parts, lambda v: v.source_analysis_run_id == run_of[v.match_id])
-    latest_action = _prefer_manual(
-        actions,
-        lambda v: (
+
+    def belongs(v):
+        return (
             latest_part.get(v.match_id) is not None and v.source_participation_version_id == latest_part[v.match_id].id
-        ),
-    )
+        )
+
+    # Действия, привязанные к выбранному участию, главнее (ручные среди них — первыми): ручная версия к прежнему
+    # участию всё равно не прошла бы проверку и заменилась бы протоколом.
+    latest_action = {**_prefer_manual(actions, belongs), **_prefer_manual([v for v in actions if belongs(v)], belongs)}
     pbyid = {v.id: v for v in protocols}
     partbyid = {v.id: v for v in parts}
     actionbyid = {v.id: v for v in actions}
@@ -231,6 +235,17 @@ def performances(db, tid, selected, settings, scope):
         if not part_valid:
             reasons.append('missing_or_incompatible_participation')
         full = bool(part_valid and pd['analysis_scope'] == 'full_match')
+        # Автоучастие прогонов до правила полного матча записано «отрывком»: трансляция обрабатывается только по таймам.
+        # Матч на записи полный, если найдены все таймы регламента — как у новых версий (auto.video_scope).
+        video_full = bool(
+            part_valid
+            and not full
+            and auto
+            and run is not None
+            and part.source_analysis_run_id == run.id
+            and video_scope(run, snapshot['regulation']['rules']['periods_s']) == 'full_match'
+        )
+        full = full or video_full
         if not full:
             reasons.append('unknown_full_match_participation')
         clock = pd['clock_basis'] if part_valid else 'game'
@@ -260,7 +275,9 @@ def performances(db, tid, selected, settings, scope):
         ):
             actions, superseded_categories = _without_superseded_video(snapshot, clock, action)
             reasons.append('superseded_video_source')
-        pview = participation_view(part) if part_valid else None
+        if part_valid and auto and run is not None and part.source_analysis_run_id == run.id:
+            pd = with_video_roles(db, run, pd, part.lineup)
+        pview = participation_view(part, pd) if part_valid else None
         duration = pd['duration_ms'] if part_valid else sum(snapshot['regulation']['rules']['periods_s']) * 1000
         people = {p['player_id']: p for p in pd['players']} if part_valid else {}
         for person in snapshot['lineup']:
@@ -316,7 +333,7 @@ def performances(db, tid, selected, settings, scope):
                         categories[category] = (
                             'complete'
                             if full
-                            and action.document['analysis_scope'] == 'full_match'
+                            and (action.document['analysis_scope'] == 'full_match' or video_full)
                             and _category_complete(action.document, category, pid, play)
                             else 'partial'
                         )

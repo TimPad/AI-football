@@ -30,8 +30,9 @@ it('shows the surrounding pictures and saves the selected frame timestamp', asyn
     expect(screen.getByRole('img', { name: 'Выбранный кадр с рамкой трека' })).toHaveAttribute('src', image);
     fireEvent.click(screen.getByRole('button', { name: 'Разрезать перед этим кадром' }));
     expect(onCut).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Убрать разрез перед этим кадром' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить разрез' }));
-    expect(onCut).toHaveBeenCalledWith(363.125667, undefined);
+    expect(onCut).toHaveBeenCalledWith([363.125667], undefined);
   } finally {
     fetchFrames.mockRestore();
   }
@@ -51,10 +52,10 @@ it('sets the cut to the exact timestamp of the selected review frame', () => {
   );
 
   fireEvent.click(screen.getByRole('button', { name: /6:03,126/ }));
-  expect(screen.getByLabelText('Момент разреза')).toHaveValue('6:03,126');
+  expect(screen.getByRole('status')).toHaveTextContent('Разрезов: 1 · частей: 2');
   expect(onCut).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить разрез' }));
-  expect(onCut).toHaveBeenCalledWith(363.125667, undefined);
+  expect(onCut).toHaveBeenCalledWith([363.125667], undefined);
 });
 
 it('uses the displayed time in the player only after explicitly marking the cut', () => {
@@ -78,11 +79,11 @@ it('uses the displayed time in the player only after explicitly marking the cut'
   expect(video.currentTime).toBe(361);
   video.currentTime = 363.7;
   fireEvent.timeUpdate(video);
-  expect(screen.getByLabelText('Момент разреза')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Сохранить разрез' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Здесь начинается другой игрок' }));
-  expect(screen.getByLabelText('Момент разреза')).toHaveValue('6:03,700');
+  expect(screen.getByRole('list', { name: 'Части трека' })).toHaveTextContent('6:03,700–6:06');
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить разрез' }));
-  expect(onCut).toHaveBeenCalledWith(363.7, undefined);
+  expect(onCut).toHaveBeenCalledWith([363.7], undefined);
 });
 
 it('follows the current player box and clears it when the observation is missing', async () => {
@@ -124,4 +125,44 @@ it('follows the current player box and clears it when the observation is missing
   } finally {
     fetchBoxes.mockRestore();
   }
+});
+
+it('cuts a track in several places and keeps the players of untouched parts when a cut is removed', () => {
+  const onCut = vi.fn();
+  const players = [
+    { player_id: 'p1', shirt_number: '7', display_name: 'Лебедев' },
+    { player_id: 'p2', shirt_number: '9', display_name: 'Швецов' },
+  ];
+  render(
+    <TrackCutForm
+      intervals={[[361, 366]]}
+      frameTimes={[361.2, 363.125667, 365.8]}
+      players={players}
+      onChooseVideo={vi.fn()}
+      disabled={false}
+      onCut={onCut}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: /6:05,800/ }));
+  fireEvent.click(screen.getByRole('button', { name: /6:03,126/ }));
+  const parts = screen.getByRole('list', { name: 'Части трека' });
+  expect(
+    within(parts)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent),
+  ).toEqual([
+    expect.stringContaining('Часть 1 · 6:01–6:03,126'),
+    expect.stringContaining('Часть 2 · 6:03,126–6:05,800'),
+    expect.stringContaining('Часть 3 · 6:05,800–6:06'),
+  ]);
+  fireEvent.change(screen.getByLabelText('Игрок части 1'), { target: { value: 'p1' } });
+  fireEvent.change(screen.getByLabelText('Игрок части 3'), { target: { value: 'p2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить разрезы (2)' }));
+  expect(onCut).toHaveBeenLastCalledWith([363.125667, 365.8], ['p1', null, 'p2']);
+
+  // Снятый разрез сливает часть с предыдущей: игрок первой части остаётся, игрок слитой — нет.
+  fireEvent.click(screen.getByRole('button', { name: 'Убрать разрез в 6:05,800' }));
+  expect(screen.getByLabelText('Игрок части 1')).toHaveValue('p1');
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить разрез' }));
+  expect(onCut).toHaveBeenLastCalledWith([363.125667], ['p1', null]);
 });

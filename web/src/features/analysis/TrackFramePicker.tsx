@@ -14,13 +14,15 @@ export function cutTime(seconds: number) {
 
 export function TrackFramePicker({
   url,
-  boundary,
+  boundaries,
   disabled,
   onBoundary,
 }: {
   url: string;
-  boundary: number | null;
+  /** Отмеченные разрезы: кадр разреза — первый кадр следующей части. */
+  boundaries: number[];
   disabled: boolean;
+  /** Поставить разрез перед кадром или снять уже поставленный. */
   onBoundary: (at: number) => void;
 }) {
   const [query, setQuery] = useState<{ dense: boolean; page: number; near_s?: number }>({ dense: false, page: 1 });
@@ -74,6 +76,7 @@ export function TrackFramePicker({
   const dense = query.dense;
   const first = frames[0];
   const last = frames[frames.length - 1];
+  const isCut = (time: number) => boundaries.includes(time);
 
   function pick(frame: Frame) {
     setSelected(frame.at_s);
@@ -93,7 +96,7 @@ export function TrackFramePicker({
     <section className="track-frames" aria-label="Раскадровка трека">
       <p className="small">
         {dense
-          ? 'Найдите первый кадр, где в жёлтой рамке другой игрок.'
+          ? 'Найдите первый кадр, где в жёлтой рамке другой игрок, и поставьте разрез. Разрезов может быть несколько.'
           : 'Нажмите на кадр, чтобы увидеть соседние кадры.'}
       </p>
       {dense && (
@@ -105,13 +108,13 @@ export function TrackFramePicker({
               <span className="track-frame-empty">Начало трека</span>
             )}
             <figcaption>
-              {boundary === current.at_s ? 'До разреза' : 'Предыдущий кадр'} {previous && `· ${cutTime(previous.at_s)}`}
+              {isCut(current.at_s) ? 'До разреза' : 'Предыдущий кадр'} {previous && `· ${cutTime(previous.at_s)}`}
             </figcaption>
           </figure>
           <figure>
             <img src={current.image} alt="Выбранный кадр с рамкой трека" />
             <figcaption>
-              {boundary === current.at_s ? 'После разреза' : 'Выбранный кадр'} · {cutTime(current.at_s)}
+              {isCut(current.at_s) ? 'После разреза' : 'Выбранный кадр'} · {cutTime(current.at_s)}
             </figcaption>
           </figure>
         </div>
@@ -127,7 +130,7 @@ export function TrackFramePicker({
             >
               <img src={frame.image} alt="" decoding="async" />
               <span className="num">{cutTime(frame.at_s)}</span>
-              {frame.at_s === boundary && <span>Разрез</span>}
+              {isCut(frame.at_s) && <span className="track-frame-cut">Разрез</span>}
             </button>
           </li>
         ))}
@@ -156,12 +159,12 @@ export function TrackFramePicker({
       </div>
       {dense && (
         <button
-          className={boundary === null ? 'primary' : undefined}
+          className={boundaries.length ? undefined : 'primary'}
           type="button"
           disabled={disabled || !previous}
           onClick={() => onBoundary(current.at_s)}
         >
-          Разрезать перед этим кадром
+          {isCut(current.at_s) ? 'Убрать разрез перед этим кадром' : 'Разрезать перед этим кадром'}
         </button>
       )}
     </section>

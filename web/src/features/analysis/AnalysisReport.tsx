@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { components } from '../../api/types';
 import { PitchMap, type PitchTone } from '../../components/pitch/PitchMap';
+import { useSortable } from '../../components/sortable';
+
+const METRIC_KEYS = ['observed_s', 'distance_m', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms'] as const;
 
 type Metrics = components['schemas']['PublicMetrics'] | components['schemas']['MetricValues'];
 type Person = { player_id: string; display_name: string; shirt_number?: string | null; side: string; metrics: Metrics };
@@ -40,6 +43,10 @@ export function AnalysisReport({
 }) {
   const [selected, setSelected] = useState<string>();
   const person = players.find((p) => p.player_id === selected) ?? players[0];
+  const table = useSortable(players, {
+    name: (p) => p.display_name,
+    ...Object.fromEntries(METRIC_KEYS.map((k) => [k, (p: (typeof players)[number]) => p.metrics[k]])),
+  });
   return (
     <section className="surface analysis-report">
       <div className="panel-head">
@@ -59,18 +66,18 @@ export function AnalysisReport({
             <table>
               <thead>
                 <tr>
-                  <th>Игрок</th>
-                  <th>Время в анализируемом видео</th>
-                  <th>Дистанция, м</th>
-                  <th>м/мин</th>
-                  <th>HSR, м</th>
-                  <th>Спринты</th>
-                  <th>Макс., м/с</th>
+                  {table.header('name', 'Игрок')}
+                  {table.header('observed_s', 'Время в анализируемом видео')}
+                  {table.header('distance_m', 'Дистанция, м')}
+                  {table.header('m_per_min', 'м/мин')}
+                  {table.header('hsr_m', 'HSR, м')}
+                  {table.header('sprints', 'Спринты')}
+                  {table.header('vmax_ms', 'Макс., м/с')}
                   <th>Карта</th>
                 </tr>
               </thead>
               <tbody>
-                {players.map((p) => (
+                {table.rows.map((p) => (
                   <tr key={p.player_id}>
                     <td>
                       {linkPlayers ? (
@@ -81,7 +88,7 @@ export function AnalysisReport({
                         `${p.shirt_number ?? '—'} · ${p.display_name}`
                       )}
                     </td>
-                    {(['observed_s', 'distance_m', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms'] as const).map((k) => (
+                    {METRIC_KEYS.map((k) => (
                       <td key={k} title={'metric_notes' in p.metrics ? p.metrics.metric_notes?.[k] : undefined}>
                         {measure(p.metrics[k])}
                       </td>

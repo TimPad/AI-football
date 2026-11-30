@@ -33,13 +33,13 @@ const pass = (id: string, start: number, over: Record<string, unknown> = {}) => 
   ...over,
 });
 
-function overview(auto = true) {
+function overview(auto = true, run: string | null = null) {
   const document = {
     clock_basis: 'video',
     analysis_scope: 'full_match',
     duration_ms: 240000,
     source_participation_version_id: null,
-    source_analysis_run_id: null,
+    source_analysis_run_id: run,
     source_protocol_version_id: null,
     actions: [
       pass('p1', 10000),
@@ -190,4 +190,28 @@ it('stays hidden when the current version has no video passes', async () => {
   const { container } = render(<PassReview matchId="m1" actorId="a1" />);
   await waitFor(() => expect(container.querySelector('.loading, [aria-busy]')).toBeNull());
   expect(screen.queryByRole('region', { name: 'Проверка передач' })).toBeNull();
+});
+
+it('shows the frames of the selected pass and plays the recording from the server', async () => {
+  const frames = (label: string) => ({ frames: [{ at_s: 10, image: 'data:image/jpeg;base64,AA', label }] });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: unknown) => {
+      const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
+      const path = String(url);
+      if (path.endsWith('/action-frames/p1')) return json(frames('Удар по мячу'));
+      if (path.endsWith('/action-frames/p2')) return json(frames('Куда ушёл мяч'));
+      return json(overview(true, 'run1'));
+    }),
+  );
+  render(<PassReview matchId="m1" actorId="a1" />);
+  const area = await screen.findByRole('region', { name: 'Проверка передач' });
+  const player = within(area).getByLabelText('Запись матча') as HTMLVideoElement;
+  expect(player).toHaveAttribute('src', '/api/v1/matches/m1/analysis/runs/run1/source-video');
+  expect(await within(area).findByText('Удар по мячу · 0:10,0')).toBeInTheDocument();
+  fireEvent.click(within(area).getByRole('button', { name: /^Верно/ }));
+  expect(await within(area).findByText('Куда ушёл мяч · 0:10,0')).toBeInTheDocument();
+  fireEvent.error(player);
+  expect(within(area).getByText(/Запись на сервере недоступна/)).toBeInTheDocument();
+  expect(within(area).getByText('Открыть запись матча')).toBeInTheDocument();
 });

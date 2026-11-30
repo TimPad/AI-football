@@ -19,11 +19,20 @@ from aifootball.service.analysis.queries import (
     run_moments,
     run_view,
 )
-from aifootball.service.analysis.review_frames import read_review_frames, read_track_boxes, source_for_review
+from aifootball.service.analysis.review_frames import (
+    read_action_frames,
+    read_moment_frames,
+    read_review_frames,
+    read_review_thumb,
+    read_track_boxes,
+    read_track_glimpse,
+    source_for_review,
+)
 from aifootball.service.analysis.schemas import (
     AssignmentsUpdate,
     JobCreate,
     JobView,
+    MomentFrames,
     Overview,
     PlayerHistoryView,
     PointerMutation,
@@ -32,6 +41,7 @@ from aifootball.service.analysis.schemas import (
     ReviewTrackBoxes,
     RunMoments,
     RunView,
+    TrackGlimpse,
     TrackGroupUpdate,
     TrackJoinUpdate,
     TrackSplitUpdate,
@@ -195,11 +205,19 @@ def moments(mid: UUID, rid: UUID, db: Session = Depends(get_session)):
 @router.get('/matches/{mid}/analysis/runs/{rid}/thumbs/{tid}', dependencies=[Depends(require_admin)])
 def thumbnail(mid: UUID, rid: UUID, tid: int, request: Request, db: Session = Depends(get_session)):
     run = scoped_run(db, mid, rid)
+    settings = request.app.state.settings
     track = next((t for t in run.tracks['tracks'] if t['track_id'] == tid), None)
-    if not track or not track.get('thumb'):
+    if track and track.get('thumb'):
+        image = read_file(settings.attachment_root, run.storage_key, track['thumb'])
+    elif track and track.get('split_from') is not None:
+        # У частей разреза кадра в пакете нет: вырезать из записи по рамкам исходного трека.
+        image = read_review_thumb(settings, run, track)
+    else:
+        image = None
+    if image is None:
         raise DomainError('not_found', 'Миниатюра не найдена', status=404)
     return Response(
-        read_file(request.app.state.settings.attachment_root, run.storage_key, track['thumb']),
+        image,
         media_type='image/jpeg',
         headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
     )
@@ -217,6 +235,50 @@ def storyboard(mid: UUID, rid: UUID, tid: int, request: Request, db: Session = D
         if image
         else Response(status_code=204, headers=headers)
     )
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/action-frames/{action_id}',
+    response_model=MomentFrames | None,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def action_frames(
+    mid: UUID, rid: UUID, action_id: UUID, request: Request, response: Response, db: Session = Depends(get_session)
+):
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return read_action_frames(request.app.state.settings, run, str(action_id))
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/moment-frames',
+    response_model=MomentFrames | None,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def moment_frames(
+    mid: UUID,
+    rid: UUID,
+    request: Request,
+    response: Response,
+    t: float = Query(ge=0, le=86400),
+    db: Session = Depends(get_session),
+):
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return read_moment_frames(request.app.state.settings, run, t)
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/track-glimpse/{tid}',
+    response_model=TrackGlimpse | None,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def track_glimpse(
+    mid: UUID, rid: UUID, tid: int, request: Request, response: Response, db: Session = Depends(get_session)
+):
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return read_track_glimpse(request.app.state.settings, run, review_track(run, tid))
 
 
 @router.get(
@@ -311,11 +373,14 @@ def split(
     mid: UUID,
     rid: UUID,
     data: TrackSplitUpdate,
+    request: Request,
     admin=Depends(require_analytics_admin),
     db: Session = Depends(get_session),
 ):
     with db.begin():
-        return mutate(db, mid, rid, admin.id, data, 'track-split')
+        return mutate(
+            db, mid, rid, admin.id, data, 'track-split', attachment_root=request.app.state.settings.attachment_root
+        )
 
 
 @router.post('/matches/{mid}/analysis/runs/{rid}/{kind}', response_model=RunView)

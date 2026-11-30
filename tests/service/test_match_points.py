@@ -21,16 +21,20 @@ def _rating(client, match):
     return response.json()
 
 
-def test_rating_waits_for_goal_authors_and_says_what_is_missing(admin_client, analytics_match, send_command):
+def test_rating_waits_for_goal_authors_of_a_team_and_says_what_is_missing(admin_client, analytics_match, send_command):
     goal, match = _goal(send_command, analytics_match)
     match, _ = _protocol(admin_client, match, send_command, publish=True)
     _, home, away = _run(admin_client, match)
     actions, links = _tags(home, away, goal_id=goal)
     _save(admin_client, match, actions, links, complete=False)
     value = _rating(admin_client, match)
-    assert value['ready'] is False and value['items'] == [] and value['best_player_id'] is None
+    # Гол хозяев без автора скрывает оценки хозяев; гости своих голов не забивали, их игроки размечены — оценены.
+    assert value['ready'] is True and value['ready_sides'] == ['away']
+    assert value['items'] and all(i['side'] == 'away' for i in value['items'])
+    assert value['complete'] is False
     missing = value['missing']
     assert (missing['goals_total'], missing['goals_without_author']) == (1, 1)
+    assert missing['goals_by_side']['home'] == {'total': 1, 'without_author': 1}
     # Сейв без вратаря, блок и отбор без игрока; возврат в момент отбора — часть отбора.
     assert missing['actions_without_player'] == 3
     assert missing['goalkeeper_unknown'] == ['home', 'away']

@@ -17,10 +17,13 @@ const missing = {
   goalkeeper_unknown: ['home', 'away'] as ('home' | 'away')[],
   without_on_court: 0,
   partial_categories: ['shots', 'passes'],
+  goals_by_side: { home: { total: 12, without_author: 12 }, away: { total: 3, without_author: 3 } },
+  unlabelled_sides: [] as ('home' | 'away')[],
 };
 const view = (extra: Partial<MatchPoints> = {}): MatchPoints => ({
   model_version: 'match-points-v1',
   ready: false,
+  ready_sides: [],
   complete: false,
   best_player_id: null,
   items: [],
@@ -65,11 +68,13 @@ describe('match rating texts', () => {
     ]);
     const done = view({
       ready: true,
+      ready_sides: ['home', 'away'],
       complete: true,
       on_court_source: 'manual',
       missing: {
         ...missing,
         goals_without_author: 0,
+        goals_by_side: { home: { total: 12, without_author: 0 }, away: { total: 3, without_author: 0 } },
         actions_without_player: 0,
         goalkeeper_unknown: [],
         partial_categories: [],
@@ -81,5 +86,22 @@ describe('match rating texts', () => {
     expect(missingNotes(view({ missing: { ...missing, goals_total: 9, goals_without_author: 3 } }), team)[0]).toBe(
       'Для рейтинга матча нужны авторы минимум 8 из 9 голов. Сейчас указаны у 6 из 9.',
     );
+  });
+  it('names the team left without ratings when the other team is rated', () => {
+    const half = view({
+      ready: true,
+      ready_sides: ['away'],
+      missing: {
+        ...missing,
+        goals_total: 14,
+        goals_without_author: 5,
+        goals_by_side: { home: { total: 5, without_author: 5 }, away: { total: 9, without_author: 0 } },
+        unlabelled_sides: ['home'],
+      },
+    });
+    expect(missingNotes(half, team).slice(0, 2)).toEqual([
+      'Без автора голов: 5 из 14.',
+      'Оценки «РЕХАБ» не показаны: игроки команды не размечены по видео; авторы указаны у 0 из 5 голов команды, нужно не меньше 4. Оценки соперника посчитаны без них.',
+    ]);
   });
 });

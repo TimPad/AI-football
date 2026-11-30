@@ -64,6 +64,37 @@ button.quiet {
   background: transparent;
   color: var(--muted);
 }
+/* Заголовок колонки с сортировкой: выглядит как текст заголовка, стрелка видна при наведении и у выбранной колонки. */
+th.sortable .sort-button {
+  display: inline-flex;
+  gap: 4px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  justify-content: flex-start;
+  cursor: pointer;
+}
+th.sortable .sort-button:hover {
+  background: none;
+  color: var(--ink, inherit);
+}
+th.sortable .sort-button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.sort-mark {
+  opacity: 0.3;
+  font-size: 0.85em;
+}
+th.sortable .sort-button:hover .sort-mark,
+.sort-mark.active {
+  opacity: 1;
+}
 svg {
   width: 18px;
   height: 18px;

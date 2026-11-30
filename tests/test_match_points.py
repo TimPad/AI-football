@@ -96,11 +96,36 @@ def test_points_for_goals_shots_defence_passes_cards_and_goalkeepers():
     assert result['complete'] is False
 
 
-def test_unknown_authors_block_the_rating_and_are_counted():
+def test_unknown_authors_block_the_rating_of_their_team_and_are_counted():
     result = compute(goals=[goal('g1', 'home', None, 100), goal('g2', 'home', None, 200)], passes={H1: 10})
-    assert result['ready'] is False
+    # У хозяев оба гола без автора — их оценок нет; у гостей своих голов нет, их вратарь оценён.
+    assert result['ready'] is True and result['ready_sides'] == ['away']
+    assert set(by_player(result)) == {AG}
     assert result['missing']['goals_without_author'] == 2
     assert result['missing']['goals_total'] == 2
+    assert result['missing']['goals_by_side']['home'] == {'total': 2, 'without_author': 2}
+    assert result['complete'] is False
+    both = compute(goals=[goal('g1', 'home', None, 100), goal('g2', 'away', None, 200)])
+    assert both['ready'] is False and both['ready_sides'] == []
+
+
+def test_labelled_team_is_rated_when_the_opponent_is_not_labelled():
+    # Как ВШЭ Ю — «Мархур»: у хозяев время на площадке и авторы голов, у гостей нет ни разметки, ни авторов.
+    result = compute(
+        goals=[goal('g1', 'home', H1, 100), goal('g2', 'away', None, 200), goal('g3', 'away', None, 300)],
+        passes={H2: 20},
+        goalkeepers={'home': [{'player_id': HG, 'intervals': None}], 'away': []},
+        presence={H1: [[0, 400]], H2: [[0, 400]], HG: [[0, 400]]},
+    )
+    items = by_player(result)
+    assert result['ready'] is True and result['ready_sides'] == ['home']
+    assert set(items) == {H1, H2, HG}
+    assert parts(items[H1]) == {'goal': (1, 1.0), 'team_goal': (1, 0.1), 'team_conceded': (2, -0.2)}
+    assert parts(items[HG]) == {'goal_conceded': (2, -0.8)}
+    assert result['missing']['unlabelled_sides'] == ['away']
+    assert result['missing']['goals_by_side']['away'] == {'total': 2, 'without_author': 2}
+    assert result['best_player_id'] == H1
+    assert result['complete'] is False
 
 
 def test_goalkeeper_by_time_and_unattributed_save():

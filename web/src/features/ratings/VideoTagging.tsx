@@ -6,6 +6,7 @@ import { PitchLines } from '../../components/pitch/PitchMap';
 import { Loading, useLoad } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
 import { CommandStatus, useRatingCommand } from './commands';
+import { MomentFrames } from './MomentFrames';
 import {
   buildDoc,
   matchClock,
@@ -122,10 +123,15 @@ function TaggingForm({
   const [placing, setPlacing] = useState(false);
   const [pushing, setPushing] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const [url, setUrl] = useState<string | null>(null);
+  // Запись — с сервера (та, что обрабатывалась); если её там нет, её можно открыть с компьютера.
+  const runPath = `/matches/${match.id}/analysis/runs/${moments.run_id}`;
+  const serverUrl = `/api/v1${runPath}/source-video`;
+  const [url, setUrl] = useState<string | null>(serverUrl);
+  const [serverFailed, setServerFailed] = useState(false);
+  const [moment, setMoment] = useState<Mark | null>(null);
   const [now, setNow] = useState(0);
   const [rate, setRate] = useState(1);
-  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  useEffect(() => () => void (url?.startsWith('blob:') && URL.revokeObjectURL(url)), [url]);
   const tags = draft.value.tags;
   const locked = command.locked || draft.corrupt;
   const periods = ((value.rules as { periods_s?: number[] }).periods_s ?? []).map(Number);
@@ -297,7 +303,8 @@ function TaggingForm({
           <h2>Разметка ударов и защиты</h2>
           <p className="muted">
             Отметьте удары, голы, отборы и перехваты по записи. Закладки — голы по табло, повторы трансляции и удары,
-            найденные по видео. Сохранённая разметка видна зрителям опубликованного видеоанализа.
+            найденные по видео: щелчок показывает кадры момента и переводит запись чуть раньше. Если удар был, нажмите
+            кнопку отметки в нужный момент записи. Сохранённая разметка видна зрителям опубликованного видеоанализа.
           </p>
         </div>
       </div>
@@ -313,12 +320,17 @@ function TaggingForm({
                 muted
                 playsInline
                 aria-label="Запись матча"
+                onError={() => {
+                  if (url !== serverUrl) return;
+                  setServerFailed(true);
+                  setUrl(null);
+                }}
                 onTimeUpdate={(e) => setNow(Math.round(e.currentTarget.currentTime * 1000))}
               />
             ) : (
               <p className="muted small">
-                Откройте ту же запись, что обрабатывалась: время отметок — время этого файла. Файл остаётся на
-                компьютере.
+                {serverFailed ? 'Запись на сервере недоступна. ' : ''}Откройте ту же запись, что обрабатывалась: время
+                отметок — время этого файла. Файл остаётся на компьютере.
               </p>
             )}
             <div className="row wrap">
@@ -361,6 +373,13 @@ function TaggingForm({
               )}
             </div>
           </div>
+          {moment && (
+            <MomentFrames
+              path={`${runPath}/moment-frames?t=${moment.at}`}
+              title={`Закладка · ${moment.label} · ${videoClock(moment.at * 1000)}: за 0,5 с, момент и через 0,6 с`}
+              empty="Кадров нет: запись не найдена на сервере. Откройте запись с компьютера и перейдите к закладке."
+            />
+          )}
           <div className="tag-buttons">
             {(['home', 'away'] as const).map((side) => (
               <div key={side} className="tag-row" role="group" aria-label={`Отметки: ${team(side)}`}>
@@ -498,7 +517,15 @@ function TaggingForm({
           <ol className="tag-marks" aria-label="Закладки">
             {marks.map((m) => (
               <li key={m.key} className={m.done ? 'done' : ''}>
-                <button type="button" className="link-button" disabled={!url} onClick={() => seek(m.seek)}>
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-pressed={moment?.key === m.key}
+                  onClick={() => {
+                    setMoment(m);
+                    seek(m.seek);
+                  }}
+                >
                   <span className="num">{clock(m.at * 1000).minute}</span>{' '}
                   {m.side && <i className={`side-dot ${m.side}`} />} {m.label}
                 </button>

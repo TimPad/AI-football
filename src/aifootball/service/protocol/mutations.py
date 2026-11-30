@@ -147,7 +147,7 @@ def apply_protocol_mutation(db, match, command, actor):
         db.add(version)
         if data.publish:
             db.flush()
-            publish_protocol(match, version)
+            publish_protocol(db, match, version, actor)
     elif kind == 'reopen':
         validate_payload(payloads.Empty, command.payload)
         latest = db.scalar(
@@ -162,7 +162,7 @@ def apply_protocol_mutation(db, match, command, actor):
         version = get_entity(db, ProtocolVersion, data.version_id)
         if version.match_id != match.id:
             raise DomainError('foreign_version', 'Версия другого матча')
-        publish_protocol(match, version)
+        publish_protocol(db, match, version, actor)
     elif kind == 'unpublish':
         validate_payload(payloads.Empty, command.payload)
         match.published_version_id = None
@@ -190,7 +190,11 @@ def apply_protocol_mutation(db, match, command, actor):
     match.protocol = doc.model_dump(mode='json')
 
 
-def publish_protocol(match, version):
+def publish_protocol(db, match, version, actor):
+    from aifootball.service.ratings.auto import refresh_auto_sources
+
     version.public_id = version.public_id or uuid4()
     version.published_at = utcnow()
     match.published_version_id = version.id
+    # Видеоанализ мог быть подтверждён раньше протокола: источники оценок по видео — по опубликованной версии.
+    refresh_auto_sources(db, match, actor.id)

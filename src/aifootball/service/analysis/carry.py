@@ -50,6 +50,12 @@ def _replay_track_edits(run, previous, keys):
             split_track(draft, **cut)
     except DomainError:
         return False
+    # Команда и роль части могли смениться после разреза (по форме или по назначенному игроку): берутся из прежней.
+    previous_parts = {t['track_id']: t for t in previous.tracks['tracks'] if t.get('split_from') is not None}
+    for track in draft.tracks['tracks']:
+        old = previous_parts.get(track['track_id'])
+        if track.get('split_from') is not None and old is not None and old['intervals'] == track['intervals']:
+            track['team'], track['role'] = old.get('team'), old['role']
     if sorted(map(_key, draft.tracks['tracks'])) != keys:
         return False
     failed = 0

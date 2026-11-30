@@ -68,3 +68,33 @@ def test_a_new_review_copies_who_did_not_take_part(admin_client, analytics_match
     confirmed = command(admin_client, analytics_match, run, 'confirm').json()
     review = command(admin_client, analytics_match, confirmed, 'reviews').json()
     assert review['absent_players'] == [home[1]]
+
+
+def test_new_version_keeps_the_team_a_split_part_got(admin_client, analytics_match):
+    # Часть разреза отдана игроку другой стороны и перешла в его команду; та же версия пакета переносит и разрез,
+    # и команду части, и решение.
+    old = import_run(admin_client, analytics_match)
+    away = next(p['player_id'] for p in old['context']['rosters'] if p['side'] == 'away')
+    split = admin_client.post(
+        f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{old["id"]}/track-split',
+        json={
+            'request_id': str(uuid4()),
+            'expected_revision': old['revision'],
+            'side_map': old['side_map'],
+            'assignments': [a for a in assignments(old) if a['track_id'] != 1],
+            'track_id': 1,
+            'at_s': 30,
+            'part_player_ids': [None, away],
+            'use_player_teams': True,
+        },
+    )
+    assert split.status_code == 200, split.text
+    teams = {t['track_id']: t['team'] for t in split.json()['tracks'] if t.get('split_from') == 1}
+    assert sorted(teams.values()) == ['A', 'B']
+    stored = admin_client.get(f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{old["id"]}').json()
+    assert {
+        t['track_id']: t['team'] for t in stored['tracks'] if t.get('split_from') == 1
+    } == teams  # записано в базу, не только в ответе
+    new = import_run(admin_client, analytics_match)
+    assert {t['track_id']: t['team'] for t in new['tracks'] if t.get('split_from') == 1} == teams
+    assert decisions(new) == decisions(split.json())

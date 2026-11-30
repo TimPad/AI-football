@@ -328,19 +328,21 @@ describe('review tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Разделить трек 1' }));
     fireEvent.click(screen.getByText('Видео целиком и ввод времени'));
     const input = await screen.findByLabelText('Момент разреза');
+    const add = screen.getByRole('button', { name: 'Добавить разрез' });
     const save = screen.getByRole('button', { name: 'Сохранить разрез' });
     for (const value of ['12', '0:40', '0:99']) {
       fireEvent.change(input, { target: { value } });
-      fireEvent.click(save);
+      fireEvent.click(add);
       expect(input).toHaveAttribute('aria-invalid', 'true');
       expect(input).toHaveFocus();
-      expect(split).not.toHaveBeenCalled();
+      expect(save).toBeDisabled();
     }
     fireEvent.change(input, { target: { value: '0:12,250' } });
+    fireEvent.click(add);
     fireEvent.click(save);
     await waitFor(() =>
       expect(split).toHaveBeenCalledWith(
-        { track_id: 1, at_s: 12.25 },
+        { track_id: 1, cuts: [12.25] },
         expect.objectContaining({
           assignments: base,
         }),
@@ -380,15 +382,15 @@ describe('review tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Разделить трек 1' }));
     fireEvent.click(screen.getByText('Видео целиком и ввод времени'));
     fireEvent.click(await screen.findByRole('button', { name: /0:25.*0:35/ }));
-    fireEvent.change(screen.getByLabelText('Игрок до разреза'), { target: { value: 'p2' } });
-    fireEvent.change(screen.getByLabelText('Игрок после разреза'), { target: { value: 'p1' } });
+    fireEvent.change(screen.getByLabelText('Игрок части 1'), { target: { value: 'p2' } });
+    fireEvent.change(screen.getByLabelText('Игрок части 2'), { target: { value: 'p1' } });
     const save = screen.getByRole('button', { name: 'Сохранить разрез' });
     expect(save).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Снять недопустимые назначения (1)' }));
     fireEvent.click(save);
     await waitFor(() =>
       expect(split).toHaveBeenCalledWith(
-        { track_id: 1, at_s: 30, part_player_ids: ['p2', 'p1'], use_player_teams: true },
+        { track_id: 1, cuts: [30], part_player_ids: ['p2', 'p1'], use_player_teams: true },
         expect.objectContaining({ assignments: [...base, { track_id: 3, player_id: 'p1' }] }),
       ),
     );

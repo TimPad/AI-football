@@ -483,6 +483,11 @@ class MatchPointsItem(BaseModel):
     parts: list[MatchPointsPart]
 
 
+class MatchPointsSideGoals(BaseModel):
+    total: int
+    without_author: int
+
+
 class MatchPointsMissing(BaseModel):
     goals_total: int
     goals_without_author: int
@@ -490,6 +495,8 @@ class MatchPointsMissing(BaseModel):
     goalkeeper_unknown: list[Literal['home', 'away']]
     without_on_court: int
     partial_categories: list[str]
+    goals_by_side: dict[Literal['home', 'away'], MatchPointsSideGoals]
+    unlabelled_sides: list[Literal['home', 'away']]
 
 
 class MatchPointsPolicy(BaseModel):
@@ -502,10 +509,13 @@ class MatchPointsPolicy(BaseModel):
 
 
 class MatchPointsView(BaseModel):
-    """Рейтинг матча по очкам за действия; без авторов голов (ready = false) оценок нет, только чего не хватает."""
+    """Рейтинг матча по очкам за действия, по каждой команде: без авторов голов команды или без её разметки оценок
+    этой команды нет (ready_sides), неразмеченный соперник не скрывает оценки остальных."""
 
     model_version: str
     ready: bool
+    # Команды, чьи оценки показаны: авторы голов команды известны и её игроки размечены.
+    ready_sides: list[Literal['home', 'away']]
     complete: bool
     best_player_id: UUID | None
     items: list[MatchPointsItem]

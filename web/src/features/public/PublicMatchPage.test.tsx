@@ -336,6 +336,7 @@ describe('public match page', () => {
     const points = {
       model_version: 'match-points-v1',
       ready: true,
+      ready_sides: ['home', 'away'],
       complete: false,
       best_player_id: P1,
       items: [
@@ -366,6 +367,8 @@ describe('public match page', () => {
         goalkeeper_unknown: ['home'],
         without_on_court: 0,
         partial_categories: [],
+        goals_by_side: { home: { total: 1, without_author: 0 }, away: { total: 0, without_author: 0 } },
+        unlabelled_sides: [],
       },
       on_court_source: null,
       policy: {

@@ -1,0 +1,45 @@
+.moment-frames {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.moment-frames ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.moment-frames li {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.moment-frames li.large {
+  grid-column: 1 / -1;
+}
+.moment-frame {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--hover);
+  cursor: zoom-in;
+}
+.moment-frame[aria-pressed="true"] {
+  cursor: zoom-out;
+}
+.moment-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.moment-skeleton {
+  display: block;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background: var(--hover);
+}

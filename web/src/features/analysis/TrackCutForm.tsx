@@ -11,7 +11,11 @@ function readTime(value: string): number | null {
 }
 
 type Player = { player_id: string; shirt_number: string | null; display_name: string; side?: 'home' | 'away' };
-export type PartPlayers = [string | null, string | null];
+/** Игрок каждой части трека по порядку времени (null — без игрока). */
+export type PartPlayers = (string | null)[];
+/** Столько разрезов сервер принимает за одну команду (schemas.MAX_TRACK_CUTS). */
+export const MAX_TRACK_CUTS = 9;
+const FIRST_PART = 'start';
 
 export function TrackCutForm({
   intervals,
@@ -40,12 +44,12 @@ export function TrackCutForm({
   onChooseVideo: (file: File) => void;
   disabled: boolean;
   blocked?: boolean;
-  onCut: (at: number, players?: PartPlayers) => void;
+  onCut: (cuts: number[], players?: PartPlayers) => void;
 }) {
   const [value, setValue] = useState('');
-  const [frameTime, setFrameTime] = useState<number>();
-  const [before, setBefore] = useState('');
-  const [after, setAfter] = useState('');
+  const [cuts, setCuts] = useState<number[]>([]);
+  // Игрок привязан к началу своей части: новый разрез не сдвигает уже выбранных игроков на соседние части.
+  const [partPlayers, setPartPlayers] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [fallbackOpen, setFallbackOpen] = useState(false);
   const [localUrl, setLocalUrl] = useState<string>();
@@ -76,8 +80,6 @@ export function TrackCutForm({
   const min = (firstMs / 1000 > start ? firstMs : firstMs + 1) / 1000;
   const max = (lastMs / 1000 < end ? lastMs : lastMs - 1) / 1000;
   if (min > max) return <p className="muted small">Трек слишком короткий для разреза.</p>;
-  const at = frameTime ?? readTime(value);
-  const validBoundary = at !== null && at > start && at < end;
   const frames = (frameTimes ?? []).filter((time) => Number.isFinite(time));
   const playerOption = (p: Player) => (
     <option key={p.player_id} value={p.player_id}>
@@ -90,12 +92,14 @@ export function TrackCutForm({
     const middle = Math.round((previous + next) * 500) / 1000;
     return middle > previous && middle < next ? [{ previous, next, middle }] : [];
   });
+  const bounds = [start, ...cuts, end];
+  const parts = bounds.slice(0, -1).map((from, i) => ({
+    key: i === 0 ? FIRST_PART : String(from),
+    from,
+    until: bounds[i + 1],
+  }));
+  const hasCut = (time: number) => cuts.includes(time);
 
-  function setTime(next: string, frame?: number) {
-    setValue(next);
-    setFrameTime(frame);
-    setError('');
-  }
   function seek(time: number) {
     const video = player.current;
     if (video && Number.isFinite(video.duration)) {
@@ -105,10 +109,47 @@ export function TrackCutForm({
       setPosition(video.currentTime);
     }
   }
+  function addCut(time: number) {
+    setError('');
+    if (!(time > start && time < end)) {
+      setError('Выберите время внутри трека.');
+      return;
+    }
+    if (hasCut(time)) return;
+    if (cuts.length >= MAX_TRACK_CUTS) {
+      setError(`За один раз — не больше ${MAX_TRACK_CUTS} разрезов. Сохраните эти и разрежите нужный отрезок ещё раз.`);
+      return;
+    }
+    setCuts([...cuts, time].sort((a, b) => a - b));
+  }
+  function removeCut(time: number) {
+    setError('');
+    setCuts(cuts.filter((cut) => cut !== time));
+    setPartPlayers(({ [String(time)]: _, ...rest }) => rest);
+  }
+  function toggleCut(time: number) {
+    if (hasCut(time)) removeCut(time);
+    else addCut(time);
+  }
   function choose(time: number) {
     const chosen = Math.max(min, Math.min(max, time));
-    setTime(cutTime(chosen), chosen);
+    toggleCut(chosen);
     seek(chosen);
+  }
+  function addTyped() {
+    const typed = readTime(value);
+    if (typed === null) {
+      setError('Введите минуты и секунды, например 15:33.');
+      field.current?.focus();
+      return;
+    }
+    if (!(typed > start && typed < end)) {
+      setError('Выберите время внутри трека.');
+      field.current?.focus();
+      return;
+    }
+    addCut(typed);
+    setValue('');
   }
 
   const fallback = (
@@ -123,7 +164,7 @@ export function TrackCutForm({
             intervals={intervals}
             videoRef={player}
             visibleFrame={visibleFrame}
-            onReady={() => seek(frameTime ?? start)}
+            onReady={() => seek(cuts[cuts.length - 1] ?? start)}
             onPosition={setPosition}
             onError={() => setFailedVideo(videoSrc)}
           />
@@ -148,7 +189,7 @@ export function TrackCutForm({
             <span className="num">Сейчас {cutTime(position)}</span>
           </div>
           <button
-            className={at === null ? 'primary' : undefined}
+            className={cuts.length ? undefined : 'primary'}
             type="button"
             disabled={disabled || position <= start || position >= end}
             onClick={() => {
@@ -157,7 +198,7 @@ export function TrackCutForm({
               const time = visibleFrame.current ?? video.currentTime;
               if (time <= start || time >= end) return;
               video.pause();
-              setTime(cutTime(time), time);
+              addCut(time);
             }}
           >
             Здесь начинается другой игрок
@@ -186,14 +227,14 @@ export function TrackCutForm({
       )}
       {frames.length > 0 && (
         <fieldset className="track-cut-marks">
-          <legend className="small">Выберите первый кадр, на котором появился другой игрок.</legend>
+          <legend className="small">Отметьте первые кадры, на которых появился другой игрок.</legend>
           <div className="row wrap">
             {frames.map((time, i) => (
               <button
                 key={time}
                 type="button"
                 disabled={disabled || time < min || time > max}
-                aria-pressed={at === time}
+                aria-pressed={hasCut(time)}
                 onClick={() => choose(time)}
               >
                 {i + 1} · {cutTime(time)}
@@ -210,7 +251,7 @@ export function TrackCutForm({
                 key={next}
                 type="button"
                 disabled={disabled}
-                aria-pressed={at === middle}
+                aria-pressed={hasCut(middle)}
                 onClick={() => choose(middle)}
               >
                 Пауза {clock(previous)}–{clock(next)}
@@ -221,21 +262,34 @@ export function TrackCutForm({
       )}
       <div className="field">
         <label htmlFor={fieldId}>Момент разреза</label>
-        <input
-          ref={field}
-          id={fieldId}
-          name="cut-time"
-          type="text"
-          placeholder={clock((min + max) / 2)}
-          autoComplete="off"
-          spellCheck={false}
-          required
-          value={value}
-          disabled={disabled}
-          aria-invalid={!!error}
-          aria-describedby={error ? `${hintId} ${errorId}` : hintId}
-          onChange={(e) => setTime(e.target.value)}
-        />
+        <div className="row">
+          <input
+            ref={field}
+            id={fieldId}
+            name="cut-time"
+            type="text"
+            placeholder={clock((min + max) / 2)}
+            autoComplete="off"
+            spellCheck={false}
+            value={value}
+            disabled={disabled}
+            aria-invalid={!!error}
+            aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addTyped();
+              }
+            }}
+          />
+          <button type="button" disabled={disabled || !value.trim()} onClick={addTyped}>
+            Добавить разрез
+          </button>
+        </div>
         <small className="muted" id={hintId}>
           Минуты и секунды · от {cutTime(min)} до {cutTime(max)}
         </small>
@@ -255,25 +309,18 @@ export function TrackCutForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (disabled || blocked) return;
-        if (validBoundary) {
-          onCut(at, before || after ? [before || null, after || null] : undefined);
-        } else {
-          setError(at === null ? 'Введите минуты и секунды, например 15:33.' : 'Выберите время внутри трека.');
-          field.current?.focus();
+        if (!cuts.length) {
+          setError('Отметьте хотя бы один разрез.');
+          return;
         }
+        const chosen = parts.map((part) => partPlayers[part.key] || null);
+        onCut(cuts, chosen.some(Boolean) ? chosen : undefined);
       }}
     >
-      {framesUrl && (
-        <TrackFramePicker
-          url={framesUrl}
-          boundary={frameTime ?? null}
-          disabled={disabled}
-          onBoundary={(time) => setTime(cutTime(time), time)}
-        />
-      )}
-      {validBoundary && (
+      {framesUrl && <TrackFramePicker url={framesUrl} boundaries={cuts} disabled={disabled} onBoundary={toggleCut} />}
+      {cuts.length > 0 && (
         <p className="track-cut-boundary num" role="status">
-          Граница в {cutTime(at)} · этот кадр станет первым во второй части
+          Разрезов: {cuts.length} · частей: {parts.length}. Кадр разреза становится первым кадром следующей части.
         </p>
       )}
       {framesUrl ? (
@@ -284,41 +331,53 @@ export function TrackCutForm({
       ) : (
         fallback
       )}
-      {players.length > 0 && (
-        <div className="track-part-players">
-          {(
-            [
-              ['Игрок до разреза', before, setBefore],
-              ['Игрок после разреза', after, setAfter],
-            ] as const
-          ).map(([label, current, set]) => (
-            <label className="field" key={label}>
-              <span>{label}</span>
-              <select
-                name={label === 'Игрок до разреза' ? 'before' : 'after'}
-                disabled={disabled}
-                value={current}
-                onChange={(e) => set(e.target.value)}
-              >
-                <option value="">Оставить без игрока</option>
-                {teams
-                  ? Object.entries(teams).map(([side, team]) => (
-                      <optgroup key={side} label={team.name}>
-                        {players.filter((p) => p.side === side).map(playerOption)}
-                      </optgroup>
-                    ))
-                  : players.map(playerOption)}
-              </select>
-            </label>
+      {error && (
+        <p id={errorId} className="track-split-error small" role="alert">
+          {error}
+        </p>
+      )}
+      {cuts.length > 0 && (
+        <ol className="track-cut-parts" aria-label="Части трека">
+          {parts.map((part, i) => (
+            <li key={part.key}>
+              <span className="num">
+                Часть {i + 1} · {cutTime(part.from)}–{cutTime(part.until)}
+              </span>
+              {players.length > 0 && (
+                <select
+                  aria-label={`Игрок части ${i + 1}`}
+                  disabled={disabled}
+                  value={partPlayers[part.key] ?? ''}
+                  onChange={(e) => {
+                    const chosen = e.target.value;
+                    setPartPlayers((current) => ({ ...current, [part.key]: chosen }));
+                  }}
+                >
+                  <option value="">Оставить без игрока</option>
+                  {teams
+                    ? Object.entries(teams).map(([side, team]) => (
+                        <optgroup key={side} label={team.name}>
+                          {players.filter((p) => p.side === side).map(playerOption)}
+                        </optgroup>
+                      ))
+                    : players.map(playerOption)}
+                </select>
+              )}
+              {i > 0 && (
+                <button type="button" disabled={disabled} onClick={() => removeCut(part.from)}>
+                  Убрать разрез в {cutTime(part.from)}
+                </button>
+              )}
+            </li>
           ))}
-        </div>
+        </ol>
       )}
       <button
         type="submit"
-        className={validBoundary ? 'primary' : undefined}
-        disabled={disabled || blocked || (!!framesUrl && at === null && !value.trim())}
+        className={cuts.length ? 'primary' : undefined}
+        disabled={disabled || blocked || !cuts.length}
       >
-        Сохранить разрез
+        {cuts.length > 1 ? `Сохранить разрезы (${cuts.length})` : 'Сохранить разрез'}
       </button>
       <p className="muted small">Метрики движения разделённых частей потребуют пересчёта.</p>
     </form>

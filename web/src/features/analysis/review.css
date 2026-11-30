@@ -703,6 +703,105 @@
   border-radius: var(--radius);
   background: var(--surface);
 }
+.grid-tiles > li {
+  position: relative;
+}
+.grid-peek {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  opacity: 0.92;
+}
+.modal.glimpse {
+  width: min(1040px, 100%);
+}
+.glimpse-tracks,
+.glimpse-frames {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.glimpse-tracks {
+  display: grid;
+  gap: 16px;
+}
+.glimpse-track h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.glimpse-frames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.glimpse-frames li {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+.glimpse-frames img,
+.glimpse-skeleton {
+  display: block;
+  height: 220px;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.glimpse-skeleton {
+  width: 250px;
+  background: var(--hover);
+}
+.glimpse-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.glimpse-seam {
+  padding: 6px 10px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.glimpse-seam.overlap {
+  border-left-color: var(--danger);
+}
+.glimpse-actions {
+  position: sticky;
+  bottom: -28px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px -28px -28px;
+  padding: 12px 28px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.glimpse-actions button[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+@media (max-width: 760px) {
+  .glimpse-actions {
+    bottom: -22px;
+    margin: 16px -18px -22px;
+    padding: 12px 18px;
+  }
+}
+@media (max-width: 640px) {
+  .glimpse-frames img,
+  .glimpse-skeleton {
+    height: 150px;
+  }
+  .glimpse-key-text {
+    display: none;
+  }
+}
 .grid-tile.selected {
   border-color: var(--accent-line);
   background: var(--accent-soft);

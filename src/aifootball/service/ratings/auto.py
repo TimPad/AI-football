@@ -42,6 +42,11 @@ GAP_FILL_S = MAX_GAP_S
 AUTO_CATEGORIES = {'pass': 'passes'}  # вид события по мячу -> категория полноты действий
 
 
+def auto_action_id(run_id, index):
+    """Номер действия из события пакета: по нему кадры передачи находят событие (и рамки треков)."""
+    return str(uuid5(NAMESPACE_URL, f'aifootball:cv-auto:{run_id}:{index}'))
+
+
 def _merge(spans, gap_ms=0):
     out = []
     for a, b in sorted(spans):
@@ -119,14 +124,85 @@ def presence(tracks, assigned, sides, duration_ms, limit, gap_s=GAP_FILL_S):
     return {pid: spans for pid, spans in people.items() if spans}
 
 
-def video_scope(run):
+FULL_PERIOD_SHARE = 0.9  # тайм на записи не короче этой доли тайма регламента — матч на записи полный
+
+
+def video_scope(run, periods_s=None):
+    """Охват матча записью. Трансляция всегда «частичная» по обработке — разминка и перерыв не обрабатываются,
+    поэтому матч полный, если найдены все таймы регламента и каждый не короче FULL_PERIOD_SHARE его длины
+    (ВШЭ — РЕХАБ: 1205 и 1215 с при 1200; «Мархур»: 1665 и 1525 при 1500; JWH: 1166 при 1500 — отрывок)."""
     scope = ((run.understanding or {}).get('source') or {}).get('analysis_scope')
     if scope in ('full_match', 'continuous_excerpt', 'highlights'):
         return scope
-    return 'continuous_excerpt' if run.checks.get('partial') else 'full_match'
+    if not run.checks.get('partial'):
+        return 'full_match'
+    periods = {p['key']: p for p in run.report.get('periods') or []}
+    spans = (periods.get(run.manifest.get('primary_period_key')) or {}).get('spans') or []
+    if periods_s and len(spans) == len(periods_s):
+        if all(b - a >= FULL_PERIOD_SHARE * length for (a, b), length in zip(spans, periods_s, strict=True)):
+            return 'full_match'
+    return 'continuous_excerpt'
 
 
-def participation_document(run, job, lineup, protocol_id, assigned, players_on_pitch):
+GOALKEEPER_SHARE = 0.5  # доля времени игрока во вратарских треках обработчика — амплуа «вратарь»
+
+
+def _overlap(a, b):
+    return any(max(x0, y0) < min(x1, y1) for x0, x1 in a for y0, y1 in b)
+
+
+def video_roles(tracks, assigned, presence_by_player, sides):
+    """Амплуа по видео (методика рейтинга без амплуа игрока не оценивает): вратарь — у кого больше половины времени
+    во вратарских треках обработчика и кто не на площадке одновременно с уже выбранным вратарём своей команды
+    (проверка участия допускает одного вратаря); остальные — универсал."""
+    total, keeper = defaultdict(float), defaultdict(float)
+    for tid, pid in assigned.items():
+        track = tracks.get(tid)
+        if track is None or pid not in presence_by_player:
+            continue
+        seconds = sum(b - a for a, b in track['intervals'])
+        total[pid] += seconds
+        if track.get('role') == 'goalkeeper':
+            keeper[pid] += seconds
+    roles = dict.fromkeys(presence_by_player, 'universal')
+    chosen = defaultdict(list)
+    for pid in sorted(keeper, key=lambda p: (-keeper[p], p)):
+        if keeper[pid] < GOALKEEPER_SHARE * total[pid]:
+            continue
+        side = sides.get(pid)
+        if any(_overlap(presence_by_player[pid], presence_by_player[other]) for other in chosen[side]):
+            continue
+        chosen[side].append(pid)
+        roles[pid] = 'goalkeeper'
+    return roles
+
+
+def with_video_roles(db, run, document, lineup):
+    """Автоучастие, записанное до амплуа (roles пустые): те же амплуа, что у новых версий, — для расчёта рейтинга."""
+    if any(p.get('roles') for p in document['players']):
+        return document
+    assigned = {
+        a.track_id: str(a.player_id)
+        for a in db.scalars(
+            select(AnalysisAssignment).where(
+                AnalysisAssignment.run_id == run.id, AnalysisAssignment.player_id.is_not(None)
+            )
+        )
+    }
+    presence_by_player = {str(p['player_id']): p['presence'] for p in document['players'] if p.get('presence')}
+    sides = {str(p['player_id']): p['side'] for p in lineup}
+    tracks = {t['track_id']: t for t in run.tracks['tracks']}
+    roles = video_roles(tracks, assigned, presence_by_player, sides)
+    players = [
+        {**p, 'roles': [{'role': roles[str(p['player_id'])], 'intervals': p['presence']}]}
+        if str(p['player_id']) in roles
+        else p
+        for p in document['players']
+    ]
+    return {**document, 'players': players}
+
+
+def participation_document(run, job, lineup, protocol_id, assigned, players_on_pitch, periods_s=None):
     duration = round(run.manifest['source_video']['duration_s'] * 1000)
     video = {p['player_id']: p['side'] for p in job.context['rosters']}
     sides = {p['player_id']: p['side'] for p in lineup if video.get(p['player_id']) == p['side']}
@@ -138,8 +214,16 @@ def participation_document(run, job, lineup, protocol_id, assigned, players_on_p
         duration,
         players_on_pitch,
     )
+    owned = {tid: pid for tid, pid in assigned.items() if pid in sides and tid in tracks}
+    roles = video_roles(tracks, owned, people, sides)
     players = [
-        {'player_id': pid, 'presence': people[pid], 'completeness': 'complete', 'appeared': True, 'roles': []}
+        {
+            'player_id': pid,
+            'presence': people[pid],
+            'completeness': 'complete',
+            'appeared': True,
+            'roles': [{'role': roles[pid], 'intervals': people[pid]}],
+        }
         if pid in people
         else {'player_id': pid, 'presence': None, 'completeness': 'unknown', 'appeared': None, 'roles': []}
         for pid in sides
@@ -147,7 +231,7 @@ def participation_document(run, job, lineup, protocol_id, assigned, players_on_p
     return {
         'clock_basis': 'video',
         'time_basis': 'running_clock',
-        'analysis_scope': video_scope(run),
+        'analysis_scope': video_scope(run, periods_s),
         'duration_ms': duration,
         'source_analysis_run_id': str(run.id),
         'source_protocol_version_id': protocol_id,
@@ -192,7 +276,7 @@ def actions_document(run, job, part, assigned):
             recipient = None
         actions.append(
             {
-                'id': str(uuid5(NAMESPACE_URL, f'aifootball:cv-auto:{run.id}:{index}')),
+                'id': auto_action_id(run.id, index),
                 'kind': e['kind'],
                 'player_id': author,
                 'recipient_id': recipient,
@@ -245,6 +329,8 @@ def _existing(db, run, protocol_id):
         .where(ParticipationVersion.source_analysis_run_id == run.id, ParticipationVersion.status == 'confirmed')
         .order_by(ParticipationVersion.revision.desc())
     ).all()
+    # Существующая версия не пересобирается ради охвата записи: к ней привязана ручная разметка действий. Полный матч
+    # у старых версий определяет расчёт рейтинга (inputs.performances) по тому же video_scope.
     part = next((v for v in parts if is_auto(v) and v.source_protocol_version_id == protocol_id), None)
     action = (
         db.scalar(
@@ -277,6 +363,10 @@ def ensure_auto_versions(db, match, run, job, actor_id, protocol_id):
     from aifootball.service.ratings.operations import save_participation
     from aifootball.service.ratings.schemas import ActionsSave, ParticipationSave
 
+    protocol = get_entity(db, ProtocolVersion, protocol_id) if protocol_id else None
+    view = None if protocol else get_match_view(db, match.id)
+    lineup = protocol.snapshot['lineup'] if protocol else view['lineup']
+    rules = protocol.snapshot['regulation']['rules'] if protocol else view['regulation']['rules']
     part, action = _existing(db, run, protocol_id)
     assigned = {
         a.track_id: str(a.player_id)
@@ -288,12 +378,14 @@ def ensure_auto_versions(db, match, run, job, actor_id, protocol_id):
     }
     note = None
     if part is None:
-        protocol = get_entity(db, ProtocolVersion, protocol_id) if protocol_id else None
-        view = None if protocol else get_match_view(db, match.id)
-        lineup = protocol.snapshot['lineup'] if protocol else view['lineup']
-        rules = protocol.snapshot['regulation']['rules'] if protocol else view['regulation']['rules']
         doc = participation_document(
-            run, job, lineup, str(protocol_id) if protocol_id else None, assigned, rules['players_on_pitch']
+            run,
+            job,
+            lineup,
+            str(protocol_id) if protocol_id else None,
+            assigned,
+            rules['players_on_pitch'],
+            rules['periods_s'],
         )
         if not any(p['presence'] for p in doc['players']):
             return None, None, 'Ни одному игроку протокола не назначен фрагмент записи'
@@ -344,6 +436,21 @@ def ensure_auto_versions(db, match, run, job, actor_id, protocol_id):
 
         action, note = _attempt(db, build_actions)
     return part, action, note
+
+
+def refresh_auto_sources(db, match, actor_id):
+    """Протокол опубликован после подтверждения видеоанализа: автоматические участие и действия пересобираются по
+    этой версии протокола, иначе расчёт рейтинга турнира их отбрасывает (другая версия протокола)."""
+    from aifootball.service.analysis.models import AnalysisJob, AnalysisRun
+
+    run_id = match.published_analysis_run_id or match.active_analysis_run_id
+    run = db.get(AnalysisRun, run_id) if run_id else None
+    if run is None or run.status != 'confirmed' or match.published_version_id is None:
+        return None
+    job = db.get(AnalysisJob, run.job_id)
+    if match.published_analysis_run_id == run.id:
+        return publish_auto_sources(db, match, run, job, actor_id)
+    return ensure_auto_versions(db, match, run, job, actor_id, match.published_version_id)[2]
 
 
 def latest_protocol_id(db, match_id):

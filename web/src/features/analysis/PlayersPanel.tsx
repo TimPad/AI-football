@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
+import { useSortable } from '../../components/sortable';
 import { CandidateThumb } from './CandidateThumb';
 import { baseGroups, candidatesOf, clock } from './candidates';
 import { lookIndex } from './similar';
@@ -61,21 +62,28 @@ export function PlayersPanel({
   const ownIn = (ids: number[]) =>
     player ? ids.filter((id) => assignments.some((a) => a.track_id === id && a.player_id === player.player_id)) : [];
   const mine = player ? candidates.filter((c) => ownIn(c.trackIds).length > 0) : [];
+  const table = useSortable(rows, {
+    name: (p) => label(p),
+    team: (p) => (p.side === 'home' ? run.context.teams.home.name : run.context.teams.away.name),
+    fragments: (p) => ownOf(p.player_id).length,
+    minutes: (p) => minutes(p.player_id),
+    played: (p) => !absent.includes(p.player_id),
+  });
   return (
     <section className="players-panel" aria-label="Игроки матча">
       <div className="table-scroll">
         <table>
           <thead>
             <tr>
-              <th>Игрок</th>
-              <th>Команда</th>
-              <th>Фрагментов</th>
-              <th>Минут</th>
-              <th>Участвовал</th>
+              {table.header('name', 'Игрок')}
+              {table.header('team', 'Команда')}
+              {table.header('fragments', 'Фрагментов')}
+              {table.header('minutes', 'Минут')}
+              {table.header('played', 'Участвовал')}
             </tr>
           </thead>
           <tbody>
-            {rows.map((p) => {
+            {table.rows.map((p) => {
               const off = absent.includes(p.player_id);
               return (
                 <tr key={p.player_id} className={off ? 'muted' : undefined}>

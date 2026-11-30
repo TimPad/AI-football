@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class JobCreate(BaseModel):
@@ -47,11 +47,35 @@ class AssignmentsUpdate(Mutation):
     absent_players: list[UUID] | None = Field(default=None, max_length=200)
 
 
+MAX_TRACK_CUTS = 9
+
+
 class TrackSplitUpdate(AssignmentsUpdate):
+    """Разрез трека: один момент at_s (прежние клиенты) или несколько cuts по возрастанию — части по порядку
+    времени, part_player_ids — игрок каждой части (или None)."""
+
     track_id: int = Field(ge=0)
-    at_s: float = Field(gt=0, allow_inf_nan=False)
-    part_player_ids: tuple[UUID | None, UUID | None] | None = None
+    at_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    cuts: list[Annotated[float, Field(gt=0, allow_inf_nan=False)]] | None = Field(
+        default=None, min_length=1, max_length=MAX_TRACK_CUTS
+    )
+    part_player_ids: list[UUID | None] | None = Field(default=None, max_length=MAX_TRACK_CUTS + 1)
     use_player_teams: bool = False
+
+    @model_validator(mode='after')
+    def one_cut_list(self):
+        if (self.at_s is None) == (self.cuts is None):
+            raise ValueError('Укажите момент разреза')
+        times = self.cut_times
+        if any(later <= earlier for earlier, later in zip(times, times[1:])):
+            raise ValueError('Моменты разрезов должны идти по возрастанию')
+        if self.part_player_ids is not None and len(self.part_player_ids) != len(times) + 1:
+            raise ValueError('Игрок указывается для каждой части трека')
+        return self
+
+    @property
+    def cut_times(self) -> list[float]:
+        return [self.at_s] if self.cuts is None else list(self.cuts)
 
 
 class TrackGroupUpdate(AssignmentsUpdate):
@@ -121,6 +145,22 @@ class TrackView(BaseModel):
 class ReviewFrame(BaseModel):
     at_s: float
     image: str
+
+
+class MomentFrame(BaseModel):
+    at_s: float
+    image: str
+    label: str
+
+
+class MomentFrames(BaseModel):
+    # Кадры передачи (удар по мячу, приём) или момента (удар-кандидат) для проверки без своей записи.
+    frames: list[MomentFrame]
+
+
+class TrackGlimpse(BaseModel):
+    # Начало, середина и конец трека (у коротких — меньше): быстрый просмотр в сетке разметки.
+    frames: list[ReviewFrame]
 
 
 class ReviewFramePage(BaseModel):

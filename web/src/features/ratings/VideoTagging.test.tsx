@@ -107,6 +107,10 @@ beforeEach(() => {
         return json({ ...match, revision: 8 + posts.length });
       }
       if (path.includes('/moments')) return json(moments);
+      if (path.includes('/moment-frames?t=')) {
+        const t = Number(path.split('t=')[1]);
+        return json({ frames: [{ at_s: t, image: 'data:image/jpeg;base64,AA', label: 'момент' }] });
+      }
       if (path.endsWith('/matches/m1')) return json(match);
       return json(overview);
     }),
@@ -121,6 +125,10 @@ afterEach(() => {
 async function open() {
   render(<VideoTagging match={match} actorId="a1" />);
   const area = await screen.findByRole('region', { name: 'Разметка ударов и защиты' });
+  // Запись берётся с сервера; если её там нет — с компьютера.
+  const server = within(area).getByLabelText('Запись матча') as HTMLVideoElement;
+  expect(server).toHaveAttribute('src', '/api/v1/matches/m1/analysis/runs/run1/source-video');
+  fireEvent.error(server);
   const input = within(area).getByText('Открыть запись матча').querySelector('input')!;
   fireEvent.change(input, { target: { files: [new File(['mp4'], 'match.mp4', { type: 'video/mp4' })] } });
   const player = (await within(area).findByLabelText('Запись матча')) as HTMLVideoElement;
@@ -179,4 +187,12 @@ it('puts tagged goals into the protocol draft by half and time from its start', 
   expect(posts[1].body.payload).toMatchObject({
     event: { kind: 'goal', side: 'home', period: 1, elapsed_ms: 105000, player_id: null },
   });
+});
+
+it('shows the frames of a shot bookmark without a recording on the computer', async () => {
+  render(<VideoTagging match={match} actorId="a1" />);
+  const area = await screen.findByRole('region', { name: 'Разметка ударов и защиты' });
+  fireEvent.click(within(area).getByRole('button', { name: /Удар\? по видео, в створ/ }));
+  const frames = await within(area).findByRole('figure', { name: /Закладка · Удар\? по видео/ });
+  expect(await within(frames).findByText('момент · 6:37,0')).toBeInTheDocument();
 });

@@ -178,6 +178,57 @@ def test_restores_movement_for_confirmed_split_tracks_using_source_positions(adm
     assert next(p for p in stored.json()['players'] if p['side'] == 'home')['metrics']['distance_m'] == 93.0
 
 
+def test_split_track_in_several_places_assigns_each_part(admin_client, analytics_match):
+    # Трек 1 (0–60 с) резать в трёх местах: четыре части по порядку времени, игрок на каждую — одной командой.
+    run = import_run(admin_client, analytics_match)
+    values = assignments(run)
+    home = values[0]['player_id']
+    path = f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}/track-split'
+    body = {
+        'request_id': str(uuid4()),
+        'expected_revision': run['revision'],
+        'side_map': run['side_map'],
+        'assignments': values,
+        'track_id': 1,
+        'cuts': [15, 30, 45],
+        'part_player_ids': [home, None, None, home],
+    }
+    response = admin_client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    parts = sorted((t for t in result['tracks'] if t.get('split_from') == 1), key=lambda t: t['intervals'][0][0])
+    assert [t['intervals'] for t in parts] == [[[0, 15]], [[15, 30]], [[30, 45]], [[45, 60]]]
+    assert all(t['track_id'] != 1 for t in result['tracks'])
+    by_track = {a['track_id']: a['player_id'] for a in result['assignments']}
+    assert [by_track.get(t['track_id']) for t in parts] == [home, None, None, home]
+    assert result['revision'] == run['revision'] + 1
+    assert admin_client.post(path, json=body).json() == result
+
+
+def test_several_cuts_are_all_or_nothing(admin_client, analytics_match):
+    run = import_run(admin_client, analytics_match)
+    path = f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}/track-split'
+    base = {
+        'expected_revision': run['revision'],
+        'side_map': run['side_map'],
+        'assignments': assignments(run),
+        'track_id': 1,
+    }
+    for broken in (
+        {'cuts': [30, 15]},  # не по возрастанию
+        {'cuts': [15, 30], 'part_player_ids': [None, None]},  # игроков меньше, чем частей
+        {'at_s': 20, 'cuts': [30]},  # два способа сразу
+    ):
+        response = admin_client.post(path, json={**base, **broken, 'request_id': str(uuid4())})
+        assert response.status_code == 422, response.text
+    # Второй разрез вне трека: первый тоже не применяется.
+    response = admin_client.post(path, json={**base, 'cuts': [15, 70], 'request_id': str(uuid4())})
+    assert response.json()['error']['code'] == 'track_split'
+    current = admin_client.get(path.removesuffix('/track-split')).json()
+    assert current['revision'] == run['revision']
+    assert not any(t.get('split_from') for t in current['tracks'])
+
+
 def test_split_assigns_second_part_to_the_other_team_when_explicitly_chosen(admin_client, analytics_match):
     run = import_run(admin_client, analytics_match)
     values = assignments(run)
@@ -523,3 +574,54 @@ def test_only_the_newest_version_takes_labelling(admin_client, analytics_match):
     assert stale.json()['error']['code'] == 'stale_analysis_run'
     assert stale.json()['error']['fields'] == {'newest_run_id': new['id']}
     assert save_assignments(admin_client, analytics_match, new).status_code == 200
+
+
+def test_split_part_without_player_takes_the_team_of_its_kit(admin_client, analytics_match):
+    # Трек 1 команды A: до 30 с человек в тёмной форме A, после — в светлой форме B. Часть после разреза без игрока
+    # переходит в B, часть с игроком остаётся командой игрока.
+    import polars as pl
+    from sqlalchemy.orm import Session
+
+    from aifootball.service.analysis.models import AnalysisRun
+    from aifootball.service.analysis.review_frames import review_folder
+
+    run = import_run(admin_client, analytics_match)
+    with Session(admin_client.app.state.engine) as db:
+        key = db.get(AnalysisRun, run['id']).storage_key
+    folder = review_folder(admin_client.app.state.settings.attachment_root, key)
+    folder.mkdir(parents=True)
+    dark, light = (10.0, 128.0, 128.0), (120.0, 132.0, 122.0)
+    rows = [(2, 'A', i / 2, dark) for i in range(100)] + [(3, 'B', i / 2, light) for i in range(100)]
+    rows += [(1, 'A', i / 2, dark if i < 60 else light) for i in range(120)]
+    pl.DataFrame(
+        {
+            'track_id': [r[0] for r in rows],
+            'team': [r[1] for r in rows],
+            'role': ['player'] * len(rows),
+            'ts': [r[2] for r in rows],
+            **{name: [r[3][k] for r in rows] for k, name in enumerate(('torso_l', 'torso_a', 'torso_b'))},
+        }
+    ).write_parquet(folder / 'tracks.parquet')
+    path = f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}/track-split'
+    home = next(p['player_id'] for p in run['context']['rosters'] if p['side'] == 'home')
+    body = {
+        'request_id': str(uuid4()),
+        'expected_revision': run['revision'],
+        'side_map': run['side_map'],
+        'assignments': [a for a in assignments(run) if a['track_id'] != 1],
+        'track_id': 1,
+        'cuts': [30, 45],
+        'part_player_ids': [None, home, None],
+    }
+    response = admin_client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    parts = sorted((t for t in response.json()['tracks'] if t.get('split_from') == 1), key=lambda t: t['intervals'][0])
+    # Тёмная часть остаётся в A; светлая с игроком хозяев — командой игрока (A); светлая без игрока уходит в B.
+    assert [(t['team'], t['role']) for t in parts] == [('A', 'player'), ('A', 'player'), ('B', 'player')]
+    assert admin_client.post(path, json=body).json() == response.json()
+    stored = admin_client.get(path.removesuffix('/track-split')).json()
+    assert [t['team'] for t in sorted(stored['tracks'], key=lambda t: t['track_id']) if t.get('split_from') == 1] == [
+        'A',
+        'A',
+        'B',
+    ]

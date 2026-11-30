@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { TeamActionStats } from '../../api/domain';
 import { PassMap } from '../../components/pitch/PassMap';
 import { PassNetwork } from '../../components/pitch/PassNetwork';
+import { useSortable } from '../../components/sortable';
 import {
   ALL_PASSES,
   accuracy,
@@ -66,19 +67,28 @@ function PlayerRows({
   selected: string;
   onPick: (id: string) => void;
 }) {
+  const table = useSortable(players, {
+    name: (p) => (p.player_id ? (name(p.player_id) ?? 'Игрок') : null),
+    total: (p) => p.total,
+    accuracy: (p) => {
+      const a = accuracy([p], MIN_PASSES_FOR_PERCENT);
+      return a.known ? p.accurate / a.known : null;
+    },
+    length: (p) => p.length_m,
+  });
   return (
     <div className="table-scroll">
       <table className="stat-table pass-players" aria-label="Передачи игроков">
         <thead>
           <tr>
-            <th>Игрок</th>
-            <th>Передачи</th>
-            <th>Точные</th>
-            <th title="Средняя длина передачи">Длина, м</th>
+            {table.header('name', 'Игрок')}
+            {table.header('total', 'Передачи')}
+            {table.header('accuracy', 'Точные')}
+            {table.header('length', 'Длина, м', { title: 'Средняя длина передачи' })}
           </tr>
         </thead>
         <tbody>
-          {players.map((p) => {
+          {table.rows.map((p) => {
             const a = accuracy([p], MIN_PASSES_FOR_PERCENT);
             const label = p.player_id ? (name(p.player_id) ?? 'Игрок') : 'Игрок не определён';
             return (

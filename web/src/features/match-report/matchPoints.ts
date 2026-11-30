@@ -66,6 +66,26 @@ export function ratingReadiness(view: MatchPoints): string | null {
   return `Для рейтинга матча нужны авторы минимум ${minimum} из ${total} голов. Сейчас указаны у ${authored} из ${total}.`;
 }
 
+// Почему у команды нет оценок, хотя у соперника есть: оценки считаются по каждой команде отдельно.
+function unratedTeamNotes(view: MatchPoints, teamName: (side: 'home' | 'away') => string): string[] {
+  // Ответ сервера до разделения по командам (кеш, старая версия) — без этих полей: все команды готовы.
+  const ready = view.ready_sides ?? ['home', 'away'];
+  if (!view.ready) return [];
+  return (['home', 'away'] as const)
+    .filter((side) => !ready.includes(side))
+    .map((side) => {
+      const goals = view.missing.goals_by_side?.[side];
+      const reasons: string[] = [];
+      if (view.missing.unlabelled_sides?.includes(side)) reasons.push('игроки команды не размечены по видео');
+      const authored = goals ? goals.total - goals.without_author : 0;
+      if (goals?.total && authored / goals.total < view.policy.goal_authors_min)
+        reasons.push(
+          `авторы указаны у ${authored} из ${goals.total} голов команды, нужно не меньше ${Math.ceil(goals.total * view.policy.goal_authors_min)}`,
+        );
+      return `Оценки «${teamName(side)}» не показаны: ${reasons.join('; ') || 'нет данных об игроках'}. Оценки соперника посчитаны без них.`;
+    });
+}
+
 // Чего не хватает: авторы голов, игроки у отметок разметки, вратари, время на площадке, полнота разметки.
 export function missingNotes(view: MatchPoints, teamName: (side: 'home' | 'away') => string): string[] {
   const m = view.missing;
@@ -73,6 +93,7 @@ export function missingNotes(view: MatchPoints, teamName: (side: 'home' | 'away'
   const readiness = ratingReadiness(view);
   if (readiness) notes.push(readiness);
   else if (m.goals_without_author) notes.push(`Без автора голов: ${m.goals_without_author} из ${m.goals_total}.`);
+  notes.push(...unratedTeamNotes(view, teamName));
   if (m.actions_without_player)
     notes.push(`У ${m.actions_without_player} отметок разметки не выбран игрок — они в рейтинг не вошли.`);
   if (m.goalkeeper_unknown.length)

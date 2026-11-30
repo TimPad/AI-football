@@ -4,6 +4,7 @@ import { PassMap } from '../../components/pitch/PassMap';
 import { Loading, useLoad } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
 import { CommandStatus, useRatingCommand } from './commands';
+import { MomentFrames } from './MomentFrames';
 import type { Action, ActionDoc, Actions, ActionsVersion } from './types';
 import './pass-review.css';
 
@@ -40,7 +41,8 @@ const statusText = (a: Action) =>
   a.review === 'auto' ? 'не проверена' : a.decision === 'rejected' ? 'не передача' : 'проверена';
 
 // Проверка передач из видео: каждая передача — «верно», «неточная/точная», другой игрок или «не передача».
-// Запись матча открывается с компьютера (на сервер не уходит): время передач из видео — время этого файла.
+// Кадры передачи и запись матча берутся с сервера (запись, которую обрабатывали); без неё запись можно открыть
+// с компьютера — файл никуда не уходит, время передач из видео — время этого файла.
 export function PassReview({
   matchId,
   actorId,
@@ -200,6 +202,8 @@ function PassReviewForm({
     );
   }
   const pitch = value.pitch as { length_m: number; width_m: number } | null;
+  const runId = video ? doc.source_analysis_run_id : null;
+  const runPath = runId ? `/matches/${value.match_id}/analysis/runs/${runId}` : null;
   return (
     <section className="surface pass-review" aria-label="Проверка передач">
       <div className="panel-head">
@@ -238,6 +242,7 @@ function PassReviewForm({
                 : null
             }
             video={video}
+            serverUrl={runPath && `/api/v1${runPath}/source-video`}
           />
           {passes.length > 0 && checked === passes.length && (
             <p className="pass-review-done" role="note">
@@ -254,6 +259,13 @@ function PassReviewForm({
                   {statusText(pass)}
                 </span>
               </p>
+              {runPath && (
+                <MomentFrames
+                  path={`${runPath}/action-frames/${pass.id}`}
+                  title="Кадры передачи: жёлтая рамка — игрок, за которым следил трек"
+                  empty="Кадров нет: запись не найдена на сервере или передача добавлена вручную."
+                />
+              )}
               <div className="pass-review-actions">
                 <button type="button" className="primary" disabled={locked} onClick={accept}>
                   Верно <kbd>Enter</kbd>
@@ -395,12 +407,22 @@ function PassReviewForm({
   );
 }
 
-// Запись матча с компьютера: при выборе передачи — переход за 2 с до неё и остановка через 1,5 с после приёма.
-function ClipPlayer({ clip, video }: { clip: { from: number; to: number; id: string } | null; video: boolean }) {
-  const [url, setUrl] = useState<string | null>(null);
+// Запись матча — с сервера, иначе с компьютера: при выборе передачи — переход за 2 с до неё и остановка через 1,5 с
+// после приёма.
+function ClipPlayer({
+  clip,
+  video,
+  serverUrl,
+}: {
+  clip: { from: number; to: number; id: string } | null;
+  video: boolean;
+  serverUrl: string | null;
+}) {
+  const [url, setUrl] = useState<string | null>(serverUrl);
+  const [serverFailed, setServerFailed] = useState(false);
   const ref = useRef<HTMLVideoElement>(null);
   const stopAt = useRef<number | null>(null);
-  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  useEffect(() => () => void (url?.startsWith('blob:') && URL.revokeObjectURL(url)), [url]);
   const play = () => {
     const v = ref.current;
     if (!v || !clip) return;
@@ -431,6 +453,11 @@ function ClipPlayer({ clip, video }: { clip: { from: number; to: number; id: str
           muted
           playsInline
           aria-label="Запись матча"
+          onError={() => {
+            if (url !== serverUrl) return;
+            setServerFailed(true);
+            setUrl(null);
+          }}
           onTimeUpdate={(e) => {
             if (stopAt.current != null && e.currentTarget.currentTime >= stopAt.current) {
               e.currentTarget.pause();
@@ -440,8 +467,8 @@ function ClipPlayer({ clip, video }: { clip: { from: number; to: number; id: str
         />
       ) : (
         <p className="muted small">
-          Откройте ту же запись, что обрабатывалась: по выбранной передаче видео перейдёт к её моменту. Файл остаётся на
-          компьютере.
+          {serverFailed ? 'Запись на сервере недоступна. ' : ''}Откройте ту же запись, что обрабатывалась: по выбранной
+          передаче видео перейдёт к её моменту. Файл остаётся на компьютере.
         </p>
       )}
       <div className="row wrap">

@@ -16,8 +16,9 @@ from aifootball.service.protocol.models import ProtocolVersion
 from aifootball.service.ratings.models import ParticipationVersion, is_auto
 
 
-def participation_view(version):
-    doc = deepcopy(version.document)
+def participation_view(version, document=None):
+    """document — тот же документ с выведенными полями (амплуа по видео у старого автоучастия), иначе сохранённый."""
+    doc = deepcopy(document if document is not None else version.document)
     sides = {p['player_id']: p['side'] for p in version.lineup}
     exposures = {}
     for player in doc['players']:

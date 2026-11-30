@@ -1,9 +1,18 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
+import { GlimpseDialog } from './CandidateGlimpse';
 import { baseGroups, clock, HANDOFF_S } from './candidates';
 import { type PartPlayers, TrackCutForm } from './TrackCutForm';
+import { TrackThumb } from './TrackThumb';
 
-export type TrackSplit = { track_id: number; at_s: number; part_player_ids?: PartPlayers; use_player_teams?: boolean };
+export type TrackSplit = {
+  track_id: number;
+  /** Один разрез — прежние клиенты; новые присылают cuts по возрастанию. */
+  at_s?: number;
+  cuts?: number[];
+  part_player_ids?: PartPlayers;
+  use_player_teams?: boolean;
+};
 export type TrackInspection = { ids: number[]; blockers?: number[]; group?: number[]; startMode?: 'cut' };
 export type TrackTransfer = { from: number; to: number; playerId: string };
 export type TrackJoin = [number, number];
@@ -53,12 +62,7 @@ export function TrackEvidence({ run, track }: { run: AnalysisRun; track: Track }
         alt={`Кадры трека ${track.track_id} по времени`}
         onLoad={() => setSheetReady(true)}
       />
-      {!sheetReady &&
-        (track.thumb ? (
-          <img className="track-thumb" src={`${base}/thumbs/${track.track_id}`} alt={`Кадр трека ${track.track_id}`} />
-        ) : (
-          <span className="thumb-missing">Кадр недоступен</span>
-        ))}
+      {!sheetReady && <TrackThumb run={run} track={track} alt={`Кадр трека ${track.track_id}`} />}
     </>
   );
 }
@@ -121,6 +125,7 @@ export function TrackSplitEditor({
   const [breaks, setBreaks] = useState<number[]>([]);
   const [choosingJoin, setChoosingJoin] = useState(false);
   const [joinIndex, setJoinIndex] = useState('');
+  const [glimpse, setGlimpse] = useState(false);
   const pair = overlaps[pairIndex] ?? overlaps[0];
   const tracks = pair ? [pair.a, pair.b] : candidates;
   const [selected, setSelected] = useState<number>();
@@ -246,6 +251,20 @@ export function TrackSplitEditor({
         <p className="small">
           Треки пересекаются по времени · {clock(pair.span[0])}–{clock(pair.span[1])}
         </p>
+      )}
+      {!showCut && shown.length > 0 && (
+        <button type="button" onClick={() => setGlimpse(true)}>
+          Кадры {shown.length > 1 ? 'треков' : 'трека'}: начало, середина, конец
+        </button>
+      )}
+      {glimpse && !showCut && (
+        <GlimpseDialog
+          run={run}
+          trackIds={shown.map((item) => item.track_id)}
+          title={`Кадры ${shown.length > 1 ? 'треков' : 'трека'} ${shown.map((item) => item.track_id).join(' и ')}`}
+          hint="Начало, середина и конец каждого трека: виден ли один и тот же человек. Esc — закрыть."
+          onClose={() => setGlimpse(false)}
+        />
       )}
       {!showCut && (
         <div className="track-split-pair">
@@ -418,10 +437,10 @@ export function TrackSplitEditor({
               onChooseVideo={onChooseVideo}
               disabled={disabled}
               blocked={saveBlocked}
-              onCut={(at_s, players) =>
+              onCut={(cuts, players) =>
                 onSplit({
                   track_id: track.track_id,
-                  at_s,
+                  cuts,
                   ...(players && { part_player_ids: players, use_player_teams: true }),
                 })
               }

@@ -130,3 +130,17 @@ def split_track(run, track_id, at_s):
     if SPLIT_WARNING not in warnings:
         run.checks = {**run.checks, 'warnings': [*warnings, SPLIT_WARNING]}
     return parts
+
+
+def split_track_at(run, track_id, cuts):
+    """Разрез трека сразу в нескольких моментах (по возрастанию): части по порядку времени.
+
+    Каждый следующий разрез режет последнюю часть, так что история manual_splits повторяется при переносе разметки
+    в новую версию так же, как одиночные разрезы. Ошибка любого разреза отменяет всю команду.
+    """
+    parts, current = [], track_id
+    for at_s in cuts:
+        before, after = split_track(run, current, at_s)
+        parts.append(before)
+        current = after['track_id']
+    return [*parts, after]

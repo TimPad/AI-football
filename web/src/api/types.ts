@@ -1605,6 +1605,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/action-frames/{action_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Action Frames */
+        get: operations["action_frames_api_v1_matches__mid__analysis_runs__rid__action_frames__action_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/moment-frames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Moment Frames */
+        get: operations["moment_frames_api_v1_matches__mid__analysis_runs__rid__moment_frames_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-glimpse/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Track Glimpse */
+        get: operations["track_glimpse_api_v1_matches__mid__analysis_runs__rid__track_glimpse__tid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/analysis/runs/{rid}/track-frames/{tid}": {
         parameters: {
             query?: never;
@@ -5598,6 +5649,12 @@ export interface components {
             without_on_court: number;
             /** Partial Categories */
             partial_categories: string[];
+            /** Goals By Side */
+            goals_by_side: {
+                [key: string]: components["schemas"]["MatchPointsSideGoals"];
+            };
+            /** Unlabelled Sides */
+            unlabelled_sides: ("home" | "away")[];
         };
         /** MatchPointsPart */
         MatchPointsPart: {
@@ -5625,15 +5682,25 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MatchPointsSideGoals */
+        MatchPointsSideGoals: {
+            /** Total */
+            total: number;
+            /** Without Author */
+            without_author: number;
+        };
         /**
          * MatchPointsView
-         * @description Рейтинг матча по очкам за действия; без авторов голов (ready = false) оценок нет, только чего не хватает.
+         * @description Рейтинг матча по очкам за действия, по каждой команде: без авторов голов команды или без её разметки оценок
+         *     этой команды нет (ready_sides), неразмеченный соперник не скрывает оценки остальных.
          */
         MatchPointsView: {
             /** Model Version */
             model_version: string;
             /** Ready */
             ready: boolean;
+            /** Ready Sides */
+            ready_sides: ("home" | "away")[];
             /** Complete */
             complete: boolean;
             /** Best Player Id */
@@ -5812,6 +5879,20 @@ export interface components {
              * @enum {string}
              */
             side: "home" | "away";
+        };
+        /** MomentFrame */
+        MomentFrame: {
+            /** At S */
+            at_s: number;
+            /** Image */
+            image: string;
+            /** Label */
+            label: string;
+        };
+        /** MomentFrames */
+        MomentFrames: {
+            /** Frames */
+            frames: components["schemas"]["MomentFrame"][];
         };
         /** MomentGoal */
         MomentGoal: {
@@ -9916,6 +9997,11 @@ export interface components {
              */
             standings_public?: boolean;
         };
+        /** TrackGlimpse */
+        TrackGlimpse: {
+            /** Frames */
+            frames: components["schemas"]["ReviewFrame"][];
+        };
         /** TrackGroupUpdate */
         TrackGroupUpdate: {
             /**
@@ -9958,7 +10044,11 @@ export interface components {
             /** After Track Id */
             after_track_id: number;
         };
-        /** TrackSplitUpdate */
+        /**
+         * TrackSplitUpdate
+         * @description Разрез трека: один момент at_s (прежние клиенты) или несколько cuts по возрастанию — части по порядку
+         *     времени, part_player_ids — игрок каждой части (или None).
+         */
         TrackSplitUpdate: {
             /**
              * Request Id
@@ -9978,12 +10068,11 @@ export interface components {
             /** Track Id */
             track_id: number;
             /** At S */
-            at_s: number;
+            at_s?: number | null;
+            /** Cuts */
+            cuts?: number[] | null;
             /** Part Player Ids */
-            part_player_ids?: [
-                string | null,
-                string | null
-            ] | null;
+            part_player_ids?: (string | null)[] | null;
             /**
              * Use Player Teams
              * @default false
@@ -13950,6 +14039,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    action_frames_api_v1_matches__mid__analysis_runs__rid__action_frames__action_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MomentFrames"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    moment_frames_api_v1_matches__mid__analysis_runs__rid__moment_frames_get: {
+        parameters: {
+            query: {
+                t: number;
+            };
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MomentFrames"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_glimpse_api_v1_matches__mid__analysis_runs__rid__track_glimpse__tid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                tid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackGlimpse"] | null;
                 };
             };
             /** @description Validation Error */

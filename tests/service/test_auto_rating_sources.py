@@ -422,3 +422,70 @@ def test_guest_sees_confirmed_pass_review_before_actions_are_published(admin_cli
     assert after['pass_players'][0]['verified'] == 2
     # Действия матча при этом не опубликованы: публичных оценок по ним нет.
     assert after['source']['kind'] == 'cv_auto'
+
+
+def test_protocol_published_after_the_video_rebuilds_rating_sources(admin_client, analytics_match, send_command):
+    # Как ВШЭ Ю — «Мархур»: видеоанализ подтверждён и опубликован, когда протокола ещё не было.
+    run, players = _video(admin_client, analytics_match, publish=True)
+    assert run['auto_sources']['note'] == 'Протокол матча не опубликован'
+    stale = admin_client.get(f'/api/v1/matches/{analytics_match["id"]}/participation').json()['current']
+    assert stale['document']['source_protocol_version_id'] is None
+    match = admin_client.get(f'/api/v1/matches/{analytics_match["id"]}').json()
+    match, protocol = _protocol(admin_client, match, send_command, publish=True)
+    part = admin_client.get(f'/api/v1/matches/{match["id"]}/participation').json()['current']
+    assert part['auto'] is True and part['document']['source_protocol_version_id'] == protocol['id']
+    actions = admin_client.get(f'/api/v1/matches/{match["id"]}/performance-actions').json()['current']
+    assert actions['auto'] is True and actions['document']['source_participation_version_id'] == part['id']
+    saved = admin_client.get(f'/api/v1/matches/{match["id"]}/performance-publication').json()
+    assert (saved['participation_version_id'], saved['action_version_id']) == (part['id'], actions['id'])
+    running = calculate(admin_client, match, time_basis='running_clock')
+    assert running.status_code == 200, running.text
+    played = admin_client.get(
+        f'/api/v1/players/{players[1]}/ratings',
+        params={'tournament_id': match['tournament_id'], 'snapshot_id': running.json()['snapshot_id']},
+    ).json()['matches'][0]
+    assert played['eligible_play_minutes'] == 1.0 and played['source'] == 'cv_auto'
+
+
+def test_broadcast_recording_with_all_halves_is_a_full_match():
+    from types import SimpleNamespace
+
+    from aifootball.service.ratings.auto import video_scope
+
+    def run(spans, partial=True):
+        return SimpleNamespace(
+            understanding=None,
+            checks={'partial': partial},
+            report={'periods': [{'key': 'all', 'spans': spans}]},
+            manifest={'primary_period_key': 'all'},
+        )
+
+    # Обработаны только таймы (разминка и перерыв — нет): «частичная запись», но матч на ней полный.
+    assert video_scope(run([[150, 1815], [1815, 3340]]), [1500, 1500]) == 'full_match'
+    assert video_scope(run([[45, 1250], [1375, 2590]]), [1200, 1200]) == 'full_match'
+    # Первый тайм короче 90% регламента — отрывок (JWH: 1166 с при 1500).
+    assert video_scope(run([[326, 1492], [1650, 3222]]), [1500, 1500]) == 'continuous_excerpt'
+    assert video_scope(run([[0, 3000]]), [1500, 1500]) == 'continuous_excerpt'
+    assert video_scope(run([[0, 3000]]), None) == 'continuous_excerpt'
+    assert video_scope(run([[0, 100]], partial=False), [1500, 1500]) == 'full_match'
+
+
+def test_video_roles_give_one_goalkeeper_per_team_and_universal_to_others():
+    from aifootball.service.ratings.auto import video_roles
+
+    tracks = {
+        1: {'role': 'goalkeeper', 'intervals': [[0, 100]]},
+        2: {'role': 'player', 'intervals': [[100, 110]]},
+        3: {'role': 'goalkeeper', 'intervals': [[0, 40]]},  # второй «вратарь» хозяев одновременно с первым
+        4: {'role': 'player', 'intervals': [[0, 100]]},
+        5: {'role': 'goalkeeper', 'intervals': [[0, 100]]},
+    }
+    assigned = {1: 'gk', 2: 'gk', 3: 'other', 4: 'field', 5: 'away_gk'}
+    presence = {'gk': [[0, 110000]], 'other': [[0, 40000]], 'field': [[0, 100000]], 'away_gk': [[0, 100000]]}
+    sides = {'gk': 'home', 'other': 'home', 'field': 'home', 'away_gk': 'away'}
+    assert video_roles(tracks, assigned, presence, sides) == {
+        'gk': 'goalkeeper',
+        'other': 'universal',
+        'field': 'universal',
+        'away_gk': 'goalkeeper',
+    }

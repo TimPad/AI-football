@@ -50,8 +50,11 @@ def test_review_frames_use_video_time_and_track_boxes(admin_client, analytics_ma
     import numpy as np
     import polars as pl
 
+    from aifootball.service.analysis import review_frames
     from aifootball.service.analysis.review_frames import review_folder
 
+    # Стык страниц проверяется на маленькой странице: 30 кадров трека — три страницы по 12.
+    monkeypatch.setattr(review_frames, 'PAGE_SIZE', 12)
     video = tmp_path / 'recording.mp4'
     writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), 25, (96, 96))
     assert writer.isOpened()
@@ -108,6 +111,150 @@ def test_review_frames_use_video_time_and_track_boxes(admin_client, analytics_ma
     grant(admin_client, False)
     assert admin_client.get(path).status_code == 403
     assert admin_client.get(boxes_path).status_code == 403
+
+
+def test_split_part_thumbnail_and_glimpse_are_cut_from_the_recording(
+    admin_client, analytics_match, tmp_path, monkeypatch
+):
+    # У частей разреза нет кадра в пакете: миниатюра вырезается из записи по рамкам исходного трека.
+    from hashlib import sha256
+
+    import cv2
+    import numpy as np
+    import polars as pl
+
+    from aifootball.service.analysis.review_frames import review_folder
+
+    video = tmp_path / 'recording.mp4'
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), 25, (96, 96))
+    assert writer.isOpened()
+    try:
+        for frame in range(36):
+            writer.write(np.full((96, 96, 3), frame * 5, dtype=np.uint8))
+    finally:
+        writer.release()
+    fingerprint = sha256(video.read_bytes()).hexdigest()
+    video.rename(tmp_path / f'{fingerprint}.mp4')
+    settings = admin_client.app.state.settings
+    monkeypatch.setattr(settings, 'analysis_review_video_root', tmp_path)
+    job = new_job(admin_client, analytics_match)
+    imported = upload(
+        admin_client,
+        analytics_match,
+        result_zip(job, mutate=lambda m, r, t, c: m['source_video'].update(sha256=fingerprint)),
+    )
+    assert imported.is_success, imported.text
+    run = imported.json()
+    base = f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}'
+    split = admin_client.post(
+        base + '/track-split',
+        json={
+            'request_id': str(uuid4()),
+            'expected_revision': run['revision'],
+            'side_map': run['side_map'],
+            'assignments': [],
+            'track_id': 1,
+            'at_s': 0.6,
+        },
+    )
+    assert split.status_code == 200, split.text
+    part = next(t for t in split.json()['tracks'] if t.get('split_from') == 1 and t['intervals'][0][0] == 0.6)
+    assert part['thumb'] is None
+    assert admin_client.get(f'{base}/thumbs/{part["track_id"]}').status_code == 404  # рамок ещё нет
+    with Session(admin_client.app.state.engine) as db:
+        storage_key = db.scalar(select(AnalysisRun.storage_key).where(AnalysisRun.id == run['id']))
+    folder = review_folder(settings.attachment_root, storage_key)
+    folder.mkdir(parents=True)
+    pl.DataFrame(
+        {
+            'track_id': [1] * 30,
+            'ts': [i / 25 for i in range(30)],
+            'x1': [30.0] * 30,
+            'y1': [25.0] * 30,
+            'x2': [56.0] * 30,
+            'y2': [65.0] * 30,
+        }
+    ).write_parquet(folder / 'tracks.parquet')
+    thumb = admin_client.get(f'{base}/thumbs/{part["track_id"]}')
+    assert thumb.status_code == 200, thumb.text
+    assert thumb.headers['content-type'] == 'image/jpeg'
+    assert thumb.headers['cache-control'] == 'private, no-store'
+    image = cv2.imdecode(np.frombuffer(thumb.content, dtype=np.uint8), cv2.IMREAD_COLOR)
+    assert image is not None and image.shape[0] > image.shape[1]  # кадр человека: выше, чем шире
+    assert admin_client.get(f'{base}/thumbs/2').status_code == 404  # целый трек без кадра в пакете — как раньше
+    glimpse = admin_client.get(f'{base}/track-glimpse/{part["track_id"]}')
+    assert glimpse.headers['cache-control'] == 'private, no-store'
+    assert [frame['at_s'] for frame in glimpse.json()['frames']] == [0.6, 0.88, 1.16]  # начало, середина, конец части
+    assert all(frame['image'].startswith('data:image/jpeg;base64,') for frame in glimpse.json()['frames'])
+    assert admin_client.get(f'{base}/track-glimpse/999').status_code == 404
+    grant(admin_client, False)
+    assert admin_client.get(f'{base}/track-glimpse/{part["track_id"]}').status_code == 403
+
+
+def test_pass_and_moment_frames_snap_to_recorded_frames(admin_client, analytics_match, tmp_path, monkeypatch):
+    # Время событий в пакете округлено до 1 мс и не совпадает с меткой кадра: кадр берётся по ближайшей метке рамок.
+    from hashlib import sha256
+
+    import cv2
+    import numpy as np
+    import polars as pl
+
+    from aifootball.service.analysis.review_frames import review_folder
+    from aifootball.service.ratings.auto import auto_action_id
+    from test_analysis_exchange import events_doc
+
+    video = tmp_path / 'recording.mp4'
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), 25, (96, 96))
+    assert writer.isOpened()
+    try:
+        for frame in range(36):
+            writer.write(np.full((96, 96, 3), frame * 5, dtype=np.uint8))
+    finally:
+        writer.release()
+    fingerprint = sha256(video.read_bytes()).hexdigest()
+    video.rename(tmp_path / f'{fingerprint}.mp4')
+    settings = admin_client.app.state.settings
+    monkeypatch.setattr(settings, 'analysis_review_video_root', tmp_path)
+    events = events_doc(**{'events__0__start_s': 0.31, 'events__0__end_s': 0.89, 'events__1__start_s': 1.0})
+    job = new_job(admin_client, analytics_match)
+
+    def package(m, r, t, c):
+        m['source_video'].update(sha256=fingerprint)
+        m.update(contract_version='3')
+
+    imported = upload(admin_client, analytics_match, result_zip(job, mutate=package, extras={'events.json': events}))
+    assert imported.is_success, imported.text
+    run = imported.json()
+    base = f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}'
+    passed, missed = auto_action_id(run['id'], 0), auto_action_id(run['id'], 1)
+    assert admin_client.get(f'{base}/action-frames/{passed}').json() is None  # рамок ещё нет
+    with Session(admin_client.app.state.engine) as db:
+        storage_key = db.scalar(select(AnalysisRun.storage_key).where(AnalysisRun.id == run['id']))
+    folder = review_folder(settings.attachment_root, storage_key)
+    folder.mkdir(parents=True)
+    pl.DataFrame(
+        {
+            'track_id': [1] * 30 + [2] * 30,
+            'ts': [i / 25 for i in range(30)] * 2,
+            'x1': [10.0] * 30 + [50.0] * 30,
+            'y1': [20.0] * 60,
+            'x2': [30.0] * 30 + [70.0] * 30,
+            'y2': [60.0] * 60,
+        }
+    ).write_parquet(folder / 'tracks.parquet')
+    frames = admin_client.get(f'{base}/action-frames/{passed}')
+    assert frames.headers['cache-control'] == 'private, no-store'
+    assert [(f['label'], f['at_s']) for f in frames.json()['frames']] == [('Удар по мячу', 0.32), ('Приём', 0.88)]
+    assert all(f['image'].startswith('data:image/jpeg;base64,') for f in frames.json()['frames'])
+    lost = admin_client.get(f'{base}/action-frames/{missed}').json()['frames']
+    assert [f['label'] for f in lost] == ['Удар по мячу', 'Куда ушёл мяч']
+    assert admin_client.get(f'{base}/action-frames/{uuid4()}').status_code == 404
+    moment = admin_client.get(f'{base}/moment-frames', params={'t': 0.61}).json()['frames']
+    assert [(f['label'], f['at_s']) for f in moment] == [('за 0,5 с', 0.12), ('момент', 0.6), ('через 0,6 с', 1.16)]
+    assert admin_client.get(f'{base}/moment-frames', params={'t': 10_000}).status_code == 404
+    grant(admin_client, False)
+    assert admin_client.get(f'{base}/action-frames/{passed}').status_code == 403
+    assert admin_client.get(f'{base}/moment-frames', params={'t': 0.61}).status_code == 403
 
 
 def test_import_retry_content_dedup_and_same_uuid_conflict(admin_client, analytics_match):

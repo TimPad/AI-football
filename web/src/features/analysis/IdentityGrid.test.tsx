@@ -1,7 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { AnalysisAssignment } from '../../api/domain';
+
+vi.mock('../../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+  return { ...actual, api: vi.fn() };
+});
+
+import { api } from '../../api/client';
 import { IdentityGrid } from './IdentityGrid';
 import { base, smallRun as run, sideMap } from './identityFixtures';
 
@@ -138,5 +145,57 @@ describe('identity grid', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Юг' }));
     fireEvent.click(tile('0:00–2:30'));
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('shows start, middle and end of a tile in the quick view and assigns it with a class key', async () => {
+    vi.mocked(api).mockResolvedValue({
+      frames: [0, 1, 2].map((i) => ({ at_s: 200 + i * 15, image: `data:image/jpeg;base64,${i}` })),
+    });
+    const onChange = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Кадры фрагмента 3:20–3:50' }));
+    const dialog = screen.getByRole('dialog', { name: 'Кадры 3:20–3:50' });
+    expect(await within(dialog).findByText('начало · 3:20')).toBeInTheDocument();
+    expect(within(dialog).getByText('середина · 3:35')).toBeInTheDocument();
+    expect(within(dialog).getByText('конец · 3:50')).toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith('/matches/match/analysis/runs/run/track-glimpse/5');
+    fireEvent.keyDown(window, { key: '2' });
+    expect(last(onChange)).toContainEqual({ track_id: 5, player_id: 'p2' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('closes the quick view with Escape without assigning', async () => {
+    vi.mocked(api).mockResolvedValue(null);
+    const onChange = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Кадры фрагмента 0:50–1:30' }));
+    const dialog = screen.getByRole('dialog', { name: 'Кадры 0:50–1:30' });
+    expect(await within(dialog).findByText('Кадры недоступны: нет записи или рамок трека.')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('pages through tiles in the quick view and moves on after assigning with a button', async () => {
+    vi.mocked(api).mockResolvedValue({ frames: [] });
+    const onChange = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Кадры фрагмента 0:50–1:30' }));
+    expect(screen.getByRole('dialog', { name: 'Кадры 0:50–1:30' })).toHaveTextContent('Плитка 2 из 4 · не назначена');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(screen.getByRole('dialog', { name: 'Кадры 2:50–2:55' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущая плитка' }));
+    const dialog = screen.getByRole('dialog', { name: 'Кадры 0:50–1:30' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '2 · Север · игрок 2' }));
+    expect(last(onChange)).toContainEqual({ track_id: 2, player_id: 'p2' });
+    expect(screen.getByRole('dialog', { name: 'Кадры 2:50–2:55' })).toBeInTheDocument();
+  });
+
+  it('stays on a tile the player cannot take and says why', () => {
+    vi.mocked(api).mockResolvedValue({ frames: [] });
+    const onChange = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Кадры фрагмента 0:00–0:30' }));
+    fireEvent.keyDown(window, { key: '1' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Кадры 0:00–0:30' })).toHaveTextContent(
+      'не назначено: мешает фрагмент 0:00–0:40 этого игрока',
+    );
   });
 });

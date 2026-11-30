@@ -2,8 +2,9 @@
 и защита — из подтверждённой разметки (или опубликованной ручной версии действий), передачи — из публичной
 сводки, вратари и время на площадке — из участия, иначе вратарь — по амплуа в каталоге, если он один.
 
-Пока авторов меньше доли goal_authors_min голов, оценки не показываются: без авторов рейтинг матча
-описывает разметку, а не игроков."""
+Оценки команды показываются, когда авторы известны у доли goal_authors_min её голов и её игроки размечены
+(есть время на площадке): без авторов рейтинг описывает разметку, а не игроков. Неразмеченный соперник
+не скрывает оценки размеченной команды."""
 
 from sqlalchemy import select
 
@@ -198,7 +199,7 @@ def _points_for_match(db, match, snapshot, run, stats):
         policy=policy,
     )
     if not result['ready']:
-        result['items'], result['best_player_id'] = [], None
+        result['items'], result['best_player_id'] = [], None  # ни одна команда не готова
     # Время на площадке из автоматической версии — это фрагменты видео: на трансляции — время в кадре.
     result['on_court_source'] = None if not presence else 'video' if is_auto(part) else 'manual'
     result['policy'] = {k: policy[k] for k in ('base', 'min', 'max', 'pass_cap', 'goal_authors_min', 'points')}
