@@ -21,9 +21,13 @@ def validate_payload(cls, value):
 
 
 def request_digest(command):
-    return sha256(
-        json.dumps(command.model_dump(mode='json'), sort_keys=True, separators=(',', ':')).encode()
-    ).hexdigest()
+    payload = command.model_dump(mode='json')
+    if command.kind == 'confirm':
+        # Preserve the digest of confirmations recorded before these optional flags were introduced.
+        for key in ('publish', 'use_goal_events'):
+            if not payload['payload'].get(key):
+                payload['payload'].pop(key, None)
+    return sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def apply_mutation(db, match, command, actor):

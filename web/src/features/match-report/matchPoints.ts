@@ -58,17 +58,20 @@ export function method(view: MatchPoints): string {
   return `${decimal(base)} + очки за действия: ${parts.join(', ')}; итог от ${decimal(min)} до ${decimal(max)}.`;
 }
 
+export function ratingReadiness(view: MatchPoints): string | null {
+  if (view.ready) return null;
+  const total = view.missing.goals_total;
+  const authored = total - view.missing.goals_without_author;
+  const minimum = Math.ceil(total * view.policy.goal_authors_min);
+  return `Для рейтинга матча нужны авторы минимум ${minimum} из ${total} голов. Сейчас указаны у ${authored} из ${total}.`;
+}
+
 // Чего не хватает: авторы голов, игроки у отметок разметки, вратари, время на площадке, полнота разметки.
 export function missingNotes(view: MatchPoints, teamName: (side: 'home' | 'away') => string): string[] {
   const m = view.missing;
   const notes: string[] = [];
-  const authored = m.goals_total - m.goals_without_author;
-  if (!view.ready)
-    notes.push(
-      `Рейтинг матча появится, когда у голов будут указаны авторы — хотя бы у ${Math.round(
-        view.policy.goal_authors_min * 100,
-      )}%. Сейчас указаны у ${authored} из ${m.goals_total}.`,
-    );
+  const readiness = ratingReadiness(view);
+  if (readiness) notes.push(readiness);
   else if (m.goals_without_author) notes.push(`Без автора голов: ${m.goals_without_author} из ${m.goals_total}.`);
   if (m.actions_without_player)
     notes.push(`У ${m.actions_without_player} отметок разметки не выбран игрок — они в рейтинг не вошли.`);

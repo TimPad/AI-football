@@ -1,14 +1,43 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { CandidateThumb } from './CandidateThumb';
-import { baseGroups, type Candidate, candidatesOf, clock, decisionOf } from './candidates';
+import { baseGroups, type Candidate, candidatesOf, clock, decisionOf, trackTopology } from './candidates';
 import { applyClass, gridOrder, PAGE_TILES, rangeKeys } from './grid';
 import { queuePlayers } from './queue';
 import { lookIndex, trackSpan } from './similar';
+import type { TrackInspection } from './TrackSplitEditor';
 import { useMatchModel } from './useMatchModel';
 
 const EXCLUDE_KEYS = ['x', 'X', 'ч', 'Ч'];
 type Click = { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+type GridView = {
+  team: 'A' | 'B';
+  show: string;
+  similarTo: string | null;
+  page: number;
+  tiles: string[];
+  topology: string;
+};
+const COMMON_FILTERS = ['open', 'excluded', 'all'];
+
+function readView(key: string | undefined): GridView | null {
+  if (!key) return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as GridView | null;
+    return saved &&
+      (saved.team === 'A' || saved.team === 'B') &&
+      typeof saved.show === 'string' &&
+      (saved.similarTo === null || typeof saved.similarTo === 'string') &&
+      Number.isSafeInteger(saved.page) &&
+      saved.page >= 0 &&
+      Array.isArray(saved.tiles) &&
+      typeof saved.topology === 'string'
+      ? saved
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 // Сетка: кадры выбранного класса, кисть класса (щелчок присваивает, повторный снимает) и массовый выбор
 // (Ctrl/⌘, Shift, «выделить все»). Плитка — снимок: после присвоения кадр остаётся на месте до «Обновить».
@@ -18,6 +47,8 @@ export function IdentityGrid({
   sideMap,
   absent,
   disabled,
+  storageKey,
+  onInspect,
   onChange,
 }: {
   run: AnalysisRun;
@@ -25,6 +56,8 @@ export function IdentityGrid({
   sideMap: AnalysisRun['side_map'];
   absent: string[];
   disabled: boolean;
+  storageKey?: string;
+  onInspect?: (inspection: TrackInspection) => void;
   onChange: (next: AnalysisAssignment[]) => void;
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
@@ -35,16 +68,35 @@ export function IdentityGrid({
       new Map(run.context.rosters.map((p) => [p.player_id, p.shirt_number ? `№${p.shirt_number}` : p.display_name])),
     [run],
   );
-  const [team, setTeam] = useState<'A' | 'B'>('A');
-  const [show, setShow] = useState('open');
-  const [similarTo, setSimilarTo] = useState<string | null>(null);
-  const [page, setPage] = useState(0);
-  const [tiles, setTiles] = useState(() => gridOrder(index, candidates, 'A', assignments, 'open', null));
+  const topology = trackTopology(run);
+  const [restored] = useState(() => {
+    const saved = readView(storageKey);
+    if (!saved) return null;
+    const players = queuePlayers(index, run.context.rosters, sideMap[saved.team], absent, assignments);
+    const show = COMMON_FILTERS.includes(saved.show) || players.some((p) => p.id === saved.show) ? saved.show : 'open';
+    const similarTo = players.some((p) => p.id === saved.similarTo && p.mean) ? saved.similarTo : null;
+    return {
+      ...saved,
+      show,
+      similarTo,
+      useTiles: saved.topology === topology && saved.show === show && saved.similarTo === similarTo,
+    };
+  });
+  const [team, setTeam] = useState<'A' | 'B'>(restored?.team ?? 'A');
+  const [show, setShow] = useState(restored?.show ?? 'open');
+  const [similarTo, setSimilarTo] = useState<string | null>(restored?.similarTo ?? null);
+  const [requestedPage, setPage] = useState(restored?.useTiles ? restored.page : 0);
+  const [tiles, setTiles] = useState(() =>
+    restored?.useTiles
+      ? [...new Set(restored.tiles.filter((key) => byKey.get(key)?.team === team))]
+      : gridOrder(index, candidates, team, assignments, show, similarTo),
+  );
   const [brush, setBrush] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [clashed, setClashed] = useState<string[]>([]);
   const [blockedBy, setBlockedBy] = useState<Record<string, number>>({});
+  const lastTopology = useRef(topology);
   // Отрезок фрагмента, который мешает назначению: человек видит, с чем именно одновременность.
   const blockText = (key: string) => {
     const span = blockedBy[key] != null ? trackSpan(index, blockedBy[key]) : null;
@@ -59,12 +111,19 @@ export function IdentityGrid({
     assignments,
   );
   const pages = Math.max(1, Math.ceil(tiles.length / PAGE_TILES));
+  const page = Math.min(requestedPage, pages - 1);
   const visible = tiles.slice(page * PAGE_TILES, (page + 1) * PAGE_TILES);
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ team, show, similarTo, page, tiles, topology }));
+    } catch {}
+  }, [storageKey, team, show, similarTo, page, tiles, topology]);
 
   function refresh(next: { team?: 'A' | 'B'; show?: string; similarTo?: string | null } = {}) {
     const t = next.team ?? team;
-    const s = next.show ?? show;
-    const sim = next.similarTo === undefined ? similarTo : next.similarTo;
+    const s = next.show ?? (t !== team && !COMMON_FILTERS.includes(show) ? 'open' : show);
+    const sim = next.similarTo === undefined ? (t === team ? similarTo : null) : next.similarTo;
     // Кисть — игрок одной команды: на кадрах другой она назначила бы игрока чужой стороне.
     if (t !== team) setBrush(null);
     setTeam(t);
@@ -112,7 +171,14 @@ export function IdentityGrid({
     apply([key], same ? '' : brush);
   }
   useEffect(() => {
+    if (lastTopology.current !== topology) {
+      lastTopology.current = topology;
+      refresh();
+    }
+  });
+  useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (disabled) return;
       if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const player = players.find((p) => p.key && p.key === e.key);
@@ -239,14 +305,34 @@ export function IdentityGrid({
         <p className="muted">Кадров этого класса нет.</p>
       )}
       {clashed.length > 0 && (
-        <p className="warning small" role="status" aria-label="Не назначено">
-          Не назначено из-за одновременности: {clashed.length}
-          {clashed.slice(0, 3).map((key) => {
-            const c = byKey.get(key);
-            return c ? ` · ${clock(c.span[0])}–${clock(c.span[1])}: ${blockText(key)}` : '';
-          })}
-          {clashed.length > 3 ? ' · …' : ''}
-        </p>
+        <div className="warning small">
+          <p role="status" aria-label="Не назначено">
+            Не назначено из-за одновременности: {clashed.length}
+            {clashed.slice(0, 3).map((key) => {
+              const c = byKey.get(key);
+              return c ? ` · ${clock(c.span[0])}–${clock(c.span[1])}: ${blockText(key)}` : '';
+            })}
+            {clashed.length > 3 ? ' · …' : ''}
+          </p>
+          {onInspect && (
+            <div className="row wrap">
+              {clashed.slice(0, 3).map((key) => {
+                const candidate = byKey.get(key);
+                const other = blockedBy[key];
+                return candidate && other != null ? (
+                  <button
+                    type="button"
+                    key={key}
+                    disabled={disabled}
+                    onClick={() => onInspect({ ids: candidate.trackIds, blockers: [other] })}
+                  >
+                    Проверить треки {candidate.trackIds.join(', ')} и {other}
+                  </button>
+                ) : null;
+              })}
+            </div>
+          )}
+        </div>
       )}
       {pages > 1 && (
         <div className="row">

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -45,6 +45,22 @@ class AssignmentsUpdate(Mutation):
     assignments: list[AssignmentInput] = Field(max_length=50000)
     # None — участие не меняется (капитанские задания и старые клиенты); список — заменить целиком.
     absent_players: list[UUID] | None = Field(default=None, max_length=200)
+
+
+class TrackSplitUpdate(AssignmentsUpdate):
+    track_id: int = Field(ge=0)
+    at_s: float = Field(gt=0, allow_inf_nan=False)
+    part_player_ids: tuple[UUID | None, UUID | None] | None = None
+    use_player_teams: bool = False
+
+
+class TrackGroupUpdate(AssignmentsUpdate):
+    break_after_track_ids: list[Annotated[int, Field(ge=0)]] = Field(min_length=1, max_length=999)
+
+
+class TrackJoinUpdate(AssignmentsUpdate):
+    before_track_id: int = Field(ge=0)
+    after_track_id: int = Field(ge=0)
 
 
 from typing import Any  # noqa: E402
@@ -93,10 +109,30 @@ class TrackView(BaseModel):
     intervals: list[list[float]]
     thumb: str | None
     has_metrics: bool
+    review_frames: list[float] | None = None
+    review_join_s: float | None = None
     # Признак цвета для подбора похожих фрагментов (base64, analytics.exchange.APPEARANCE_BYTES байт); у старых — нет.
     appearance: str | None = None
     # Признак SigLIP 2 для модели матча (base64, analytics.exchange.EMBEDDING_BYTES байт); у старых пакетов — нет.
     embedding: str | None = None
+    split_from: int | None = None
+
+
+class ReviewFrame(BaseModel):
+    at_s: float
+    image: str
+
+
+class ReviewFramePage(BaseModel):
+    frames: list[ReviewFrame]
+    previous: ReviewFrame | None
+    page: int
+    pages: int
+
+
+class ReviewTrackBoxes(BaseModel):
+    hold_s: float
+    boxes: list[tuple[float, float, float, float, float]]
 
 
 class MetricValues(BaseModel):
@@ -144,6 +180,9 @@ class RunView(RunSummary):
     checks: dict[str, Any]
     tracks: list[TrackView]
     groups: list[list[int]] = []  # кандидаты-игроки из склейки треков; старые прогоны — без групп
+    group_breaks: list[list[int]] = Field(default_factory=list)
+    group_joins: list[list[int]] = Field(default_factory=list)
+    track_event_counts: dict[int, int] = Field(default_factory=dict)
     side_map: dict[str, Literal['home', 'away']]
     assignments: list[AssignmentInput]
     absent_players: list[UUID] = []
@@ -199,9 +238,12 @@ class MomentGoal(BaseModel):
     plate: Literal['left', 'right']
 
 
-class MomentShot(BaseModel):
+class MomentAction(BaseModel):
     t_s: float
     side: Literal['home', 'away']
+
+
+class MomentShot(MomentAction):
     on_target: bool | None
 
 
@@ -216,6 +258,7 @@ class RunMoments(BaseModel):
     board_goals: list[MomentGoal]
     replays: list[list[float]]
     shots: list[MomentShot]
+    interceptions: list[MomentAction]
 
 
 class ScoreboardGoal(BaseModel):
@@ -267,3 +310,16 @@ class UnderstandingView(BaseModel):
     effective_events: list[dict[str, Any]]
     verified_summary: list[dict[str, Any]]
     history: list[dict[str, Any]]
+
+
+class VideoTaskView(BaseModel):
+    id: UUID
+    status: Literal['queued', 'processing', 'ready', 'failed']
+    run_id: UUID | None
+    error: str | None
+
+
+class VideoQueueView(BaseModel):
+    enabled: bool
+    max_bytes: int
+    task: VideoTaskView | None

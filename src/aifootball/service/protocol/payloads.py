@@ -42,6 +42,8 @@ class Notes(Input):
 
 class Confirm(Input):
     acknowledge_incomplete: bool = False
+    publish: bool = False
+    use_goal_events: bool = False
 
 
 class Publish(Input):

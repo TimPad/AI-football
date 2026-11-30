@@ -17,7 +17,7 @@ import { matchFlow } from './flow';
 import { MatchFlow } from './MatchFlow';
 import { MatchStats, playerName, topLines } from './MatchStats';
 import { MatchTimeline } from './MatchTimeline';
-import { breakdown, decimal, method, missingNotes, pointsIndex } from './matchPoints';
+import { breakdown, decimal, method, missingNotes, pointsIndex, ratingReadiness } from './matchPoints';
 import type { PlayerSelection, ReportModel, Resource } from './model';
 import { PlayerPasses } from './PassStats';
 import { PlayerTable } from './PlayerTable';
@@ -43,6 +43,7 @@ type Props = {
   video?: ReactNode;
   audience?: 'public' | 'cabinet';
   aside?: ReactNode;
+  showAll?: boolean;
 };
 
 const ready = <T,>(r: Resource<T>) => (r.status === 'ready' ? r.value : null);
@@ -149,6 +150,9 @@ function Inspector({
     );
   const cv = ready(model.cv);
   const ratings = ready(model.ratings);
+  const points = model.points ? ready(model.points) : null;
+  const matchRating = points?.items.find((item) => item.player_id === row.playerId);
+  const ratingStatus = points ? ratingReadiness(points) : null;
   const actions = ready(model.actions);
   const rows = ratings?.items.filter((r) => r.player_id === row.playerId) ?? [];
   const overall: RatingRow | undefined =
@@ -176,6 +180,22 @@ function Inspector({
       {rows.length > 0 && (
         <p>Роль в матче: {rows.map((r) => roles[r.role as keyof typeof roles] ?? r.role).join(', ')}</p>
       )}
+      {matchRating && (
+        <section className="inspector-rating" aria-label="Рейтинг матча по действиям">
+          <h3>{points?.complete ? 'Рейтинг матча' : 'Предварительный рейтинг матча'}</h3>
+          <div>
+            <b className="rating-value num">{decimal(matchRating.rating)}</b>
+          </div>
+          {matchRating.parts.length > 0 && (
+            <ul className="reasons">
+              {breakdown(matchRating).map((part) => (
+                <li key={part}>{part}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {ratingStatus && <p className="muted">{ratingStatus}</p>}
       {overall ? (
         <section className="inspector-rating">
           <div>
@@ -213,7 +233,7 @@ function Inspector({
             <p>{(overall.explanation as { text: string }).text}</p>
           )}
         </section>
-      ) : ratings ? (
+      ) : ratings && !matchRating && !ratingStatus ? (
         <p className="muted">Оценки этого игрока нет.</p>
       ) : null}
       {tiles && (
@@ -272,6 +292,7 @@ function Inspector({
         <section>
           <h3>Удары</h3>
           <ShotMap
+            videoTime={actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')}
             shots={shots}
             lengthM={actions.pitch.length_m}
             widthM={actions.pitch.width_m}
@@ -388,6 +409,7 @@ export function MatchReport({
   video,
   audience = 'public',
   aside,
+  showAll = false,
 }: Props) {
   const roster = mergeRoster({
     protocol: ready(model.protocol),
@@ -403,9 +425,8 @@ export function MatchReport({
         : '—';
   const selectedRow = selection ? (roster.find((r) => r.playerId === selection.playerId) ?? null) : null;
   const period = model.context.periodKey || 'all';
-  // Без явного выбора — группа с данными: оценки есть → «Удары», иначе при видеоанализе → «Перемещения».
-  const group: StatGroup =
-    requestedGroup ?? (model.ratings.status !== 'ready' && model.cv.status === 'ready' ? 'movement' : 'shots');
+  // Перемещения открываются вместе с общим отчётом, если опубликован видеоанализ.
+  const group: StatGroup = requestedGroup ?? (model.cv.status === 'ready' ? 'movement' : 'shots');
   const protocol = ready(model.protocol);
   const marks = playerMarks(protocol);
   // Рейтинг матча по действиям: значок у игрока, расшифровка — по нажатию.
@@ -419,20 +440,23 @@ export function MatchReport({
         .sort((a, b) => b.display_rating! - a.display_rating!)
         .slice(0, 3)
     : [];
+  const showMovement = showAll || group === 'movement';
   const playersTable = (
     <section className="report-block">
       <div className="block-head">
-        <h2>Статистика игроков</h2>
+        <h2>{showAll ? 'Перемещения игроков' : 'Статистика игроков'}</h2>
       </div>
-      <div className="chips" role="group" aria-label="Группа показателей">
-        {STAT_GROUPS.map((g) => (
-          <button key={g.id} aria-pressed={group === g.id} onClick={() => onGroup(g.id)}>
-            {g.label}
-          </button>
-        ))}
-      </div>
-      {group === 'movement' ? (
-        <Block resource={model.cv} absent="Перемещения появятся после публикации видеоанализа." onRetry={onRetry}>
+      {!showAll && (
+        <div className="chips" role="group" aria-label="Группа показателей">
+          {STAT_GROUPS.map((g) => (
+            <button key={g.id} aria-pressed={group === g.id} onClick={() => onGroup(g.id)}>
+              {g.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {showMovement && (
+        <Block resource={model.cv} absent="Перемещения появятся после обработки видео." onRetry={onRetry}>
           {(cv) => (
             <PlayerTable
               group="movement"
@@ -444,10 +468,11 @@ export function MatchReport({
             />
           )}
         </Block>
-      ) : (
+      )}
+      {!showAll && group !== 'movement' && (
         <Block
           resource={model.ratings}
-          absent="Показатели этой группы берутся из опубликованных оценок; издание ещё не опубликовано."
+          absent="Показатели этой группы появятся после расчёта оценок."
           onRetry={onRetry}
         >
           {(r) => (
@@ -595,6 +620,7 @@ export function MatchReport({
         period={period}
         onPeriod={onPeriod}
         players={playersTable}
+        showAll={showAll}
         onOpenPlayer={(playerId) => onSelect({ playerId, origin: 'cv' })}
       />
     );

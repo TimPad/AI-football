@@ -47,7 +47,7 @@ class Track:
     p1: np.ndarray
 
 
-def track_ends(state: pl.DataFrame) -> dict[int, Track]:
+def track_ends(state: pl.DataFrame, bounds: dict[int, tuple[float, float]] | None = None) -> dict[int, Track]:
     """Треки игроков и вратарей с известной командой: время и точка начала и конца."""
     out = {}
     for (tid,), g in state.filter(pl.col('role').is_in(['player', 'goalkeeper'])).group_by('track_id'):
@@ -57,24 +57,25 @@ def track_ends(state: pl.DataFrame) -> dict[int, Track]:
             continue
         head = g.filter(pl.col('ts') <= g['ts'][0] + EDGE_S)
         tail = g.filter(pl.col('ts') >= g['ts'][-1] - EDGE_S)
+        start, end = bounds[tid] if bounds is not None else (float(g['ts'][0]), float(g['ts'][-1]))
         out[int(tid)] = Track(
             int(tid),
             team[0],
             g['role'].mode()[0],
-            float(g['ts'][0]),
-            float(g['ts'][-1]),
+            start,
+            end,
             np.array([head['x_m'].median(), head['y_m'].median()]),
             np.array([tail['x_m'].median(), tail['y_m'].median()]),
         )
     return out
 
 
-def link_cost(a: Track, b: Track, width_m: float) -> float | None:
+def link_cost(a: Track, b: Track, width_m: float, *, max_gap_s: float = MAX_GAP_S) -> float | None:
     """Стоимость «b продолжает a» или None, если это невозможно."""
     if a.track_id == b.track_id or a.team != b.team:
         return None
     gap = b.t0 - a.t1
-    if gap < -OVERLAP_S or gap > MAX_GAP_S:
+    if b.t0 < a.t0 or b.t1 <= a.t1 or b.t0 < a.t1 - OVERLAP_S or gap > max_gap_s:
         return None
     d = float(np.linalg.norm(b.p0 - a.p1))
     if gap < 0 and d > (DUP_M if gap > -DUP_NEAR_S else SLACK_M):
@@ -87,7 +88,9 @@ def link_cost(a: Track, b: Track, width_m: float) -> float | None:
     return d + 0.4 * max(gap, 0.0)
 
 
-def link_tracks(tracks: dict[int, Track], width_m: float) -> dict[int, tuple[int, float]]:
+def link_tracks(
+    tracks: dict[int, Track], width_m: float, *, max_gap_s: float = MAX_GAP_S
+) -> dict[int, tuple[int, float]]:
     """Конец трека -> (продолжение, стоимость) по всему фрагменту сразу."""
     ids = sorted(tracks)
     n = len(ids)
@@ -96,7 +99,7 @@ def link_tracks(tracks: dict[int, Track], width_m: float) -> dict[int, tuple[int
     cost = np.full((n, n), np.inf)
     for i, a in enumerate(ids):
         for j, b in enumerate(ids):
-            c = link_cost(tracks[a], tracks[b], width_m)
+            c = link_cost(tracks[a], tracks[b], width_m, max_gap_s=max_gap_s)
             if c is not None and c < CUT:
                 cost[i, j] = c
     big = np.where(np.isfinite(cost), cost, 1e6)
@@ -113,12 +116,19 @@ def link_tracks(tracks: dict[int, Track], width_m: float) -> dict[int, tuple[int
     return links
 
 
-def track_groups(state: pl.DataFrame, width_m: float, known: set[int] | None = None) -> list[dict]:
+def track_groups(
+    state: pl.DataFrame,
+    width_m: float,
+    known: set[int] | None = None,
+    *,
+    max_gap_s: float = MAX_GAP_S,
+    bounds: dict[int, tuple[float, float]] | None = None,
+) -> list[dict]:
     """Кандидаты-игроки: цепочки треков одного человека (только из known, если задан)."""
-    tracks = track_ends(state)
+    tracks = track_ends(state, bounds)
     if known is not None:
         tracks = {t: v for t, v in tracks.items() if t in known}
-    links = link_tracks(tracks, width_m)
+    links = link_tracks(tracks, width_m, max_gap_s=max_gap_s)
     has_prev = {nxt for nxt, _ in links.values()}
     groups = []
     for start in sorted(t for t in tracks if t not in has_prev):

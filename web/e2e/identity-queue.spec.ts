@@ -110,12 +110,18 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   const [p1, p2] = people.home;
 
   await page.goto(`${path}?tab=review`);
+  const focused = page.getByRole('region', { name: 'Выборочная проверка треков' });
+  await expect(focused.getByRole('heading', { name: /^Трек \d+/ })).toHaveCount(1);
+  await focused.getByRole('button', { name: 'Пропустить', exact: true }).click();
+  await expect(focused.getByRole('heading', { name: /^Трек \d+/ })).toBeFocused();
+  await page.getByRole('button', { name: 'Все инструменты разметки' }).click();
+  await page.getByRole('button', { name: 'Очередь', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Очередь', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const queue = page.getByRole('region', { name: 'Очередь разметки' });
-  // Очередь по времени: 1 (0:00–1:00), затем 2 (2:00–4:00); клавиша 1 — первый игрок по имени.
-  await expect(queue).toContainText('0:00–1:00');
-  await page.keyboard.press('1');
+  // Без событий очередь начинает с более длинного трека; клавиша 1 — первый игрок по имени.
   await expect(queue).toContainText('2:00–4:00');
+  await page.keyboard.press('1');
+  await expect(queue).toContainText('0:00–1:00');
   await page.keyboard.press('1');
   await expect(queue).toContainText('Все фрагменты команды в очереди размечены');
   await expect.poll(() => mine(p1.id)).toEqual([1, 2]);
@@ -130,6 +136,10 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   await grid.getByRole('button', { name: 'Выделить все на странице' }).click();
   await page.keyboard.press('2');
   await expect.poll(() => mine(p2.id)).toEqual([1, 2]);
+  await page.reload();
+  await expect(grid).toBeVisible();
+  await expect(grid.getByLabel('Показать')).toHaveValue('open');
+  await expect(grid.getByRole('button', { name: 'Фрагмент 0:00–1:00' })).toContainText(p2.name);
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(
@@ -146,8 +156,8 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   await expect.poll(() => mine(p2.id)).toEqual([]);
 
   await page.reload();
-  await expect(page.getByRole('status', { name: 'Прогресс очереди' })).toContainText('осталось 2');
-  await expect(page.getByRole('button', { name: new RegExp(p2.name) })).toHaveCount(0);
+  await focused.getByRole('button', { name: 'Выбрать игрока' }).click();
+  await expect(focused.getByRole('option', { name: new RegExp(p2.name) })).toHaveCount(0);
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(

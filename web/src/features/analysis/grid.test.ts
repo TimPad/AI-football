@@ -42,6 +42,17 @@ describe('identity grid', () => {
     expect(applyClass(index, base, [cand('1')], '').next).toEqual([{ track_id: 4, player_id: 'p2' }]);
   });
 
+  it('assigns a short nested fragment to the same player', () => {
+    const nested = {
+      ...run,
+      tracks: run.tracks.map((t) => (t.track_id === 3 ? { ...t, intervals: [[10, 10.7]] } : t)),
+    };
+    const candidate = candidatesOf(nested, [[3]])[0];
+    const result = applyClass(lookIndex(nested), base, [candidate], 'p1');
+    expect(result.skipped).toEqual([]);
+    expect(result.next).toContainEqual({ track_id: 3, player_id: 'p1' });
+  });
+
   it('selects a range between two tiles in either direction', () => {
     const order = ['3', '2', '6', '5'];
     expect(rangeKeys(order, '3', '6')).toEqual(['3', '2', '6']);

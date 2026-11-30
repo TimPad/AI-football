@@ -41,8 +41,19 @@ const statusText = (a: Action) =>
 
 // Проверка передач из видео: каждая передача — «верно», «неточная/точная», другой игрок или «не передача».
 // Запись матча открывается с компьютера (на сервер не уходит): время передач из видео — время этого файла.
-export function PassReview({ matchId, actorId, onSaved }: { matchId: string; actorId: string; onSaved?: () => void }) {
-  const state = useLoad(() => api<Actions>(`/matches/${matchId}/performance-actions`), matchId);
+export function PassReview({
+  matchId,
+  actorId,
+  selectedRunId,
+  onSaved,
+}: {
+  matchId: string;
+  actorId: string;
+  selectedRunId?: string;
+  onSaved?: () => void;
+}) {
+  const suffix = selectedRunId ? `?run_id=${encodeURIComponent(selectedRunId)}` : '';
+  const state = useLoad(() => api<Actions>(`/matches/${matchId}/performance-actions${suffix}`), matchId + suffix);
   if (!state.data) return <Loading error={state.error} retry={state.reload} />;
   const current = state.data.current;
   const auto = !!current?.auto;
@@ -51,6 +62,7 @@ export function PassReview({ matchId, actorId, onSaved }: { matchId: string; act
     <PassReviewForm
       key={current.revision}
       value={state.data}
+      selectedRunId={selectedRunId}
       actorId={actorId}
       onSaved={() => {
         state.reload();
@@ -60,11 +72,22 @@ export function PassReview({ matchId, actorId, onSaved }: { matchId: string; act
   );
 }
 
-function PassReviewForm({ value, actorId, onSaved }: { value: Actions; actorId: string; onSaved: () => void }) {
+function PassReviewForm({
+  value,
+  actorId,
+  selectedRunId,
+  onSaved,
+}: {
+  value: Actions;
+  actorId: string;
+  selectedRunId?: string;
+  onSaved: () => void;
+}) {
   const current = value.current!;
+  const scope = selectedRunId ? `${value.match_id}:${selectedRunId}` : value.match_id;
   const auto = !!current.auto;
   const draft = useDraft<Draft>(
-    `aifootball:pass-review:${actorId}:${value.match_id}`,
+    `aifootball:pass-review:${actorId}:${scope}`,
     {
       revision: value.revision,
       matchRevision: value.match_revision,
@@ -75,13 +98,10 @@ function PassReviewForm({ value, actorId, onSaved }: { value: Actions; actorId: 
     },
     validDraft,
   );
-  const command = useRatingCommand<ActionsVersion>(
-    `aifootball:pass-review-command:${actorId}:${value.match_id}`,
-    () => {
-      draft.clear();
-      onSaved();
-    },
-  );
+  const command = useRatingCommand<ActionsVersion>(`aifootball:pass-review-command:${actorId}:${scope}`, () => {
+    draft.clear();
+    onSaved();
+  });
   const doc = draft.value.document;
   const stale = draft.value.revision !== value.revision || draft.value.matchRevision !== value.match_revision;
   const locked = command.locked || draft.corrupt || stale;

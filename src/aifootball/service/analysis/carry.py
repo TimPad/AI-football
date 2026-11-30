@@ -1,12 +1,17 @@
-"""Одна разметка на матч: новая версия забирает решения прежней самой новой версии, если фрагменты те же.
+"""Одна разметка на матч: новая версия забирает решения, если фрагменты те же.
 
 Решения хранятся по номерам фрагментов, поэтому переносятся только при совпадении номеров, команд, ролей и отрезков.
 Решения об игроках, которых нет в составе нового задания, остаются в прежней версии — о них пишет предупреждение.
 """
 
+from types import SimpleNamespace
+
 from sqlalchemy import select
 
+from aifootball.service.analysis.group_edits import BREAKS_KEY, JOINS_KEY, apply_group_breaks, join_tracks
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisRun
+from aifootball.service.analysis.splits import split_track
+from aifootball.service.errors import DomainError
 
 
 def newest_run(db, match_id):
@@ -27,15 +32,51 @@ def _key(track):
     )
 
 
+def _replay_track_edits(run, previous, keys):
+    cuts = previous.tracks.get('manual_splits', [])
+    breaks = previous.tracks.get(BREAKS_KEY, [])
+    joins = previous.tracks.get(JOINS_KEY, [])
+    if (not cuts and not breaks and not joins) or run.manifest['source_video']['sha256'] != previous.manifest[
+        'source_video'
+    ]['sha256']:
+        return False
+    fields = ('tracks', 'report', 'events', 'understanding', 'understanding_reviews', 'checks')
+    draft = SimpleNamespace(**{key: getattr(run, key) for key in fields})
+    # Split parts have never belonged to an automatic group. Breaks on original tracks can be replayed first.
+    if breaks:
+        apply_group_breaks(draft, breaks)
+    try:
+        for cut in cuts:
+            split_track(draft, **cut)
+    except DomainError:
+        return False
+    if sorted(map(_key, draft.tracks['tracks'])) != keys:
+        return False
+    failed = 0
+    for before, after in joins:
+        try:
+            join_tracks(draft, before, after)
+        except DomainError:
+            failed += 1
+    if failed:
+        draft.checks = {
+            **draft.checks,
+            'warnings': [*(draft.checks.get('warnings') or []), f'Склейки требуют повторной проверки: {failed}'],
+        }
+    for key in fields:
+        setattr(run, key, getattr(draft, key))
+    return True
+
+
 def carry_labelling(db, run, previous, job):
     if previous is None:
         return
     rows = db.scalars(select(AnalysisAssignment).where(AnalysisAssignment.run_id == previous.id)).all()
-    warnings = list(run.checks.get('warnings') or [])
-    if sorted(map(_key, previous.tracks['tracks'])) != sorted(map(_key, run.tracks['tracks'])):
-        if rows:
+    keys = sorted(map(_key, previous.tracks['tracks']))
+    if not _replay_track_edits(run, previous, keys) and keys != sorted(map(_key, run.tracks['tracks'])):
+        if rows or previous.tracks.get('manual_splits'):
             note = 'Фрагменты отличаются от прежней версии — разметка не перенесена'
-            run.checks = {**run.checks, 'warnings': [*warnings, note]}
+            run.checks = {**run.checks, 'warnings': [*(run.checks.get('warnings') or []), note]}
         return
     roster = {p['player_id'] for p in job.context['rosters']}
     kept = [a for a in rows if a.player_id is None or str(a.player_id) in roster]
@@ -52,4 +93,4 @@ def carry_labelling(db, run, previous, job):
         note = f'Перенесено решений из прежней версии: {len(kept)}'
         if len(kept) < len(rows):
             note += f'; не перенесено (игрок не в составе): {len(rows) - len(kept)}'
-        run.checks = {**run.checks, 'warnings': [*warnings, note]}
+        run.checks = {**run.checks, 'warnings': [*(run.checks.get('warnings') or []), note]}

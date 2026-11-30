@@ -57,7 +57,17 @@ export function EventForm({
   const [busy, setBusy] = useState(false);
   const f = draft.values;
   const kind = draft.kind;
-  const set = (key: string, v: string) => onChange({ ...draft, values: { ...f, [key]: v } });
+  const set = (key: string, v: string) =>
+    onChange({
+      ...draft,
+      values: {
+        ...f,
+        ...(kind === 'goal' && key === 'player_id' && v && v === f.assist_id
+          ? { assist_id: '', assist_known: 'false' }
+          : {}),
+        [key]: v,
+      },
+    });
   const nullable = (key: string) => (f[key] ? f[key] : null);
   const numeric = (key: string) => (f[key] !== '' && f[key] !== undefined ? Number(f[key]) : null);
   const players = (side: string) => match.lineup.filter((p) => p.side === side);
@@ -96,7 +106,7 @@ export function EventForm({
             kind,
             player_id: nullable('player_id'),
             assist_id: f.own_goal === 'true' ? null : nullable('assist_id'),
-            assist_known: f.own_goal === 'true' || f.assist_known === 'true',
+            assist_known: f.own_goal === 'true' || Boolean(f.assist_id) || f.assist_known === 'true',
             own_goal: f.own_goal === 'true',
           };
           break;
@@ -197,7 +207,9 @@ export function EventForm({
   return (
     <form onSubmit={submit}>
       <p className="muted">
-        Можно оставить игрока и минуту неизвестными. Счёт и заполненность протокола указываются отдельно.
+        {kind === 'goal'
+          ? 'Выберите автора гола и ассистента, если они известны.'
+          : 'Игрока и время можно оставить неизвестными.'}
       </p>
       <div className="form-grid">
         {!kind.startsWith('period_') && (
@@ -212,6 +224,7 @@ export function EventForm({
                     side: e.target.value,
                     player_id: '',
                     assist_id: '',
+                    assist_known: 'false',
                     victim_id: '',
                     player_in_id: '',
                     player_out_id: '',
@@ -225,6 +238,41 @@ export function EventForm({
               {kind === 'stoppage' && <option value="none">Без команды</option>}
             </select>
           </Field>
+        )}
+        {['goal', 'foul', 'card', 'penalty_awarded', 'penalty_attempt', 'shootout_attempt'].includes(kind) &&
+          player(kind === 'goal' ? 'Автор гола' : 'Игрок', 'player_id')}
+        {kind === 'goal' && (
+          <>
+            {f.own_goal !== 'true' && (
+              <Field label="Голевая передача">
+                <select
+                  value={f.assist_id || (f.assist_known === 'true' ? 'none' : '')}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    onChange({
+                      ...draft,
+                      values: { ...f, assist_id: value === 'none' ? '' : value, assist_known: String(!!value) },
+                    });
+                  }}
+                >
+                  <option value="">Неизвестно</option>
+                  <option value="none">Без ассиста</option>
+                  {players(f.side)
+                    .filter((p) => p.player_id !== f.player_id)
+                    .map((p) => (
+                      <option key={p.player_id} value={p.player_id}>
+                        {p.shirt_number ?? '—'} · {p.display_name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            )}
+            <Check
+              label="Автогол (в пользу соперника)"
+              checked={f.own_goal === 'true'}
+              onChange={(v) => set('own_goal', String(v))}
+            />
+          </>
         )}
         {timed && (
           <>
@@ -272,23 +320,6 @@ export function EventForm({
             >
               Подставить ручные часы при последней синхронизации
             </button>
-          </>
-        )}
-        {['goal', 'foul', 'card', 'penalty_awarded', 'penalty_attempt', 'shootout_attempt'].includes(kind) &&
-          player(kind === 'goal' ? 'Автор гола' : 'Игрок', 'player_id')}
-        {kind === 'goal' && (
-          <>
-            {player('Голевая передача', 'assist_id')}
-            <Check
-              label="Сведения об ассисте известны (пусто = без ассиста)"
-              checked={f.assist_known === 'true'}
-              onChange={(v) => set('assist_known', String(v))}
-            />
-            <Check
-              label="Автогол (в пользу соперника)"
-              checked={f.own_goal === 'true'}
-              onChange={(v) => set('own_goal', String(v))}
-            />
           </>
         )}
         {kind === 'foul' && (

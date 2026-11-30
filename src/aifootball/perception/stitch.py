@@ -11,6 +11,22 @@ SPLIT_MIN_FRAMES = 8  # ~0.5 с при 15 fps: короче — блик, нак
 SPLIT_REF_FRAMES = 15  # команда куска — большинство последних уверенных кадров
 
 
+def split_on_observation_gap(tracks: pl.DataFrame, max_gap_s: float) -> pl.DataFrame:
+    """End a local track when it resumes after a gap without identity evidence."""
+    if tracks.is_empty():
+        return tracks
+    ordered = tracks.with_row_index('_row').select('_row', 'track_id', 'ts').sort('track_id', 'ts', '_row')
+    ids = tracks['track_id'].to_numpy().copy()
+    next_id = int(ids.max()) + 1
+    for group in ordered.partition_by('track_id', maintain_order=True):
+        rows, times = group['_row'].to_numpy(), group['ts'].to_numpy()
+        tails = np.split(rows, np.flatnonzero(np.diff(times) > max_gap_s) + 1)[1:]
+        for rows in tails:
+            ids[rows] = next_id
+            next_id += 1
+    return tracks.with_columns(track_id=pl.Series(ids, dtype=tracks.schema['track_id'])).sort('frame_id', 'track_id')
+
+
 def split_on_color_change(
     tracks: pl.DataFrame,
     centers: np.ndarray | None,
@@ -33,7 +49,10 @@ def split_on_color_change(
     df = tracks.with_row_index('_row')
     color_a, color_b = df['torso_a'].to_numpy(), df['torso_b'].to_numpy()
     axis = centers[1] - centers[0]
-    along = ((color_a - centers[0][0]) * axis[0] + (color_b - centers[0][1]) * axis[1]) / float(axis @ axis)
+    distance_squared = float(axis @ axis)
+    if not distance_squared > 0:
+        return tracks
+    along = ((color_a - centers[0][0]) * axis[0] + (color_b - centers[0][1]) * axis[1]) / distance_squared
     usable = df['in_pitch'].to_numpy() & ~np.isnan(color_a) & ~_torso_covered(df)
     side = np.where(usable & (along < 0.5 - margin), 0, np.where(usable & (along > 0.5 + margin), 1, -1))
 
@@ -100,15 +119,9 @@ def stitch_tracks(
     if valid.is_empty():
         return tracks
 
-    stats = (
-        valid.group_by('track_id')
-        .agg(
-            start_ts=pl.col('ts').min(),
-            end_ts=pl.col('ts').max(),
-            a=pl.col('torso_a').median(),
-            b=pl.col('torso_b').median(),
-        )
-        .sort('start_ts')
+    stats = valid.group_by('track_id').agg(
+        a=pl.col('torso_a').median(),
+        b=pl.col('torso_b').median(),
     )
 
     if len(stats) < 2:
@@ -119,6 +132,7 @@ def stitch_tracks(
         tracks.sort('ts')
         .group_by('track_id', maintain_order=True)
         .agg(
+            start_ts=pl.col('ts').first(),
             start_x=pl.col('foot_x').first(),
             start_y=pl.col('foot_y').first(),
         )
@@ -127,12 +141,13 @@ def stitch_tracks(
         tracks.sort('ts')
         .group_by('track_id', maintain_order=True)
         .agg(
+            end_ts=pl.col('ts').last(),
             end_x=pl.col('foot_x').last(),
             end_y=pl.col('foot_y').last(),
         )
     )
 
-    meta = stats.join(start_pos, on='track_id', how='inner').join(end_pos, on='track_id', how='inner').to_dicts()
+    meta = stats.join(start_pos, on='track_id').join(end_pos, on='track_id').sort('start_ts', 'track_id').to_dicts()
 
     # Составляем список кандидатов на сшивку (T_A -> T_B)
     candidates = []

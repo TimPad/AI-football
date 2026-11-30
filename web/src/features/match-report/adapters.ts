@@ -102,7 +102,15 @@ export function publicAnalysisFromRun(run: AnalysisRun): PublicAnalysis {
           return [side, { ...kept, low_data: Boolean(values.low_data), metric_notes: notes }];
         }),
     );
-    return { key: p.key, name: p.name, duration_s: p.duration_s, teams };
+    return {
+      key: p.key,
+      name: p.name,
+      duration_s: p.duration_s,
+      spans: p.spans,
+      thirds: p.thirds,
+      flow: p.flow,
+      teams,
+    };
   });
   return {
     match_id: run.match_id,

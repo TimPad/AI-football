@@ -92,3 +92,19 @@ class AnalysisUnderstandingDecision(Entity, Base):
         UniqueConstraint('run_id', 'revision', name='uq_understanding_run_revision'),
         Index('ix_understanding_run_event', 'run_id', 'event_id'),
     )
+
+
+class AnalysisVideoTask(Entity, Base):
+    __tablename__ = 'analysis_video_tasks'
+    match_id = Column(Uuid, ForeignKey('matches.id'), nullable=False)
+    job_id = Column(Uuid, ForeignKey('analysis_jobs.id'), nullable=False)
+    actor_id = Column(Uuid, ForeignKey('admins.id'), nullable=False)
+    request_id = Column(Uuid, nullable=False)
+    video_hash = Column(String(64), nullable=False)
+    status = Column(String(10), nullable=False)
+    run_id = Column(Uuid, ForeignKey('analysis_runs.id'))
+    error = Column(String(500))
+    __table_args__ = (
+        UniqueConstraint('match_id', 'request_id', name='uq_analysis_video_request'),
+        Index('ix_analysis_video_match_created', 'match_id', 'created_at', 'id'),
+    )

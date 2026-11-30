@@ -326,6 +326,8 @@ def extract_events(
                 'team': nxt['team'],
                 'start_s': nxt['ts_start'],
                 'start_xy': nxt['xy_start'],
+                'opponent_track_id': run['track_id'],
+                'opponent_s': run['ts_end'],
                 'confidence': 0.6,
             }
         )

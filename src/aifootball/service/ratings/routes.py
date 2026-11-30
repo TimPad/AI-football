@@ -9,7 +9,7 @@ from aifootball.service.db import get_session
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
 from aifootball.service.ratings.actions import action_overview, action_view, save_actions
-from aifootball.service.ratings.match_points import public_match_points
+from aifootball.service.ratings.match_points import preview_match_points, public_match_points
 from aifootball.service.ratings.models import ActionVersion, ParticipationVersion
 from aifootball.service.ratings.operations import participation_overview, participation_view, save_participation
 from aifootball.service.ratings.schemas import (
@@ -22,7 +22,12 @@ from aifootball.service.ratings.schemas import (
     ParticipationView,
     TeamActionStats,
 )
-from aifootball.service.ratings.team_stats import private_action_stats, public_action_stats
+from aifootball.service.ratings.team_stats import (
+    private_action_stats,
+    public_action_stats,
+    published_action_version,
+    run_action_stats,
+)
 
 router = APIRouter()
 
@@ -61,8 +66,10 @@ def save(
     response_model=ActionsOverview,
     dependencies=[Depends(require_analytics_reader)],
 )
-def actions(mid: UUID, db: Session = Depends(get_session)):
-    return action_overview(db, mid)
+def actions(mid: UUID, run_id: UUID | None = None, db: Session = Depends(get_session)):
+    from aifootball.service.analysis.routes import scoped_run
+
+    return action_overview(db, mid, run=scoped_run(db, mid, run_id) if run_id else None)
 
 
 @router.get(
@@ -218,10 +225,34 @@ def public_match_rating(mid: UUID, snapshot_id: UUID | None = None, db: Session 
     '/matches/{mid}/action-stats', response_model=TeamActionStats, dependencies=[Depends(require_analytics_reader)]
 )
 def match_action_stats(
-    mid: UUID, period: str = Query('all', pattern=r'^(all|[1-9][0-9]?)$'), db: Session = Depends(get_session)
+    mid: UUID,
+    period: str = Query('all', pattern=r'^(all|[1-9][0-9]?)$'),
+    run_id: UUID | None = None,
+    db: Session = Depends(get_session),
 ):
-    get_entity(db, Match, mid)
-    return private_action_stats(db, mid, period)
+    match = get_entity(db, Match, mid)
+    if run_id is None:
+        return private_action_stats(db, mid, period)
+    from aifootball.service.analysis.routes import scoped_run
+
+    run = scoped_run(db, mid, run_id)
+    return run_action_stats(
+        db,
+        mid,
+        run,
+        published_action_version(db, mid),
+        published=match.published_analysis_run_id == run.id,
+        period=period,
+    )
+
+
+@router.get(
+    '/matches/{mid}/match-rating', response_model=MatchPointsView, dependencies=[Depends(require_analytics_reader)]
+)
+def preview_match_points_view(mid: UUID, run_id: UUID, db: Session = Depends(get_session)):
+    from aifootball.service.analysis.routes import scoped_run
+
+    return preview_match_points(db, get_entity(db, Match, mid), scoped_run(db, mid, run_id))
 
 
 @router.get('/public/matches/{mid}/action-stats', response_model=TeamActionStats)

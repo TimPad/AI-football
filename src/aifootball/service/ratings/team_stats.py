@@ -32,6 +32,7 @@ ROWS = [
     ('carries_successful', 'Удачные ведения', 'passes', 'carries', 'percent'),
     ('duels_won', 'Выигранные единоборства', 'defense', 'duels', 'percent'),
     ('recoveries', 'Возвраты мяча', 'defense', 'recoveries', 'count'),
+    ('interceptions', 'Перехваты', 'defense', 'interceptions', 'count'),
     ('shot_blocks', 'Блокировки ударов', 'defense', 'shot_blocks', 'count'),
     ('turnovers', 'Потери', 'defense', 'turnovers', 'count'),
     ('saves', 'Сейвы', 'goalkeeping', 'saves', 'count'),
@@ -116,6 +117,7 @@ def _values(records, blocked_ids):
         'carries_successful': _ratio(by_kind('carry')),
         'duels_won': _ratio(by_kind('duel')),
         'recoveries': _count(by_kind('recovery')),
+        'interceptions': _count([]),
         'shot_blocks': _count(by_kind('shot_block')),
         'turnovers': _count(by_kind('turnover')),
         'saves': _count(by_kind('save')),
@@ -189,7 +191,26 @@ def _cv_periods(run):
     return out
 
 
-def _auto_rows(run, period):
+def _interception_values(doc, inside, side_map, people):
+    assigned, sides = people
+    values = {side: _count([]) for side in SIDES}
+    for e in doc['interceptions']:
+        side = side_map.get(e['team'])
+        if side not in SIDES or not inside(e):
+            continue
+        defender = sides.get(assigned.get(e['track_id']))
+        opponent = sides.get(assigned.get(e['opponent_track_id']))
+        if defender == side and opponent in SIDES and opponent != side:
+            values[side]['value'] += 1
+        elif defender is None or opponent is None:
+            values[side]['unknown'] += 1
+    for value in values.values():
+        if value['value'] == 0 and value['unknown']:
+            value['value'] = None
+    return values
+
+
+def _auto_rows(run, period, shots, people):
     """Строки из событий прогона CV: стороны по side_map. None — для периода нет данных видеоанализа."""
     bounds = next((p for p in _cv_periods(run) if p['key'] == period), None)
     if bounds is None:
@@ -203,6 +224,14 @@ def _auto_rows(run, period):
         if inside(e)
     ]
     values = {side: _values([r for r in records if r['side'] == side], set()) for side in SIDES}
+    if 'interceptions' in doc:
+        categories.add('interceptions')
+        for side, value in _interception_values(doc, inside, run.side_map, people).items():
+            values[side]['interceptions'] = value
+    for side in SIDES:
+        own = [shot for shot in shots if shot['side'] == side]
+        values[side]['shots_total'] = _count(own)
+        values[side]['shots_on_target'] = _count([shot for shot in own if shot['on_target']])
     return [
         {
             'key': key,
@@ -216,8 +245,43 @@ def _auto_rows(run, period):
             'away': values['away'][key],
         }
         for key, label, group, category, unit in ROWS
-        if category in categories
+        if category in categories or (key in ('shots_total', 'shots_on_target') and 'candidates' in doc)
     ]
+
+
+def _cv_shots(run, period, people):
+    """Use candidate counts even for legacy packages without on-pitch coordinates."""
+    assigned, sides = people
+    periods = _cv_periods(run)
+    bounds = next((p for p in periods if p['key'] == period), None)
+    if bounds is None:
+        return []
+    pitch = run.report['pitch']
+    shots = []
+    for i, shot in enumerate((run.events or {}).get('candidates', [])):
+        time = shot['start_s']
+        side = run.side_map.get(shot['team'])
+        if side not in SIDES or not any(a <= time <= b for a, b in bounds['spans']):
+            continue
+        half = next((p['key'] for p in periods[1:] if any(a <= time <= b for a, b in p['spans'])), None)
+        pos = shot.get('start_xy')
+        player = assigned.get(shot.get('track_id'))
+        shots.append(
+            {
+                'id': str(uuid5(NAMESPACE_URL, f'aifootball:cv-shot:{run.id}:{i}')),
+                'side': side,
+                'player_id': player if sides.get(player) == side else None,
+                'x': min(max(pos[0], 0), pitch['length_m']) if pos else None,
+                'y': min(max(pos[1], 0), pitch['width_m']) if pos else None,
+                'goal': False,
+                'on_target': shot['on_target'] is True,
+                'blocked': False,
+                'outcome': 'off_target' if shot['on_target'] is False else 'unknown',
+                'period': half,
+                'start_ms': round(time * 1000),
+            }
+        )
+    return shots
 
 
 # Центры команд ближе этого — направление атаки по ним не определяем.
@@ -493,6 +557,18 @@ def _with_tagging(stats, version, run):
     records = _tagged_records(version, run, stats['period'])
     blocked = {r.get('shot_id') for r in records if r['kind'] == 'shot_block' and r.get('shot_id')}
     values = {side: _values([r for r in records if r['side'] == side], blocked) for side in SIDES}
+    coverage = {c: _coverage(version.document, c) for c in categories}
+    if 'recoveries' in categories and 'interceptions' in (run.events or {}):
+        marked = {
+            a['id']
+            for a in version.document.get('actions', [])
+            if a['kind'] == 'recovery' and a.get('notes') == 'Разметка по видео'
+        }
+        if marked or coverage['recoveries'] == 'complete':
+            categories.append('interceptions')
+            coverage['interceptions'] = coverage['recoveries']
+            for side in SIDES:
+                values[side]['interceptions'] = _count([r for r in records if r['side'] == side and r['id'] in marked])
     rows = [r for r in stats['rows'] if r['category'] not in categories]
     for key, label, group, category, unit in ROWS:
         if category in categories:
@@ -503,7 +579,7 @@ def _with_tagging(stats, version, run):
                     'group': group,
                     'category': category,
                     'unit': unit,
-                    'coverage': _coverage(version.document, category),
+                    'coverage': coverage[category],
                     'source': 'manual',
                     'home': values['home'][key],
                     'away': values['away'][key],
@@ -511,7 +587,7 @@ def _with_tagging(stats, version, run):
             )
     order = {row[0]: i for i, row in enumerate(ROWS)}
     stats['rows'] = sorted(rows, key=lambda r: order.get(r['key'], len(order)))
-    stats['coverage'] = {**stats['coverage'], **{c: _coverage(version.document, c) for c in categories}}
+    stats['coverage'] = {**stats['coverage'], **coverage}
     if 'shots' in categories:
         stats['shots'] = [
             {
@@ -540,7 +616,8 @@ def _public_tagging(db, match_id, stats, run):
 
 def _with_events(stats, run, published, people):
     """Добавляет автоматические строки в категории, которых нет в ручной версии."""
-    rows = _auto_rows(run, stats['period'])
+    shots = _cv_shots(run, stats['period'], people)
+    rows = _auto_rows(run, stats['period'], shots, people)
     if not rows:
         return stats
     have = {r['category'] for r in stats['rows']}
@@ -550,6 +627,8 @@ def _with_events(stats, run, published, people):
     stats['rows'] = stats['rows'] + extra
     stats['coverage'] = {**stats['coverage'], **{r['category']: 'partial' for r in extra}}
     stats['source'] = {**stats['source'], 'kind': 'mixed', 'run_id': run.id, 'run_published': published}
+    if any(r['category'] == 'shots' for r in extra):
+        stats['shots'] = [shot for shot in shots if shot['x'] is not None]
     if any(r['category'] == 'passes' for r in extra):
         records = _auto_passes(run, stats['period'], people)
         stats['passes'] = _pass_points(records, lambda r: r['period'], 'cv_auto')
@@ -563,7 +642,8 @@ def auto_action_stats(run, *, published, period='all', people=({}, {})):
     Тайм, которого нет в видеоанализе (запись не разделена на таймы), — пустая сводка, а не ошибка:
     периоды странице задаёт протокол."""
     periods = _cv_periods(run)
-    rows = _auto_rows(run, period) or []
+    shots = _cv_shots(run, period, people)
+    rows = _auto_rows(run, period, shots, people) or []
     pitch = run.report['pitch']
     records = _auto_passes(run, period, people) if any(r['category'] == 'passes' for r in rows) else []
     positions, orientation = _cv_positions(run, period, people)
@@ -584,7 +664,7 @@ def auto_action_stats(run, *, published, period='all', people=({}, {})):
         'untimed': 0,
         'coverage': {r['category']: 'partial' for r in rows},
         'rows': rows,
-        'shots': [],
+        'shots': [shot for shot in shots if shot['x'] is not None],
         'passes': _pass_points(records, lambda r: r['period'], 'cv_auto'),
         'pass_players': _pass_players(records),
         'positions': positions,
@@ -709,30 +789,37 @@ def _people(db, run):
     return assigned, sides
 
 
+def published_action_version(db, match_id):
+    pub = db.scalar(select(RatingMatchPublication).where(RatingMatchPublication.match_id == match_id))
+    version = db.get(ActionVersion, pub.action_version_id) if pub and pub.action_version_id else None
+    # Automatic versions are represented by the selected run and its events.
+    return None if is_auto(version) else version
+
+
 def public_action_stats(db, match_id, period='all'):
     from aifootball.service.matches.models import Match
     from aifootball.service.public_visibility import require_public_match
 
     require_public_match(db, match_id)
-    pub = db.scalar(select(RatingMatchPublication).where(RatingMatchPublication.match_id == match_id))
-    version = db.get(ActionVersion, pub.action_version_id) if pub and pub.action_version_id else None
-    # Автоматическая версия действий — те же события прогона: сводка строится из него напрямую.
-    if is_auto(version):
-        version = None
-    # Передачи по мячу видны гостю вместе с опубликованным видеоанализом.
-    published_run = db.get(Match, match_id).published_analysis_run_id
-    run = _run_with_events(db, published_run)
+    version = published_action_version(db, match_id)
+    run = _analysis_run(db, db.get(Match, match_id).published_analysis_run_id)
     if version is None and run is None:
         raise DomainError('not_found', 'Действия матча не опубликованы', status=404)
+    return run_action_stats(db, match_id, run, version, published=True, period=period)
+
+
+def run_action_stats(db, match_id, run, version=None, *, published=False, period='all'):
+    if run is None:
+        return team_action_stats(version, published=published, period=period)
+    people = _people(db, run)
     if version is None:
-        stats = auto_action_stats(run, published=True, period=period, people=_people(db, run))
-        return _public_tagging(db, match_id, _public_review(db, match_id, stats, run), run)
-    stats = team_action_stats(version, published=True, period=period)
-    if run:
-        stats = _public_review(db, match_id, _with_events(stats, run, True, _people(db, run)), run)
-        stats = _public_tagging(db, match_id, stats, run)
-    # Позиции — только из опубликованного видеоанализа, даже без событий по мячу.
-    return _with_positions(stats, run or _analysis_run(db, published_run), db)
+        stats = auto_action_stats(run, published=published, period=period, people=people)
+    else:
+        stats = team_action_stats(version, published=True, period=period)
+        stats = _with_events(stats, run, published, people)
+        stats = _with_positions(stats, run, db)
+    stats = _public_review(db, match_id, stats, run)
+    return _public_tagging(db, match_id, stats, run)
 
 
 def _public_review(db, match_id, stats, run):

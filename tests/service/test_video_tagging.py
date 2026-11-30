@@ -64,6 +64,7 @@ def test_moments_give_halves_board_goals_replays_and_shot_candidates(admin_clien
         'board_goals': [{'t_s': 75.0, 'plate': 'left'}],
         'replays': [[80.0, 90.0]],
         'shots': [{'t_s': 40.0, 'side': 'home', 'on_target': True}],
+        'interceptions': [],
     }
 
 
@@ -146,10 +147,10 @@ def test_guest_sees_confirmed_tagging_before_actions_are_published(admin_client,
     match, _ = _protocol(admin_client, analytics_match, send_command)
     _, home, away = _run(admin_client, match)
     public = f'/api/v1/public/matches/{match["id"]}/action-stats'
-    assert not any(r['category'] == 'shots' for r in admin_client.get(public).json()['rows'])
+    assert _row(admin_client.get(public).json(), 'shots_total')['source'] == 'cv_auto'
     actions, links = _tags(home, away)
     _save(admin_client, match, actions, links, status='review')  # черновик разметки зрителю не виден
-    assert not any(r['category'] == 'shots' for r in admin_client.get(public).json()['rows'])
+    assert _row(admin_client.get(public).json(), 'shots_total')['source'] == 'cv_auto'
     _save(admin_client, match, actions, links)
     stats = admin_client.get(public).json()
     value = lambda key, side: _row(stats, key)[side]['value']

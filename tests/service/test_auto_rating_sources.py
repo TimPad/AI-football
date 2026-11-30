@@ -278,6 +278,13 @@ def test_cabinet_ratings_follow_the_active_video_version(admin_client, analytics
         s for s in admin_client.get(base(match) + '/analytics').json()['sources'] if s['match_id'] == match['id']
     )
     assert source()['participation_id'] == str(second.json()['auto_sources']['participation_version_id'])
+    # Редактор старой версии получает собственные действия, но сохраняет с общей актуальной ревизией.
+    path = f'/api/v1/matches/{match["id"]}/performance-actions'
+    latest = admin_client.get(path).json()
+    scoped = admin_client.get(path, params={'run_id': first['id']}).json()
+    assert scoped['current']['document']['source_analysis_run_id'] == first['id']
+    assert latest['current']['document']['source_analysis_run_id'] == second.json()['id']
+    assert latest['revision'] == scoped['revision']
     # Администратор вернул активной первую версию — оценки берут её автоматические данные, а не последние по номеру.
     first = admin_client.get(f'/api/v1/matches/{match["id"]}/analysis/runs/{first["id"]}').json()
     assert command(admin_client, match, first, 'activate').status_code == 200

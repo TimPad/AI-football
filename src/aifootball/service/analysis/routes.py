@@ -2,14 +2,16 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
+from starlette.datastructures import UploadFile as MultipartFile
 
 from aifootball.analytics.exchange import ExchangeError, validate_result
 from aifootball.service.analysis.commands import mutate
 from aifootball.service.analysis.imports import import_result
 from aifootball.service.analysis.jobs import create_job, export_job
-from aifootball.service.analysis.models import AnalysisJob, AnalysisRun
+from aifootball.service.analysis.models import AnalysisJob, AnalysisRun, AnalysisVideoTask
 from aifootball.service.analysis.queries import (
     get_player_history,
     get_public_analysis,
@@ -17,6 +19,7 @@ from aifootball.service.analysis.queries import (
     run_moments,
     run_view,
 )
+from aifootball.service.analysis.review_frames import read_review_frames, read_track_boxes, source_for_review
 from aifootball.service.analysis.schemas import (
     AssignmentsUpdate,
     JobCreate,
@@ -25,14 +28,23 @@ from aifootball.service.analysis.schemas import (
     PlayerHistoryView,
     PointerMutation,
     PublicAnalysis,
+    ReviewFramePage,
+    ReviewTrackBoxes,
     RunMoments,
     RunView,
+    TrackGroupUpdate,
+    TrackJoinUpdate,
+    TrackSplitUpdate,
+    VideoQueueView,
+    VideoTaskView,
 )
-from aifootball.service.analysis.storage import limits, read_file, read_upload
+from aifootball.service.analysis.storage import limits, read_file, read_storyboard, read_upload
+from aifootball.service.analysis.video import latest_video, queue_video
 from aifootball.service.auth.security import require_admin, require_analytics_admin, require_analytics_reader
 from aifootball.service.common import get_entity
 from aifootball.service.db import get_session
 from aifootball.service.errors import DomainError
+from aifootball.service.matches.models import Match
 
 router = APIRouter()
 
@@ -73,6 +85,58 @@ def package(mid: UUID, jid: UUID, request: Request, db: Session = Depends(get_se
     )
 
 
+@router.get(
+    '/matches/{mid}/analysis/videos', response_model=VideoQueueView, dependencies=[Depends(require_analytics_reader)]
+)
+def video_queue(mid: UUID, request: Request, db: Session = Depends(get_session)):
+    get_entity(db, Match, mid)
+    settings = request.app.state.settings
+    return {
+        'enabled': settings.analysis_video_enabled,
+        'max_bytes': settings.analysis_video_limit,
+        'task': latest_video(db, mid),
+    }
+
+
+@router.post(
+    '/matches/{mid}/analysis/videos',
+    response_model=VideoTaskView,
+    status_code=202,
+    openapi_extra={
+        'requestBody': {
+            'required': True,
+            'content': {
+                'multipart/form-data': {
+                    'schema': {
+                        'type': 'object',
+                        'required': ['file'],
+                        'properties': {'file': {'type': 'string', 'format': 'binary'}},
+                    }
+                }
+            },
+        }
+    },
+)
+async def video_upload(
+    mid: UUID,
+    request: Request,
+    request_id: UUID = Header(alias='X-Request-ID'),
+    admin=Depends(require_analytics_admin),
+    db: Session = Depends(get_session),
+):
+    settings = request.app.state.settings
+    if not settings.analysis_video_enabled:
+        raise DomainError('video_disabled', 'Загрузка видео недоступна. Можно импортировать ZIP.', status=503)
+
+    # Authorize the request before starting to spool a large recording.
+    async with request.form(max_files=1, max_fields=0) as form:
+        recording = form.get('file')
+        if not isinstance(recording, MultipartFile):
+            raise DomainError('video_format', 'Выберите запись в формате MP4')
+        task_id = await run_in_threadpool(queue_video, db, settings, mid, admin.id, request_id, recording.file)
+    return await run_in_threadpool(get_entity, db, AnalysisVideoTask, task_id)
+
+
 @router.post('/matches/{mid}/analysis/imports', response_model=RunView)
 def upload(
     mid: UUID,
@@ -109,9 +173,16 @@ def scoped_run(db, mid, rid, *, lock=False):
     return run
 
 
+def review_track(run, tid):
+    track = next((item for item in run.tracks['tracks'] if item['track_id'] == tid), None)
+    if track is None:
+        raise DomainError('not_found', 'Трек не найден', status=404)
+    return track
+
+
 @router.get('/matches/{mid}/analysis/runs/{rid}', response_model=RunView, dependencies=[Depends(require_admin)])
-def detail(mid: UUID, rid: UUID, db: Session = Depends(get_session)):
-    return run_view(db, scoped_run(db, mid, rid))
+def detail(mid: UUID, rid: UUID, request: Request, db: Session = Depends(get_session)):
+    return run_view(db, scoped_run(db, mid, rid), request.app.state.settings.attachment_root)
 
 
 @router.get(
@@ -134,6 +205,71 @@ def thumbnail(mid: UUID, rid: UUID, tid: int, request: Request, db: Session = De
     )
 
 
+@router.get('/matches/{mid}/analysis/runs/{rid}/track-storyboards/{tid}', dependencies=[Depends(require_admin)])
+def storyboard(mid: UUID, rid: UUID, tid: int, request: Request, db: Session = Depends(get_session)):
+    run = scoped_run(db, mid, rid)
+    if not any(track['track_id'] == tid for track in run.tracks['tracks']):
+        raise DomainError('not_found', 'Трек не найден', status=404)
+    image = read_storyboard(request.app.state.settings.attachment_root, run.storage_key, tid)
+    headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+    return (
+        Response(image, media_type='image/jpeg', headers=headers)
+        if image
+        else Response(status_code=204, headers=headers)
+    )
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/track-frames/{tid}',
+    response_model=ReviewFramePage | None,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def track_frames(
+    mid: UUID,
+    rid: UUID,
+    tid: int,
+    request: Request,
+    response: Response,
+    page: int = Query(default=1, ge=1),
+    dense: bool = False,
+    near_s: float | None = Query(default=None, ge=0, le=86400),
+    db: Session = Depends(get_session),
+):
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return read_review_frames(request.app.state.settings, run, review_track(run, tid), page, dense, near_s)
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/track-boxes/{tid}',
+    response_model=ReviewTrackBoxes | None,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def track_boxes(
+    mid: UUID, rid: UUID, tid: int, request: Request, response: Response, db: Session = Depends(get_session)
+):
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return read_track_boxes(request.app.state.settings, run, review_track(run, tid))
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/source-video',
+    dependencies=[Depends(require_analytics_reader)],
+    response_class=FileResponse,
+)
+def source_video(mid: UUID, rid: UUID, request: Request, db: Session = Depends(get_session)):
+    run = scoped_run(db, mid, rid)
+    path = source_for_review(request.app.state.settings, run)
+    if path is None:
+        raise DomainError('not_found', 'Откройте исходную запись матча с компьютера', status=404)
+    return FileResponse(
+        path,
+        media_type='video/mp4',
+        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
+    )
+
+
 @router.put('/matches/{mid}/analysis/runs/{rid}/assignments', response_model=RunView)
 def assign(
     mid: UUID,
@@ -146,19 +282,56 @@ def assign(
         return mutate(db, mid, rid, admin.id, data, 'assignments')
 
 
+@router.post('/matches/{mid}/analysis/runs/{rid}/track-group', response_model=RunView)
+def break_group(
+    mid: UUID,
+    rid: UUID,
+    data: TrackGroupUpdate,
+    admin=Depends(require_analytics_admin),
+    db: Session = Depends(get_session),
+):
+    with db.begin():
+        return mutate(db, mid, rid, admin.id, data, 'track-group')
+
+
+@router.post('/matches/{mid}/analysis/runs/{rid}/track-join', response_model=RunView)
+def join_group(
+    mid: UUID,
+    rid: UUID,
+    data: TrackJoinUpdate,
+    admin=Depends(require_analytics_admin),
+    db: Session = Depends(get_session),
+):
+    with db.begin():
+        return mutate(db, mid, rid, admin.id, data, 'track-join')
+
+
+@router.post('/matches/{mid}/analysis/runs/{rid}/track-split', response_model=RunView)
+def split(
+    mid: UUID,
+    rid: UUID,
+    data: TrackSplitUpdate,
+    admin=Depends(require_analytics_admin),
+    db: Session = Depends(get_session),
+):
+    with db.begin():
+        return mutate(db, mid, rid, admin.id, data, 'track-split')
+
+
 @router.post('/matches/{mid}/analysis/runs/{rid}/{kind}', response_model=RunView)
 def action(
     mid: UUID,
     rid: UUID,
     kind: Literal['confirm', 'activate', 'publish', 'reviews'],
     data: PointerMutation,
+    request: Request,
     admin=Depends(require_analytics_admin),
     db: Session = Depends(get_session),
 ):
     if kind not in ('confirm', 'activate', 'publish', 'reviews'):
         raise DomainError('not_found', 'Команда не найдена', status=404)
     with db.begin():
-        return mutate(db, mid, rid, admin.id, data, kind)
+        return mutate(db, mid, rid, admin.id, data, kind, attachment_root=request.app.state.settings.attachment_root)
 
 
 @router.get('/players/{pid}/analysis', response_model=PlayerHistoryView, dependencies=[Depends(require_admin)])
@@ -167,8 +340,8 @@ def history(pid: UUID, db: Session = Depends(get_session)):
 
 
 @router.get('/public/matches/{mid}/analysis', response_model=PublicAnalysis)
-def public(mid: UUID, db: Session = Depends(get_session)):
-    return get_public_analysis(db, mid)
+def public(mid: UUID, request: Request, db: Session = Depends(get_session)):
+    return get_public_analysis(db, mid, request.app.state.settings.attachment_root)
 
 
 from aifootball.service.analysis.schemas import UnderstandingReviewUpdate, UnderstandingView  # noqa: E402

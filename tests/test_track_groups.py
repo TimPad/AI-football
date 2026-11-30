@@ -44,6 +44,31 @@ def test_a_lost_player_is_picked_up_by_the_next_track_nearby():
     assert chains(rows) == [[1, 2]]
 
 
+def test_short_gap_policy_does_not_regroup_a_long_blind_handoff():
+    first = piece(1, 'A', 0, 10, (5, 5), (10, 5))
+    short = piece(2, 'A', 10.5, 20, (11, 5), (15, 8))
+    long = piece(3, 'A', 22, 30, (16, 9), (17, 10))
+
+    groups = track_groups(state(first, short, long), 20.0, max_gap_s=1.0)
+
+    assert [g['track_ids'] for g in groups] == [[1, 2]]
+
+
+def test_grouping_obeys_published_interval_bounds():
+    a = piece(1, 'A', 0, 2, (5, 5), (5, 5))
+    b = piece(2, 'A', 1, 3, (5, 5), (5, 5))
+    assert chains([a, b]) == [[1, 2]]
+
+    bounds = {1: (0, 2.000001), 2: (1, 3.000001)}
+    assert track_groups(state(a, b), 20.0, bounds=bounds) == []
+
+
+def test_an_earlier_start_cannot_continue_a_later_track():
+    a = piece(1, 'A', 10, 10.4, (5, 5), (5, 5))
+    b = piece(2, 'A', 9.8, 11, (5, 5), (5, 5))
+    assert chains([a, b]) == []
+
+
 def test_impossible_or_simultaneous_continuations_are_not_joined():
     # 20 м за 1 с — быстрее любого игрока; одновременно видимые треки в разных местах — разные люди.
     assert chains([piece(1, 'A', 0, 10, (5, 5), (10, 5)), piece(2, 'A', 11, 20, (30, 5), (32, 5))]) == []

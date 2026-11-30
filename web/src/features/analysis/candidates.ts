@@ -20,6 +20,9 @@ export const SHORT_S = 10;
 // Время записи «м:сс» для подписей кандидатов.
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+export const trackTopology = (run: AnalysisRun) =>
+  JSON.stringify([run.groups ?? [], run.tracks.map((track) => track.track_id)]);
+
 const playable = (t: Track) => !!t.team && (t.role === 'player' || t.role === 'goalkeeper');
 const seconds = (t: Track) => t.intervals.reduce((s, [a, b]) => s + (b - a), 0);
 
@@ -51,11 +54,9 @@ export function candidatesOf(run: AnalysisRun, groups: number[][]): Candidate[] 
     .sort((a, b) => b.seconds - a.seconds);
 }
 
-// Одновременно видны — разные люди: таких не объединяем и не даём одному игроку. Правило — как у сервера при
-// подтверждении: позже начавшийся фрагмент не может начаться раньше, чем за HANDOFF_S до конца другого. Поэтому
-// и короткий дубль трекера внутри длинного фрагмента (пересечение меньше секунды) — конфликт.
+// Сверяем длительность общей части: короткий трек может целиком лежать внутри более длинного.
 export function intervalsClash(a: number[][], b: number[][]): boolean {
-  return a.some(([s1, e1]) => b.some(([s2, e2]) => (s1 <= s2 ? e1 - s2 : e2 - s1) > HANDOFF_S));
+  return a.some(([s1, e1]) => b.some(([s2, e2]) => Math.min(e1, e2) > Math.max(s1, s2) + HANDOFF_S));
 }
 
 export function overlaps(run: AnalysisRun, a: number[], b: number[]): boolean {
@@ -97,12 +98,12 @@ export function rejectedAssignments(
   const roster = new Map(run.context.rosters.map((p) => [p.player_id, p]));
   const tracks = new Map(run.tracks.map((t) => [t.track_id, t]));
   return assignments.flatMap((a) => {
+    const track = tracks.get(a.track_id);
+    if (!track) return [a.track_id];
     if (!a.player_id) return [];
     const player = roster.get(a.player_id);
-    const track = tracks.get(a.track_id);
     const ok =
       !!player &&
-      !!track &&
       !absent.includes(a.player_id) &&
       (track.role === 'player' || track.role === 'goalkeeper') &&
       (!track.team || player.side === sideMap[track.team as 'A' | 'B']);

@@ -206,3 +206,22 @@
     justify-content: space-between;
   }
 }
+
+.match-extra {
+  margin-block: 12px;
+}
+
+.match-extra[open] > summary {
+  margin-bottom: 12px;
+}
+
+.video-upload-form {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.video-upload-form input {
+  max-width: 100%;
+}

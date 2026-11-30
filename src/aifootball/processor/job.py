@@ -13,6 +13,7 @@ from aifootball.analytics.exchange import (
     EVENT_KINDS,
     UNITS,
     ExchangeError,
+    Limits,
     canonical,
     ensure,
     hash_value,
@@ -21,7 +22,7 @@ from aifootball.analytics.exchange import (
     uuid,
     validate_result,
 )
-from aifootball.analytics.track_groups import track_groups
+from aifootball.analytics.track_groups import MAX_GAP_S, track_groups
 from aifootball.understanding.schema import restrict_to_tracks
 
 # Передачи замерены на 15 кадрах/с; на 10 кадрах/с точность падает 0.78 → 0.70 (scripts/eval_events.py, Ярославль).
@@ -222,7 +223,7 @@ def ball_model_path(models, name):
     return path
 
 
-def ball_events(artifacts, venue, state, spans, track_ids, models=None):
+def ball_events(artifacts, venue, state, spans, track_ids, models=None, *, tracks=None):
     """События по мячу для events.json: (содержимое, предупреждение). Без модели мяча — (None, None).
 
     Поворотная камера трансляции без своей модели мяча берёт мяч общего детектора игроков: оператор держит
@@ -233,6 +234,7 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None):
 
     from aifootball import schemas
     from aifootball.analytics.events import extract_events
+    from aifootball.analytics.interceptions import interception_candidates
     from aifootball.analytics.periods import in_period
     from aifootball.cli import read_registration
     from aifootball.geometry.registration import detections_to_reference
@@ -254,6 +256,8 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None):
     if fps < EVENTS_MIN_FPS:
         return None, f'Передачи не рассчитаны: нужна запись не реже 15 кадров/с, обработано {fps:.1f}'
     detections = schemas.read(det_path, 'detections')
+    if tracks is not None:
+        detections = detections.with_columns(image_x=(pl.col('x1') + pl.col('x2')) / 2, image_y=pl.col('y2'))
     registration = read_registration(Path(artifacts), venue)
     if registration is not None:
         # Рамки поворотной камеры — в пикселях кадра; мяч, как и игроки, переводится в кадр эталона.
@@ -262,28 +266,40 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None):
     if own:
         venue = ball_settings(venue, venue.frame_width or int(meta.get('frame_width') or 0))
     detections = detections.filter((pl.col('cls') != 'ball') | (pl.col('conf') >= venue.conf_ball))
-    ball = in_period(process_ball_trajectory(detections, venue), spans)
+    ball = in_period(process_ball_trajectory(detections, venue, retain_pixels=tracks is not None), spans)
     frames = in_period(detections.select('frame_id', 'ts').unique('frame_id'), spans).height
     share = ball.filter(~pl.col('interpolated')).height / frames if frames else 0.0
     if share < EVENTS_MIN_BALL_SHARE:
         return None, f'Передачи не рассчитаны: мяч найден лишь в {share:.0%} кадров — модель мяча не подходит записи'
-    events, candidates = [], []
+    events, candidates, interceptions = [], [], []
+    replays = (meta.get('camera_registration') or {}).get('replays', [])
     for span in spans:
         part = in_period(state, [span])
         sides = defending_sides(part)
         attack = {sides[0]: venue.length_m, sides[1]: 0.0} if sides else None
-        for e in extract_events(in_period(ball, [span]), part, venue.length_m, venue.width_m, attack):
+        span_ball = in_period(ball, [span])
+        span_events = extract_events(span_ball, part, venue.length_m, venue.width_m, attack)
+        if tracks is not None:
+            interceptions.extend(
+                e
+                for e in interception_candidates(span_ball, part, tracks, span_events, replays)
+                if e['track_id'] in track_ids and e['opponent_track_id'] in track_ids
+            )
+        for e in span_events:
             if e['kind'] == 'shot' and e['team'] in ('A', 'B'):
-                # Удары находятся на треть и верны на две трети — только подсказки разметки в кабинете.
-                candidates.append(
-                    {
-                        'kind': 'shot',
-                        'team': e['team'],
-                        'start_s': round(float(e['start_s']), 3),
-                        'on_target': e['on_target'],
-                        'confidence': round(float(e['confidence']), 2),
-                    }
-                )
+                # Публикуются как приблизительные кандидаты, без автоматического определения голов.
+                candidate = {
+                    'kind': 'shot',
+                    'team': e['team'],
+                    'start_s': round(float(e['start_s']), 3),
+                    'on_target': e['on_target'],
+                    'confidence': round(float(e['confidence']), 2),
+                }
+                if e['track_id'] in track_ids:
+                    candidate['track_id'] = int(e['track_id'])
+                if None not in e['start_xy']:
+                    candidate['start_xy'] = [round(float(v), 2) for v in e['start_xy']]
+                candidates.append(candidate)
                 continue
             recipient = e.get('recipient_track_id')
             if (
@@ -315,6 +331,7 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None):
         'kinds': list(EVENT_KINDS),
         'events': events,
         'candidates': candidates,
+        **({'interceptions': sorted(interceptions, key=lambda e: e['start_s'])} if tracks is not None else {}),
     }, None
 
 
@@ -375,6 +392,7 @@ def package_result(
     from aifootball.geometry.camera_drift import alignment_messages, apply_alignment
     from aifootball.geometry.registration import registration_messages
     from aifootball.report.frames import grab_images
+    from aifootball.report.track_review import track_storyboards
     from aifootball.venue import load_venue
 
     job = read_job(job_path)
@@ -439,6 +457,9 @@ def package_result(
     known = {p['track_id']: p for p in primary['players']}
     indexed = []
     requests = {}
+    review_joins = meta.get('tracker_review_joins')
+    if not isinstance(review_joins, dict):
+        review_joins = {}
     for (tid,), group in normalized.group_by('track_id', maintain_order=True):
         player = known.get(tid)
         role = player['role'] if player else group['role'].mode().first()
@@ -463,6 +484,13 @@ def package_result(
                 'has_metrics': tid in known,
             }
         )
+        join = review_joins.get(str(tid))
+        if (
+            type(join) in (float, int)
+            and join > intervals[0][0]
+            and any(start <= join < end for start, end in intervals)
+        ):
+            indexed[-1]['review_join_s'] = join
     images = grab_images(Path(video_path), requests)
     playable = {t['track_id'] for t in indexed if t['team'] and t['role'] in ('player', 'goalkeeper')}
     # Показатели коротких фрагментов — только у фрагментов игроков и вратарей индекса, команда — как в индексе.
@@ -489,7 +517,9 @@ def package_result(
             track['thumb'] = name
     checked = phase1_checks(state, venue.length_m, venue.width_m)
     partial = partial_recording or report['match']['processed_s'] < source['duration_s'] - max(1, step * 2)
-    events, events_warning = ball_events(artifacts, venue, normalized, spans, {t['track_id'] for t in indexed}, models)
+    events, events_warning = ball_events(
+        artifacts, venue, normalized, spans, {t['track_id'] for t in indexed}, models, tracks=tracks
+    )
     camera_warnings, camera_errors = alignment_messages(alignment)
     ptz_warnings, ptz_errors = registration_messages(registration)
     camera_warnings, camera_errors = camera_warnings + ptz_warnings, camera_errors + ptz_errors
@@ -525,10 +555,12 @@ def package_result(
         schema={'track_id': normalized.schema['track_id'], 'team_index': pl.String, 'role_index': pl.String},
     )
     labelled = normalized.join(labels, on='track_id').with_columns(team=pl.col('team_index'), role=pl.col('role_index'))
-    groups = track_groups(labelled, venue.width_m)
+    bounds = {t['track_id']: (t['intervals'][0][0], t['intervals'][-1][1]) for t in indexed}
+    groups = track_groups(
+        labelled, venue.width_m, max_gap_s=venue.max_gap_s if venue.is_ptz else MAX_GAP_S, bounds=bounds
+    )
     for name, value in [
         ('report.json', report),
-        ('track-index.json', {'tracks': indexed, 'groups': groups}),
         ('checks.json', checks),
     ]:
         files[name] = canonical(value)
@@ -551,8 +583,26 @@ def package_result(
         ensure(len(files['understanding.json']) <= 8 * 1024 * 1024, 'Размер understanding.json')
     else:
         ensure(not evidence_files, 'Доказательства требуют understanding')
+    budget = max(0, min(120, Limits().files - len(files) - 2))
+    # Show interruptions first, then the longest continuous tracks. A ZIP can also omit the optional sheets.
+    review_tracks = sorted(
+        (t for t in indexed if t['track_id'] in playable),
+        key=lambda t: (
+            'review_join_s' not in t,
+            len(t['intervals']) == 1,
+            -sum(end - start for start, end in t['intervals']),
+            t['track_id'],
+        ),
+    )[:budget]
+    index_by_id = {track['track_id']: track for track in indexed}
+    for tid, (jpg, timestamps) in track_storyboards(Path(video_path), tracks, review_tracks).items():
+        files[f'thumbs/{tid}-review.jpg'] = jpg
+        index_by_id[tid]['review_frames'] = timestamps
+    files['track-index.json'] = canonical({'tracks': indexed, 'groups': groups})
     version = '3' if events is not None else '2' if understanding is not None else '1'
     processor = {'name': 'aifootball', 'version': '0.1.0', 'model': venue.model}
+    if isinstance(meta.get('tracker'), dict):
+        processor['tracking'] = meta['tracker']
     if events is not None:
         processor['ball_model'] = events['ball']['model']
     manifest = {
@@ -620,6 +670,7 @@ def process_job(
     vlm_max_output_tokens=100_000,
     analysis_scope='unknown',
     ball_model=None,
+    tracker='bytetrack',
     scoreboard=None,
 ):
     from aifootball.processor.cv import run_cv
@@ -688,7 +739,9 @@ def process_job(
         root = (
             Path(artifacts)
             if artifacts is not None
-            else run_cv(Path(job_path), Path(video_path), workspace, models=Path(models), ball_model=ball_model)
+            else run_cv(
+                Path(job_path), Path(video_path), workspace, models=Path(models), ball_model=ball_model, tracker=tracker
+            )
         )
         understanding = None
         evidence = None

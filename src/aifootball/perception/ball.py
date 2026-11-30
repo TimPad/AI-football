@@ -25,6 +25,8 @@ MAX_PASS_FLIGHT_S = 3.0  # дольше пас в футзале не летит
 def process_ball_trajectory(
     detections: pl.DataFrame,
     venue,
+    *,
+    retain_pixels: bool = False,
 ) -> pl.DataFrame:
     """Фильтрует детекции мяча, проецирует в метры и интерполирует пропуски.
 
@@ -74,7 +76,7 @@ def process_ball_trajectory(
     vy = np.gradient(y_interp, ts_interp) if len(ts_interp) > 1 else np.zeros_like(y_interp)
     speed = np.hypot(vx, vy)
 
-    return pl.DataFrame(
+    trajectory = pl.DataFrame(
         {
             'frame_id': f_interp,
             'ts': ts_interp,
@@ -84,6 +86,10 @@ def process_ball_trajectory(
             'interpolated': is_interp,
         }
     )
+    if retain_pixels:
+        pixels = balls.select('frame_id', 'image_x', 'image_y')
+        return trajectory.join(pixels, on='frame_id', how='left', maintain_order='left')
+    return trajectory
 
 
 def ball_owners(

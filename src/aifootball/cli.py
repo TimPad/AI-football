@@ -3,7 +3,7 @@
 python -m aifootball.cli run     --video V --venue DIR --match DIR   # всё подряд
 python -m aifootball.cli detect  --video V --venue DIR --match DIR   # минуты
 python -m aifootball.cli register --video V --venue DIR --match DIR  # поворотная камера: привязка кадров к эталону
-python -m aifootball.cli track   --venue DIR --match DIR             # секунды
+python -m aifootball.cli track   --venue DIR --match DIR [--video V]
 python -m aifootball.cli project --venue DIR --match DIR
 python -m aifootball.cli metrics --venue DIR --match DIR
 python -m aifootball.cli check   --venue DIR --match DIR
@@ -24,8 +24,8 @@ from aifootball import schemas
 from aifootball.analytics.checks import phase1_checks
 from aifootball.analytics.metrics import compute_metrics
 from aifootball.perception.frames import video_fps
-from aifootball.perception.teams import assign_roles, assign_teams, team_color_centers
-from aifootball.perception.track import track_people
+from aifootball.perception.teams import assign_roles, assign_teams
+from aifootball.perception.track import TRACKER_MODES, select_tracker, track_match
 from aifootball.state.project import project_tracks
 from aifootball.venue import load_venue
 
@@ -123,18 +123,27 @@ def read_registration(match: Path, venue):
 
 
 def cmd_track(args, venue) -> None:
-    from aifootball.perception.stitch import split_on_color_change, stitch_tracks
-
+    meta_path = args.match / 'meta.json'
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    video = getattr(args, 'video', None)
+    if video is None and meta.get('video'):
+        video = Path(meta['video'])
+    settings = getattr(args, 'tracker_settings', None) or select_tracker(
+        getattr(args, 'tracker', 'bytetrack'), video, getattr(args, 'models', Path('models'))
+    )
+    if settings.fallback_reason:
+        print(f'track: используется ByteTrack ({settings.fallback_reason})', file=sys.stderr)
     detections = schemas.read(args.match / 'detections.parquet', 'detections')
-    raw_tracks = track_people(detections, venue, read_registration(args.match, venue))
-    split_tracks = split_on_color_change(raw_tracks, team_color_centers(raw_tracks, venue.min_team_observations))
-    stitched_tracks = stitch_tracks(split_tracks, max_gap_s=venue.max_gap_s * 5.0)
-    assigned_teams = assign_teams(stitched_tracks, min_observations=venue.min_team_observations)
+    raw_count, refined, joins = track_match(
+        detections, venue, read_registration(args.match, venue), settings, video, args.match
+    )
+    assigned_teams = assign_teams(refined, min_observations=venue.min_team_observations)
     tracks = assign_roles(assigned_teams, venue)
     schemas.write(tracks, args.match / 'tracks.parquet', 'tracks')
+    schemas.write_json({**meta, 'tracker': settings.provenance(), 'tracker_review_joins': joins}, meta_path)
     on_pitch = tracks.filter(tracks['in_pitch'])
     print(
-        f'track: исходно {raw_tracks["track_id"].n_unique()} -> {tracks["track_id"].n_unique()} треков после сшивки, '
+        f'track ({settings.name}): исходно {raw_count} -> {tracks["track_id"].n_unique()} треков после сшивки, '
         f'на поле {on_pitch["track_id"].n_unique()}, '
         f'роли {tracks.group_by("role").len().sort("role").rows()}, '
         f'команды {tracks.group_by("team").len().sort("team").rows()}'
@@ -195,6 +204,7 @@ def cmd_render(args, venue) -> None:
 
 
 def cmd_run(args, venue) -> bool:
+    args.tracker_settings = select_tracker(args.tracker, args.video, args.models)
     # Привязка поворотной камеры — до детекции: по ней своя модель мяча выбирает зону поиска на каждом кадре.
     if venue.is_ptz and (args.redetect or not (args.match / 'registration.parquet').exists()):
         cmd_register(args, venue)
@@ -376,6 +386,7 @@ def build_parser() -> argparse.ArgumentParser:
     job.add_argument('--video', type=Path, required=True)
     job.add_argument('--output', type=Path, required=True)
     job.add_argument('--models', type=Path, default=Path('models'))
+    job.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     job.add_argument('--artifacts', type=Path, help='Повторно упаковать артефакты этого же задания/источника')
     job.add_argument(
         '--artifacts-job',
@@ -417,7 +428,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     add('detect', video=True, models=True)
     add('register', video=True)
-    add('track')
+    track = add('track', models=True)
+    track.add_argument('--video', type=Path)
+    track.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     add('project')
     add('metrics')
     add('check')
@@ -439,6 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument('--with-ball', action='store_true', help='владение и передачи (приблизительно)')
     run = add('run', video=True, models=True, seconds=True)
     run.add_argument('--redetect', action='store_true')
+    run.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     return parser
 
 
@@ -482,6 +496,7 @@ def main(argv=None) -> int:
                 vlm_max_input_tokens=args.vlm_max_input_tokens,
                 vlm_max_output_tokens=args.vlm_max_output_tokens,
                 ball_model=args.ball_model,
+                tracker=args.tracker,
                 scoreboard=args.scoreboard,
             )
         except ValueError as exc:

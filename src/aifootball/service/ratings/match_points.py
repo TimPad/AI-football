@@ -10,24 +10,31 @@ from sqlalchemy import select
 from aifootball.ratings.match_points import load_policy, match_points
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
+from aifootball.service.matches.operations import get_match_view
 from aifootball.service.public_visibility import require_public_match
 from aifootball.service.ratings.models import ActionVersion, ParticipationVersion, RatingMatchPublication, is_auto
 from aifootball.service.ratings.team_stats import (
     TAGGED_CATEGORIES,
     _analysis_run,
+    _cv_shots,
+    _people,
     _tagged_records,
     _tagged_version,
     public_action_stats,
+    published_action_version,
+    run_action_stats,
 )
 
 ACTION_KINDS = ('shot', 'duel', 'recovery', 'shot_block', 'save')
 CATEGORIES = (*TAGGED_CATEGORIES, 'passes')
 
 
-def _participation(db, match, pub):
+def _participation(db, match, pub, run_id):
     """Опубликованная версия участия; иначе последняя ручная; иначе автоматическая опубликованного прогона."""
     if pub and pub.participation_version_id:
-        return db.get(ParticipationVersion, pub.participation_version_id)
+        selected = db.get(ParticipationVersion, pub.participation_version_id)
+        if selected is not None and (not is_auto(selected) or selected.source_analysis_run_id == run_id):
+            return selected
     versions = list(
         db.scalars(
             select(ParticipationVersion)
@@ -35,8 +42,8 @@ def _participation(db, match, pub):
             .order_by(ParticipationVersion.revision)
         )
     )
-    manual = [v for v in versions if not is_auto(v)]
-    auto = [v for v in versions if is_auto(v) and v.source_analysis_run_id == match.published_analysis_run_id]
+    manual = [v for v in versions if not is_auto(v) and v.source_analysis_run_id in (None, run_id)]
+    auto = [v for v in versions if is_auto(v) and v.source_analysis_run_id == run_id]
     return (manual or auto or [None])[-1]
 
 
@@ -76,16 +83,6 @@ def _goalkeepers(db, lineup, part):
     return result
 
 
-def _public_passes(db, match_id):
-    """Передачи по игрокам и полнота категорий — как в публичной сводке действий."""
-    try:
-        stats = public_action_stats(db, match_id)
-    except DomainError:
-        return {}, {}
-    passes = {str(r['player_id']): r['total'] for r in stats.get('pass_players') or [] if r.get('player_id')}
-    return passes, stats.get('coverage') or {}
-
-
 def public_match_points(db, match_id):
     require_public_match(db, match_id)
     match = db.get(Match, match_id)
@@ -94,15 +91,30 @@ def public_match_points(db, match_id):
     protocol = db.get(ProtocolVersion, match.published_version_id) if match.published_version_id else None
     if protocol is None:
         raise DomainError('not_found', 'Протокол матча не опубликован', status=404)
-    snapshot = protocol.snapshot
+    run = _analysis_run(db, match.published_analysis_run_id)
+    try:
+        stats = public_action_stats(db, match_id)
+    except DomainError as exc:
+        if exc.status != 404:
+            raise
+        stats = {}
+    return _points_for_match(db, match, protocol.snapshot, run, stats)
+
+
+def preview_match_points(db, match, run):
+    stats = run_action_stats(db, match.id, run, published_action_version(db, match.id))
+    snapshot = get_match_view(db, match.id)
+    return _points_for_match(db, match, snapshot, run, stats)
+
+
+def _points_for_match(db, match, snapshot, run, stats):
     lineup = [
         {'player_id': str(p['player_id']), 'side': p['side'], 'display_name': p.get('display_name')}
         for p in snapshot['lineup']
     ]
-    pub = db.scalar(select(RatingMatchPublication).where(RatingMatchPublication.match_id == match_id))
-    run = _analysis_run(db, match.published_analysis_run_id)
+    pub = db.scalar(select(RatingMatchPublication).where(RatingMatchPublication.match_id == match.id))
     version = _actions_version(db, match, pub, run)
-    part = _participation(db, match, pub)
+    part = _participation(db, match, pub, run.id if run else None)
     clock = part.document['clock_basis'] if part else None
     action_clock = version.document['clock_basis'] if version else None
     canonical = (version.canonical_actions or []) if version else []
@@ -156,11 +168,22 @@ def public_match_points(db, match_id):
         for r in canonical
         if r['kind'] in ACTION_KINDS and r.get('side') in ('home', 'away')
     ]
+    if run is not None and any(r['category'] == 'shots' and r['source'] == 'cv_auto' for r in stats['rows']):
+        actions.extend(
+            {
+                **shot,
+                'kind': 'shot',
+                'at': shot['start_ms'],
+                't': shot['start_ms'] if clock == 'video' else None,
+            }
+            for shot in _cv_shots(run, 'all', _people(db, run))
+        )
     presence = {}
     for person in (part.document.get('players') or []) if part else []:
         if person.get('presence') is not None:
             presence[str(person['player_id'])] = person['presence']
-    passes, coverage = _public_passes(db, match_id)
+    passes = {str(r['player_id']): r['total'] for r in stats.get('pass_players') or [] if r.get('player_id')}
+    coverage = stats.get('coverage') or {}
     partial = [c for c in CATEGORIES if coverage.get(c, 'unknown') != 'complete']
     policy = load_policy()
     result = match_points(

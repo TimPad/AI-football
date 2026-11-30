@@ -112,3 +112,30 @@ def test_edit_penalty_outcome_atomically_removes_or_adds_goal(match_factory, sen
         {'event': {**attempt, 'outcome': 'saved'}, 'remove_related_ids': [unrelated['id'], goal['id']]},
     )
     assert bad.status_code == 422
+
+
+def test_save_and_publish_protocol_in_one_replay_safe_command(admin_client, match_factory, send_command):
+    match = match_factory()
+    home = [p['player_id'] for p in match['lineup'] if p['side'] == 'home']
+    goal = event(player_id=home[0], assist_id=home[1], assist_known=True)
+    saved = send_command(match, 'add_event', {'event': goal})
+    assert saved.status_code == 200, saved.text
+    match = saved.json()
+    invalid = send_command(match, 'confirm', {'publish': True, 'use_goal_events': True})
+    assert invalid.status_code == 422
+    assert admin_client.get(f'/api/v1/matches/{match["id"]}').json()['status'] == match['status']
+    key = str(uuid4())
+    payload = {'acknowledge_incomplete': True, 'publish': True, 'use_goal_events': True}
+    response = send_command(match, 'confirm', payload, key)
+    assert response.status_code == 200, response.text
+    confirmed = response.json()
+    assert confirmed['status'] == 'ended'
+    assert not confirmed['protocol']['draft']
+    assert confirmed['published_version_id'] == confirmed['latest_confirmed_version_id']
+    assert send_command(match, 'confirm', payload, key).json() == confirmed
+    path = f'/api/v1/matches/{match["id"]}/versions'
+    versions = admin_client.get(path).json()
+    assert versions['total'] == 1
+    protocol = admin_client.get(f'/api/v1/public/protocols/{versions["items"][0]["public_id"]}').json()
+    assert protocol['protocol']['events'][0]['assist_id'] == home[1]
+    assert protocol['projection']['effective_score'] == {'home': 1, 'away': 0}

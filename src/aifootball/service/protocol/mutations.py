@@ -99,8 +99,14 @@ def apply_protocol_mutation(db, match, command, actor):
             setattr(doc, key, value)
     elif kind == 'confirm':
         data = validate_payload(payloads.Confirm, command.payload)
+        if data.publish and match.status in ('scheduled', 'live') and match.clock['phase'] != 'running':
+            match.status = 'ended'
         if match.status != 'ended' or match.clock['phase'] == 'running':
             raise DomainError('confirmation', 'Завершите матч и остановите ручные часы')
+        if data.use_goal_events:
+            doc.completeness.goals = 'complete'
+            if all(e.assist_known for e in doc.events if e.kind == 'goal'):
+                doc.completeness.assists = 'complete'
         projection = project_protocol(doc, rules)
         if doc.completeness.lineup == 'complete':
             counts = {
@@ -137,7 +143,11 @@ def apply_protocol_mutation(db, match, command, actor):
         snapshot = get_match_view(db, match.id)
         snapshot['projection']['incomplete_sections'] = projection.incomplete_sections
         snapshot['protocol']['draft'] = False
-        db.add(ProtocolVersion(match_id=match.id, number=number, snapshot=snapshot, confirmed_by=actor.id))
+        version = ProtocolVersion(match_id=match.id, number=number, snapshot=snapshot, confirmed_by=actor.id)
+        db.add(version)
+        if data.publish:
+            db.flush()
+            publish_protocol(match, version)
     elif kind == 'reopen':
         validate_payload(payloads.Empty, command.payload)
         latest = db.scalar(
@@ -152,9 +162,7 @@ def apply_protocol_mutation(db, match, command, actor):
         version = get_entity(db, ProtocolVersion, data.version_id)
         if version.match_id != match.id:
             raise DomainError('foreign_version', 'Версия другого матча')
-        version.public_id = version.public_id or uuid4()
-        version.published_at = utcnow()
-        match.published_version_id = version.id
+        publish_protocol(match, version)
     elif kind == 'unpublish':
         validate_payload(payloads.Empty, command.payload)
         match.published_version_id = None
@@ -180,3 +188,9 @@ def apply_protocol_mutation(db, match, command, actor):
     for e in doc.events:
         validate_event(e, regulation=rules, lineup=lineup, events=doc.events)
     match.protocol = doc.model_dump(mode='json')
+
+
+def publish_protocol(match, version):
+    version.public_id = version.public_id or uuid4()
+    version.published_at = utcnow()
+    match.published_version_id = version.id

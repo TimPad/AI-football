@@ -84,6 +84,51 @@ describe('identity grid', () => {
     expect(screen.queryByRole('button', { name: 'Фрагмент 3:20–3:50' })).toBeNull();
   });
 
+  it('restores the team, page and tile order after remounting with saved assignments', () => {
+    const storageKey = 'identity-grid-reload';
+    sessionStorage.removeItem(storageKey);
+    const away = run.tracks[6];
+    const extended = {
+      ...run,
+      tracks: [
+        run.tracks[0],
+        ...Array.from({ length: 61 }, (_, i) => ({
+          ...away,
+          track_id: 100 + i,
+          intervals: [[i * 10, i * 10 + 5]],
+        })),
+      ],
+    };
+    const onChange = vi.fn();
+    const renderGrid = (assignments: AnalysisAssignment[]) =>
+      render(
+        <IdentityGrid
+          run={extended}
+          assignments={assignments}
+          sideMap={sideMap}
+          absent={[]}
+          disabled={false}
+          storageKey={storageKey}
+          onChange={onChange}
+        />,
+      );
+    const first = renderGrid([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Юг' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Дальше' }));
+    expect(tile('10:00–10:05')).toBeInTheDocument();
+    first.unmount();
+
+    renderGrid([{ track_id: 160, player_id: 'p9' }]);
+    expect(screen.getByRole('button', { name: 'Юг' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Показать')).toHaveValue('open');
+    expect(screen.getByText('2 из 2')).toBeInTheDocument();
+    expect(tile('10:00–10:05')).toHaveTextContent('Юг · игрок 1');
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
+    expect(screen.queryByRole('button', { name: 'Фрагмент 10:00–10:05' })).not.toBeInTheDocument();
+    sessionStorage.removeItem(storageKey);
+  });
+
   it('drops the brush when the team changes', () => {
     const onChange = vi.fn();
     render(

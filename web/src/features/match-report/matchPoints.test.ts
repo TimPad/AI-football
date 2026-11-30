@@ -57,7 +57,7 @@ describe('match rating texts', () => {
   });
   it('says what is missing before the rating can be shown', () => {
     expect(missingNotes(view(), team)).toEqual([
-      'Рейтинг матча появится, когда у голов будут указаны авторы — хотя бы у 80%. Сейчас указаны у 0 из 15.',
+      'Для рейтинга матча нужны авторы минимум 12 из 15 голов. Сейчас указаны у 0 из 15.',
       'У 112 отметок разметки не выбран игрок — они в рейтинг не вошли.',
       'Не указан вратарь: РЕХАБ, ВШЭ Ю. Сейвы и пропущенные голы без вратаря не учтены.',
       'Время на площадке — по фрагментам видео: на трансляции это время в кадре.',
@@ -76,5 +76,10 @@ describe('match rating texts', () => {
       },
     });
     expect(missingNotes(done, team)).toEqual([]);
+  });
+  it('rounds the required number of registered goal authors up', () => {
+    expect(missingNotes(view({ missing: { ...missing, goals_total: 9, goals_without_author: 3 } }), team)[0]).toBe(
+      'Для рейтинга матча нужны авторы минимум 8 из 9 голов. Сейчас указаны у 6 из 9.',
+    );
   });
 });

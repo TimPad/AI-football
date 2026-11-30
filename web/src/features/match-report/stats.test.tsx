@@ -133,10 +133,7 @@ describe('match statistics', () => {
     expect(line.auto).toBe(true);
     expect(line.partial).toBe(false);
     render(<StatRow line={line} />);
-    expect(screen.getByText('авто')).toHaveAttribute(
-      'title',
-      expect.stringContaining('распознаётся не каждая передача'),
-    );
+    expect(screen.getByText('авто')).toHaveAttribute('title', expect.stringContaining('возможны ошибки и пропуски'));
     expect(screen.queryByText('*')).toBeNull();
     const model = {
       actions: { status: 'ready', value: stats },

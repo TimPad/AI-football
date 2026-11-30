@@ -15,14 +15,16 @@ class AnalysisBodyLimit:
         roster = path in {'/api/v1/roster-imports', '/api/v1/captain/roster-imports', '/api/v1/captain/images'} or bool(
             re.fullmatch(r'/api/v1/captain/teams/[^/]+/roster-imports', path)
         )
+        video = re.fullmatch(r'/api/v1/matches/[^/]+/analysis/videos', path)
         if (
             scope['type'] != 'http'
             or scope.get('method') != 'POST'
-            or not (roster or re.fullmatch(r'/api/v1/matches/[^/]+/analysis/imports', path))
+            or not (roster or video or re.fullmatch(r'/api/v1/matches/[^/]+/analysis/imports', path))
         ):
             return await self.app(scope, receive, send)
-        # Small allowance for MIME headers/fields in addition to the ZIP bytes.
-        limit = (5 * 1024 * 1024 if roster else self.settings.analysis_zip_limit) + 1024 * 1024
+        # Small allowance for multipart headers in addition to the file.
+        maximum = self.settings.analysis_video_limit if video else self.settings.analysis_zip_limit
+        limit = (5 * 1024 * 1024 if roster else maximum) + 1024 * 1024
         headers = dict(scope.get('headers', []))
         try:
             declared = int(headers.get(b'content-length', b'0'))

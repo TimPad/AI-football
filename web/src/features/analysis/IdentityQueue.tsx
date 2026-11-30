@@ -1,22 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { CandidateThumb } from './CandidateThumb';
-import { assignGroup, baseGroups, candidatesOf, clock, decisionOf } from './candidates';
-import { available, confidentHint, queueOrder, queuePlayers } from './queue';
-import { blocker, lookIndex, trackSpan } from './similar';
+import { assignGroup, baseGroups, candidatesOf, clock, decisionOf, trackTopology } from './candidates';
+import { available, confidentHint, eventCount, queueOrder, queuePlayers } from './queue';
+import { blocker, clash, lookIndex, trackSpan } from './similar';
+import type { TrackInspection } from './TrackSplitEditor';
 import { useMatchModel } from './useMatchModel';
 
 type Step = { key: string; before: AnalysisAssignment[] };
 const EXCLUDE_KEYS = ['x', 'X', 'ч', 'Ч'];
 
 // Очередь разметки: один неназначенный фрагмент команды за раз, кнопки игроков в постоянном порядке. Порядок —
-// снимок по времени: после решения ничего не перестраивается, пропущенные проходят в конце отдельным кругом.
+// снимок по приоритету: после решения ничего не перестраивается, пропущенные проходят отдельным кругом.
 export function IdentityQueue({
   run,
   assignments,
   sideMap,
   absent,
   disabled,
+  inspecting,
+  onInspect,
   onChange,
 }: {
   run: AnalysisRun;
@@ -24,16 +27,20 @@ export function IdentityQueue({
   sideMap: AnalysisRun['side_map'];
   absent: string[];
   disabled: boolean;
+  inspecting?: boolean;
+  onInspect?: (inspection: TrackInspection) => void;
   onChange: (next: AnalysisAssignment[]) => void;
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
   const candidates = useMemo(() => candidatesOf(run, baseGroups(run)), [run]);
   const byKey = useMemo(() => new Map(candidates.map((c) => [c.key, c])), [candidates]);
   const [team, setTeam] = useState<'A' | 'B'>('A');
-  const [order, setOrder] = useState(() => queueOrder(candidates, 'A', assignments));
+  const [order, setOrder] = useState(() => queueOrder(candidates, 'A', assignments, run.track_event_counts));
   const [pos, setPos] = useState(0);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [history, setHistory] = useState<Step[]>([]);
+  const grouping = trackTopology(run);
+  const lastGrouping = useRef(grouping);
   const open = (key: string) => decisionOf(assignments, byKey.get(key)?.trackIds ?? []).kind === 'none';
   const at = order.findIndex((k, i) => i >= pos && open(k) && !skipped.includes(k));
   const current = at >= 0 ? byKey.get(order[at]) : undefined;
@@ -47,10 +54,11 @@ export function IdentityQueue({
   );
   const hint = current ? confidentHint(index, players, current, model) : null;
   const left = order.filter(open).length;
+  const events = current ? eventCount(current, run.track_event_counts) : 0;
 
   function restart(nextTeam: 'A' | 'B', keys?: string[]) {
     setTeam(nextTeam);
-    setOrder(keys ?? queueOrder(candidates, nextTeam, assignments));
+    setOrder(keys ?? queueOrder(candidates, nextTeam, assignments, run.track_event_counts));
     setPos(0);
     setSkipped([]);
     setHistory([]);
@@ -60,6 +68,12 @@ export function IdentityQueue({
     setHistory((h) => [...h, { key: current.key, before: assignments }]);
     setPos(at + 1);
     onChange(assignGroup(assignments, current.trackIds, value));
+  }
+  function choosePlayer(player: (typeof players)[number]) {
+    if (!current || disabled) return;
+    if (available(index, player, current)) decide(player.id);
+    else
+      onInspect?.({ ids: current.trackIds, blockers: player.own.filter((id) => clash(index, [id], current.trackIds)) });
   }
   function skip() {
     if (!current) return;
@@ -75,13 +89,20 @@ export function IdentityQueue({
     onChange(step.before.filter((a) => !a.player_id || !absent.includes(a.player_id)));
   }
   useEffect(() => {
+    if (lastGrouping.current !== grouping) {
+      lastGrouping.current = grouping;
+      restart(team);
+    }
+  });
+  useEffect(() => {
+    if (inspecting) return;
     function onKey(e: KeyboardEvent) {
       if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const player = players.find((p) => p.key && p.key === e.key);
       if (player) {
         e.preventDefault();
-        if (current && available(index, player, current)) decide(player.id);
+        choosePlayer(player);
       } else if (EXCLUDE_KEYS.includes(e.key)) {
         e.preventDefault();
         decide('exclude');
@@ -118,6 +139,7 @@ export function IdentityQueue({
             <p className="queue-title num">
               {clock(current.span[0])}–{clock(current.span[1])} · {Math.round(current.seconds)} с
               {current.goalkeeper ? ' · вратарь' : ''}
+              {events > 0 ? ` · Пасы и удары: ${events}` : ''}
             </p>
             <p className="muted small">
               {hint ? `похож на ${players.find((p) => p.id === hint)?.label} (уверенно)` : 'подсказки нет'}
@@ -132,7 +154,7 @@ export function IdentityQueue({
                     type="button"
                     key={p.id}
                     className={`queue-player${p.id === hint ? ' hinted' : ''}`}
-                    disabled={disabled || !free}
+                    disabled={disabled || (!free && !onInspect)}
                     title={
                       free
                         ? undefined
@@ -140,10 +162,11 @@ export function IdentityQueue({
                           ? `На площадке в это время: фрагмент ${clock(span[0])}–${clock(span[1])}`
                           : 'На площадке в это время'
                     }
-                    onClick={() => decide(p.id)}
+                    onClick={() => choosePlayer(p)}
                   >
                     {p.key ? `${p.key} · ` : ''}
                     {p.label}
+                    {!free && onInspect ? ' · сверить пересечение' : ''}
                   </button>
                 );
               })}
@@ -158,6 +181,11 @@ export function IdentityQueue({
               <button type="button" disabled={disabled || !history.length} onClick={undo}>
                 Назад
               </button>
+              {onInspect && (
+                <button type="button" disabled={disabled} onClick={() => onInspect({ ids: current.trackIds })}>
+                  {current.trackIds.length > 1 ? 'Проверить склейку' : 'Разрезать трек'}
+                </button>
+              )}
             </div>
           </div>
         </div>

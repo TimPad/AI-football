@@ -3,19 +3,28 @@ from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
 
-from aifootball.service.analysis.assignments import create_metrics, set_assignments
+from aifootball.service.analysis.assignments import check_split_assignments, create_metrics, set_assignments
 from aifootball.service.analysis.context import build_context, context_hash
+from aifootball.service.analysis.group_edits import break_track_group, join_tracks
 from aifootball.service.analysis.jobs import prior_command, remember
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
 from aifootball.service.analysis.queries import run_view
+from aifootball.service.analysis.schemas import AssignmentInput
+from aifootball.service.analysis.splits import split_track
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
 from aifootball.service.ratings.auto import confirm_auto_sources, publish_auto_sources
 
 
-def mutate(db, match_id, run_id, actor_id, data, kind):
+def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
     payload = {'run_id': str(run_id), **data.model_dump(mode='json', exclude={'request_id'})}
+    if kind == 'track-split':
+        # Keep retries from clients that saved before these fields were added.
+        if data.part_player_ids is None:
+            payload.pop('part_player_ids')
+        if not data.use_player_teams:
+            payload.pop('use_player_teams')
     prior, hashed = prior_command(db, match_id, actor_id, data.request_id, kind, payload)
     if prior:
         return prior.response
@@ -43,6 +52,46 @@ def mutate(db, match_id, run_id, actor_id, data, kind):
         set_assignments(db, run, job, data)
         run.side_map_verified = True
         run.revision += 1
+    elif kind in ('track-split', 'track-group', 'track-join'):
+        if run.status != 'review':
+            raise DomainError('immutable_analysis', 'Создайте новую версию для исправления треков', status=409)
+        part_assignments = []
+        if kind == 'track-split':
+            parts = split_track(run, data.track_id, data.at_s)
+            part_assignments = [
+                AssignmentInput(track_id=part['track_id'], player_id=player)
+                for part, player in zip(parts, data.part_player_ids or (None, None), strict=True)
+                if player is not None
+            ]
+            if data.use_player_teams and data.part_player_ids is not None:
+                roster_sides = {p['player_id']: p['side'] for p in job.context['rosters']}
+                team_for_side = {side: team for team, side in data.side_map.items()}
+                for part, player in zip(parts, data.part_player_ids, strict=True):
+                    side = roster_sides.get(str(player))
+                    if side in team_for_side:
+                        part['team'] = team_for_side[side]
+            remaining = [a for a in data.assignments if a.track_id != data.track_id]
+            data = data.model_copy(update={'assignments': [*remaining, *part_assignments]})
+        elif kind == 'track-group':
+            break_track_group(run, data.break_after_track_ids)
+        else:
+            ids = set(join_tracks(run, data.before_track_id, data.after_track_id))
+            current = [item for item in data.assignments if item.track_id in ids]
+            players = {item.player_id for item in current if item.player_id is not None}
+            if any(item.excluded_reason for item in current) or len(players) > 1:
+                raise DomainError('track_join', 'Сначала уточните назначения в склеиваемых фрагментах')
+            pair = {data.before_track_id, data.after_track_id}
+            player = next((item.player_id for item in current if item.track_id in pair and item.player_id), None)
+            if player:
+                missing = pair - {item.track_id for item in current if item.player_id == player}
+                part_assignments = [AssignmentInput(track_id=tid, player_id=player) for tid in sorted(missing)]
+                existing = [item for item in data.assignments if item.track_id not in missing]
+                data = data.model_copy(update={'assignments': [*existing, *part_assignments]})
+        set_assignments(db, run, job, data)
+        if part_assignments:
+            check_split_assignments(run, part_assignments, data.assignments)
+        run.side_map_verified = True
+        run.revision += 1
     elif kind == 'confirm':
         if run.status != 'review':
             raise DomainError('already_confirmed', 'Эта версия уже подтверждена', status=409)
@@ -51,7 +100,7 @@ def mutate(db, match_id, run_id, actor_id, data, kind):
         from aifootball.service.analysis.team_review.confirmations import require_confirmed_sides
 
         require_confirmed_sides(db, run, job)
-        create_metrics(db, run, job)
+        create_metrics(db, run, job, attachment_root)
         run.status = 'confirmed'
         run.confirmed_by = actor_id
         run.revision += 1
@@ -108,7 +157,7 @@ def mutate(db, match_id, run_id, actor_id, data, kind):
                 )
             )
     db.flush()
-    view = run_view(db, run)
+    view = run_view(db, run, attachment_root)
     if note and view.get('auto_sources') is not None:
         view['auto_sources']['note'] = note
     elif note:

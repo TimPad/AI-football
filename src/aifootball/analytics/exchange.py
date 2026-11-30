@@ -30,9 +30,10 @@ PASS_FIELDS = {
     'confidence',
 }
 EVENT_PITCH_MARGIN_M = 3.0
-# Удары-кандидаты: подсказки для разметки по видео в кабинете, не события и не статистика
+# Удары-кандидаты: приблизительные наблюдения, без утверждения о голе
 # (найдено 9 из 26 ударов, верных 9 из 14 — docs/2026-10-25-shots-stoppages-new-hall.md).
 CANDIDATE_FIELDS = {'kind', 'team', 'start_s', 'on_target', 'confidence'}
+INTERCEPTION_FIELDS = {'team', 'track_id', 'opponent_track_id', 'start_s', 'opponent_s'}
 JOB_FILES = {
     'job.json',
     'venue.yaml',
@@ -430,10 +431,15 @@ def validate_result(source, limits=Limits()):
         numeric(report['match']['processed_s'], 'processed_s', maximum=duration + 0.1)
         ensure(abs(report['match']['video_s'] - duration) <= 0.1, 'Длительность отчёта не совпадает с источником')
         validate_scoreboard(report.get('scoreboard'), duration)
+        ensure(
+            not {'manual_group_breaks', 'manual_group_joins', 'manual_splits'} & set(tracks),
+            'Ручные исправления треков хранятся в проверке',
+        )
         ensure(isinstance(tracks['tracks'], list) and len(tracks['tracks']) <= 50000, 'Неверный индекс треков')
         index = {}
         for track in tracks['tracks']:
             tid = track['track_id']
+            ensure('split_from' not in track, 'Ручные разрезы треков хранятся в проверке')
             ensure(type(tid) is int and 0 <= tid <= 2147483647 and tid not in index, 'Повторяющийся/неверный track_id')
             ensure(
                 track['team'] in ('A', 'B', None) and track['role'] in ('player', 'goalkeeper', 'referee', 'unknown'),
@@ -448,6 +454,24 @@ def validate_result(source, limits=Limits()):
             )
             ensure(appearance_ok(track.get('appearance')), 'Неверный признак внешности фрагмента')
             ensure(embedding_ok(track.get('embedding')), 'Неверный признак SigLIP фрагмента')
+            if track.get('review_join_s') is not None:
+                at = numeric(track['review_join_s'], 'Время стыка трека', maximum=duration)
+                ensure(
+                    at > track['intervals'][0][0] and any(start <= at < end for start, end in track['intervals']),
+                    'Стык вне трека',
+                )
+            samples = track.get('review_frames')
+            if samples is not None:
+                ensure(
+                    isinstance(samples, list) and 2 <= len(samples) <= 9 and f'thumbs/{tid}-review.jpg' in files,
+                    'Неверная раскадровка трека',
+                )
+                times = [numeric(at, 'Время кадра трека', maximum=duration) for at in samples]
+                ensure(
+                    times == sorted(set(times))
+                    and all(any(start - 0.001 <= at <= end for start, end in track['intervals']) for at in times),
+                    'Кадры раскадровки вне трека или не по порядку',
+                )
             index[tid] = track
         validate_groups(tracks.get('groups', []), index)
         ensure(isinstance(report['periods'], list) and 0 < len(report['periods']) <= 20, 'Неверное число периодов')
@@ -634,7 +658,7 @@ def validate_events(value, index, pitch, duration, limits=Limits()):
     """events.json: события по мячу, привязанные к трекам пакета, внутри видео и площадки."""
     try:
         ensure(
-            set(value) - {'candidates'} == {'schema_version', 'ball', 'kinds', 'events'}
+            set(value) - {'candidates', 'interceptions'} == {'schema_version', 'ball', 'kinds', 'events'}
             and value['schema_version'] == '1',
             'Неверная структура events.json',
         )
@@ -692,16 +716,42 @@ def validate_events(value, index, pitch, duration, limits=Limits()):
         for c in candidates:
             ensure(
                 isinstance(c, dict)
-                and set(c) == CANDIDATE_FIELDS
+                and CANDIDATE_FIELDS <= set(c) <= CANDIDATE_FIELDS | {'track_id', 'start_xy'}
                 and c['kind'] == 'shot'
                 and c['team'] in ('A', 'B')
-                and c['on_target'] in (True, False, None),
+                and (type(c['on_target']) is bool or c['on_target'] is None)
+                and ('track_id' not in c or (type(c['track_id']) is int and c['track_id'] in index))
+                and ('start_xy' not in c or within(c['start_xy'])),
                 'Неверный кандидат удара',
             )
             start = numeric(c['start_s'], 'время кандидата удара', maximum=duration + 0.001)
             ensure(start >= previous, 'Кандидаты ударов не по порядку')
             previous = start
             numeric(c['confidence'], 'уверенность кандидата удара', maximum=1)
+        interceptions = value.get('interceptions', [])
+        ensure(isinstance(interceptions, list) and len(interceptions) <= limits.events, 'Неверные перехваты')
+        previous = -1
+        for e in interceptions:
+            ensure(isinstance(e, dict) and set(e) == INTERCEPTION_FIELDS, 'Неверные поля перехвата')
+            track_id, opponent_id = e['track_id'], e['opponent_track_id']
+            ensure(
+                type(track_id) is int
+                and type(opponent_id) is int
+                and track_id in index
+                and opponent_id in index
+                and track_id != opponent_id
+                and e['team'] in ('A', 'B'),
+                'Неверные треки перехвата',
+            )
+            start = numeric(e['start_s'], 'время перехвата', maximum=duration + 0.001)
+            release = numeric(e['opponent_s'], 'время передачи соперника', maximum=start)
+            ensure(start > previous, 'Перехваты повторяются или идут не по порядку')
+            previous = start
+            for tid, time in ((track_id, start), (opponent_id, release)):
+                ensure(
+                    any(a - 0.001 <= time <= b + 0.001 for a, b in index[tid]['intervals']),
+                    'Время перехвата вне трека',
+                )
         return value
     except (KeyError, TypeError, AttributeError) as exc:
         raise ExchangeError('Неверная структура events.json') from exc

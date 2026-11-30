@@ -43,11 +43,13 @@ export function TotalsForm({
   dispatch,
   disabled,
   heading = true,
+  onDirty,
 }: {
   match: Match;
   dispatch: Dispatch;
   disabled: boolean;
   heading?: boolean;
+  onDirty?: (dirty: boolean) => void;
 }) {
   const { session } = useAuth();
   const draft = useDraft(
@@ -69,6 +71,9 @@ export function TotalsForm({
   );
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    onDirty?.(draft.dirty);
+  }, [draft.dirty, onDirty]);
   const value = draft.value;
   const { reported_totals: totals } = value;
   function set(side: 'home' | 'away', key: 'score' | 'fouls' | 'yellow_cards' | 'dismissals', text: string) {
@@ -369,6 +374,7 @@ export function NotesPanel({ match, dispatch, disabled }: { match: Match; dispat
 export function VersionsPanel({ match, dispatch, disabled }: { match: Match; dispatch: Dispatch; disabled: boolean }) {
   const state = useLoad(() => all<Version>(`/matches/${match.id}/versions`), `${match.id}:${match.revision}`);
   const [ack, setAck] = useState(false);
+  const [useGoals, setUseGoals] = useState(false);
   const [withdraw, setWithdraw] = useState(false);
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -384,114 +390,175 @@ export function VersionsPanel({ match, dispatch, disabled }: { match: Match; dis
       setBusy(false);
     }
   }
+  const latest = match.latest_confirmed_version_id ?? state.data?.[0]?.id;
+  const published = !!latest && latest === match.published_version_id;
+  const hasScore = match.projection.effective_score.home != null && match.projection.effective_score.away != null;
+  const canPublish = ['ended', 'scheduled', 'live'].includes(match.status) && match.clock.phase !== 'running';
+  const publish = (publish: boolean) =>
+    send({
+      kind: 'confirm',
+      payload: { acknowledge_incomplete: ack, publish, use_goal_events: useGoals && !hasScore },
+    });
   return (
     <section className="surface versions-panel">
       <div className="panel-head">
         <div>
-          <h2>{match.protocol.draft ? 'Черновик протокола' : 'Подтверждённый протокол'}</h2>
-          <p className="muted">Подтверждение сохраняет неизменяемую версию. Публикация — отдельное действие.</p>
+          <h2>{match.protocol.draft ? 'Сохранить протокол' : published ? 'Протокол на сайте' : 'Протокол сохранён'}</h2>
+          {match.protocol.draft && match.published_version_id && (
+            <p className="muted">На сайте пока видна предыдущая версия.</p>
+          )}
         </div>
+        {!match.protocol.draft && !published && latest && (
+          <button
+            className="primary"
+            disabled={disabled || busy}
+            onClick={() => send({ kind: 'publish', payload: { version_id: latest } })}
+          >
+            Опубликовать протокол
+          </button>
+        )}
       </div>
       {match.protocol.draft ? (
         <>
-          <p>
-            Не полностью заполнено:{' '}
-            {match.projection.incomplete_sections
-              .map((s) => sections[s as keyof Protocol['completeness']] ?? s)
-              .join(', ') || 'нет пропусков по отметкам'}
-          </p>
-          <Check label="Подтверждаю протокол с указанными пропусками" checked={ack} onChange={setAck} />
+          {!hasScore && match.protocol.result_type === 'played' && (
+            <Check
+              label={`Все голы внесены. Итог по событиям ${match.projection.event_score.home} : ${match.projection.event_score.away}`}
+              checked={useGoals}
+              onChange={setUseGoals}
+            />
+          )}
+          {match.projection.incomplete_sections.length > 0 && (
+            <>
+              <p className="muted">
+                Неполные сведения ·{' '}
+                {match.projection.incomplete_sections.map((s) => sections[s as Section] ?? s).join(', ')}
+              </p>
+              <Check label="Подтверждаю протокол с указанными пропусками" checked={ack} onChange={setAck} />
+            </>
+          )}
+          {!hasScore && !useGoals && <p className="muted">Отметьте все голы или сохраните итоговый счёт вручную.</p>}
+          {match.clock.phase === 'running' && <p className="muted">Остановите часы перед публикацией.</p>}
           <div className="row">
             <button
-              disabled={
-                disabled || busy || match.clock.phase === 'running' || ['cancelled', 'postponed'].includes(match.status)
-              }
-              onClick={() => send({ kind: 'set_status', payload: { status: 'ended' } })}
-            >
-              Завершить матч
-            </button>
-            <button
               className="primary"
-              disabled={disabled || busy || match.status !== 'ended' || match.clock.phase === 'running'}
-              onClick={() => send({ kind: 'confirm', payload: { acknowledge_incomplete: ack } })}
+              disabled={
+                disabled ||
+                busy ||
+                !canPublish ||
+                (!hasScore && !useGoals) ||
+                (match.projection.incomplete_sections.length > 0 && !ack)
+              }
+              onClick={() => publish(true)}
             >
-              Подтвердить протокол
+              {match.status === 'ended' ? 'Сохранить и опубликовать' : 'Завершить и опубликовать'}
             </button>
           </div>
+          <details className="protocol-extras">
+            <summary>Сохранение без публикации</summary>
+            <div className="row">
+              {match.status !== 'ended' && (
+                <button
+                  disabled={disabled || busy || !canPublish}
+                  onClick={() => send({ kind: 'set_status', payload: { status: 'ended' } })}
+                >
+                  Завершить матч
+                </button>
+              )}
+              <button
+                disabled={
+                  disabled ||
+                  busy ||
+                  match.status !== 'ended' ||
+                  !canPublish ||
+                  (!hasScore && !useGoals) ||
+                  (match.projection.incomplete_sections.length > 0 && !ack)
+                }
+                onClick={() => publish(false)}
+              >
+                Подтвердить протокол
+              </button>
+            </div>
+          </details>
         </>
       ) : (
-        <button disabled={disabled || busy} onClick={() => send({ kind: 'reopen', payload: {} })}>
-          Открыть для исправления
-        </button>
+        <div className="row">
+          <button disabled={disabled || busy} onClick={() => send({ kind: 'reopen', payload: {} })}>
+            Открыть для исправления
+          </button>
+          {published && <a href={`/watch/matches/${match.id}`}>Страница матча</a>}
+        </div>
       )}
       <ErrorBox error={error} />
-      {state.data ? (
-        <div className="version-list">
-          {state.data.map((v) => {
-            const score = v.snapshot.projection.effective_score;
-            const other =
-              score.home !== match.projection.effective_score.home ||
-              score.away !== match.projection.effective_score.away;
-            const live = match.published_version_id === v.id;
-            return (
-              <div className="version-row" key={v.id}>
-                <div>
-                  <b>Версия {v.number}</b>
-                  <small className="muted">
-                    {' '}
-                    ·{' '}
-                    {new Date(v.confirmed_at).toLocaleString('ru-RU', {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </small>
-                  <p className="muted">
-                    {[other ? `счёт ${score.home ?? '—'} : ${score.away ?? '—'}` : null, live ? 'на сайте' : null]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
+      {state.data?.length ? (
+        <details className="protocol-extras">
+          <summary>Версии протокола</summary>
+          <div className="version-list">
+            {state.data.map((v) => {
+              const score = v.snapshot.projection.effective_score;
+              const other =
+                score.home !== match.projection.effective_score.home ||
+                score.away !== match.projection.effective_score.away;
+              const live = match.published_version_id === v.id;
+              return (
+                <div className="version-row" key={v.id}>
+                  <div>
+                    <b>Версия {v.number}</b>
+                    <small className="muted">
+                      {' '}
+                      ·{' '}
+                      {new Date(v.confirmed_at).toLocaleString('ru-RU', {
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </small>
+                    <p className="muted">
+                      {[other ? `счёт ${score.home ?? '—'} : ${score.away ?? '—'}` : null, live ? 'на сайте' : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <div className="row">
+                    {live && v.public_id ? (
+                      <a target="_blank" rel="noreferrer" href={`/protocols/${v.public_id}`}>
+                        Публичная версия ↗
+                      </a>
+                    ) : (
+                      <button
+                        disabled={disabled || busy}
+                        onClick={() => send({ kind: 'publish', payload: { version_id: v.id } })}
+                      >
+                        Опубликовать версию {v.number}
+                      </button>
+                    )}
+                    <MoreMenu
+                      label={`Ещё действия с версией ${v.number}`}
+                      items={[
+                        {
+                          label: 'Скачать версию',
+                          onSelect: () => downloadJson(v.snapshot, `протокол-версия-${v.number}.json`),
+                        },
+                        ...(live
+                          ? [
+                              {
+                                label: 'Снять протокол с сайта',
+                                danger: true,
+                                disabled: disabled || busy,
+                                onSelect: () => setWithdraw(true),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
                 </div>
-                <div className="row">
-                  {live && v.public_id ? (
-                    <a target="_blank" rel="noreferrer" href={`/protocols/${v.public_id}`}>
-                      Публичная версия ↗
-                    </a>
-                  ) : (
-                    <button
-                      disabled={disabled || busy}
-                      onClick={() => send({ kind: 'publish', payload: { version_id: v.id } })}
-                    >
-                      Опубликовать версию {v.number}
-                    </button>
-                  )}
-                  <MoreMenu
-                    label={`Ещё действия с версией ${v.number}`}
-                    items={[
-                      {
-                        label: 'Скачать версию',
-                        onSelect: () => downloadJson(v.snapshot, `протокол-версия-${v.number}.json`),
-                      },
-                      ...(live
-                        ? [
-                            {
-                              label: 'Снять протокол с сайта',
-                              danger: true,
-                              disabled: disabled || busy,
-                              onSelect: () => setWithdraw(true),
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </details>
       ) : (
-        <Loading error={state.error} />
+        <ErrorBox error={state.error} />
       )}
       {withdraw && (
         <ConfirmDialog
