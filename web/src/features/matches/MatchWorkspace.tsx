@@ -181,6 +181,7 @@ export function MatchWorkspace({ matchId }: { matchId: string }) {
               selectedRunId={editRun}
               matchId={matchId}
               actorId={session!.id}
+              teams={{ home: m.home.team.name, away: m.away.team.name }}
               onSaved={() => setTick((n) => n + 1)}
             />
             {!editRun && (

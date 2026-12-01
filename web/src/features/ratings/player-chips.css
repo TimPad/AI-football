@@ -1,0 +1,36 @@
+/* Выбор игрока кнопками: игроки в кадре — с рамкой, выбранный — с заливкой. */
+.tag-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.tag-choice legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tag-chips button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.tag-chips button.near {
+  border-color: var(--accent-line);
+}
+.tag-chips button[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+.tag-chips .num {
+  color: var(--muted);
+}

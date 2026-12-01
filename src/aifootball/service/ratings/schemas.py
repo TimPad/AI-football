@@ -393,6 +393,8 @@ class PassPoint(BaseModel):
     side: Literal['home', 'away']
     player_id: UUID | None
     recipient_id: UUID | None
+    # Неточная передача: соперник, забравший мяч (перехват), если указан при проверке.
+    opponent_id: UUID | None = None
     start_xy: list[float]
     end_xy: list[float]
     length_m: float

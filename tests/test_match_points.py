@@ -191,3 +191,27 @@ def test_defence_counts_for_the_chosen_players_and_video_shots_are_apart():
     assert result['missing']['without_player'] == {'shot_block': 1}
     assert result['missing']['cv_shots_without_player'] == 1
     assert result['missing']['actions_without_player'] == 2
+
+
+def test_interception_of_an_inaccurate_pass_merges_with_a_tagged_one():
+    from aifootball.service.ratings.match_points import _pass_interceptions
+
+    rec = lambda side, player, at: {'kind': 'recovery', 'side': side, 'player_id': player, 'at': at, 't': at}
+    actions = [
+        rec('away', None, 10_500),  # отметка «Перехват» без игрока — получает перехватчика передачи
+        rec('away', A1, 40_000),  # с игроком — остаётся, передача не добавляет второй
+        {'kind': 'duel', 'side': 'away', 'player_id': A1, 'success': True, 'at': 70_000, 't': 70_000},
+        rec('away', None, 70_000),  # возврат при отборе — часть отбора, не перехват передачи
+    ]
+    passes = [
+        {'side': 'home', 'success': False, 'opponent_id': 'ag', 'start_ms': 10_000},
+        {'side': 'home', 'success': False, 'opponent_id': 'ag', 'start_ms': 41_000},
+        {'side': 'home', 'success': False, 'opponent_id': 'ag', 'start_ms': 70_500},
+        {'side': 'home', 'success': True, 'opponent_id': 'ag', 'start_ms': 90_000},  # точная — не перехват
+        {'side': 'home', 'success': False, 'opponent_id': None, 'start_ms': 95_000},  # соперник не указан
+    ]
+    _pass_interceptions(actions, passes, 'video')
+    recoveries = [(a['player_id'], a['at']) for a in actions if a['kind'] == 'recovery']
+    assert recoveries == [('ag', 10_500), (A1, 40_000), (None, 70_000), ('ag', 70_500)]
+    result = compute(actions=actions)
+    assert parts(by_player(result)['ag']) == {'interception': (2, 0.2)}

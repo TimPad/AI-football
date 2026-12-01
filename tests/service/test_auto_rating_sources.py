@@ -424,6 +424,37 @@ def test_guest_sees_confirmed_pass_review_before_actions_are_published(admin_cli
     assert after['source']['kind'] == 'cv_auto'
 
 
+def test_opponent_who_took_an_inaccurate_pass_gets_an_interception(admin_client, analytics_match, send_command):
+    """Проверка передач: у неточной передачи указан соперник, забравший мяч, — в рейтинге матча это его перехват."""
+    match, _ = _protocol(admin_client, analytics_match, send_command, publish=True)
+    run, players = _video(admin_client, match, publish=True)
+    overview = admin_client.get(f'/api/v1/matches/{match["id"]}/performance-actions').json()
+    accepted, failed = [a for a in overview['current']['document']['actions'] if a['kind'] == 'pass']
+    doc = {
+        **overview['current']['document'],
+        'actions': [
+            {**accepted, 'review': 'checked'},
+            {**failed, 'review': 'checked', 'recipient_id': players[2], 'opponent_id': players[3]},
+        ],
+    }
+    saved = admin_client.put(
+        f'/api/v1/matches/{match["id"]}/performance-actions',
+        json={
+            'request_id': str(uuid4()),
+            'expected_revision': overview['revision'],
+            'expected_match_revision': overview['match_revision'],
+            'status': 'confirmed',
+            'document': doc,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    stats = admin_client.get(f'/api/v1/public/matches/{match["id"]}/action-stats').json()
+    assert [p['opponent_id'] for p in stats['passes']] == [None, players[3]]
+    rating = admin_client.get(f'/api/v1/public/matches/{match["id"]}/match-rating').json()
+    items = {i['player_id']: i for i in rating['items']}
+    assert {p['key']: p['count'] for p in items[players[3]]['parts']}.get('interception') == 1
+
+
 def test_protocol_published_after_the_video_rebuilds_rating_sources(admin_client, analytics_match, send_command):
     # Как ВШЭ Ю — «Мархур»: видеоанализ подтверждён и опубликован, когда протокола ещё не было.
     run, players = _video(admin_client, analytics_match, publish=True)

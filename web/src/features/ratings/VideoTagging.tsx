@@ -7,7 +7,8 @@ import { Loading, useLoad } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
 import { CommandStatus, useRatingCommand } from './commands';
 import { MomentFrames } from './MomentFrames';
-import { type Person, TagPlayers } from './TagPlayers';
+import type { Person } from './PlayerChips';
+import { TagPlayers } from './TagPlayers';
 import {
   buildDoc,
   matchClock,

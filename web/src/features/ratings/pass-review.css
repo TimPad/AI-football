@@ -52,17 +52,30 @@
   margin: 0;
   font-size: 15px;
 }
-.pass-review-actions,
-.pass-review-people {
+.pass-review-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
 }
-.pass-review-people label {
+/* Кто отдал, кому и кто из соперников забрал мяч — строками кнопок игроков. */
+.pass-review-people {
   display: grid;
-  gap: 4px;
+  gap: 10px;
 }
+.pass-outcome-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.pass-outcome-choice legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.pass-outcome-choice kbd,
 .pass-review-actions kbd {
   margin-left: 6px;
   padding: 0 4px;

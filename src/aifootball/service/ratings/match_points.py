@@ -1,6 +1,7 @@
 """Публичный рейтинг матча по действиям: голы, ассисты и карточки — из опубликованного протокола, удары
 и защита — из подтверждённой разметки (или опубликованной ручной версии действий), передачи — из публичной
-сводки, вратари и время на площадке — из участия, иначе вратарь — по амплуа в каталоге, если он один.
+сводки (неточная передача с указанным соперником — его перехват), вратари и время на площадке — из участия,
+иначе вратарь — по амплуа в каталоге, если он один.
 
 Оценки команды показываются, когда авторы известны у доли goal_authors_min её голов и её игроки размечены
 (есть время на площадке): без авторов рейтинг описывает разметку, а не игроков. Неразмеченный соперник
@@ -28,6 +29,41 @@ from aifootball.service.ratings.team_stats import (
 
 ACTION_KINDS = ('shot', 'duel', 'recovery', 'shot_block', 'save')
 CATEGORIES = (*TAGGED_CATEGORIES, 'passes')
+# Отметка «Перехват» в разметке не дальше этого от неточной передачи — тот же перехват.
+PASS_INTERCEPTION_MS = 2000
+
+
+def _pass_interceptions(actions, passes, clock):
+    """Неточная передача, у которой при проверке указан забравший мяч соперник, — его перехват. Отметка «Перехват»
+    его команды в разметке за ±2 с — тот же перехват: без игрока она получает этого игрока, с игроком остаётся.
+    Возврат в момент отбора — часть отбора, с передачей не сверяется. Время передач и разметки — время записи."""
+    tackles = {(a['side'], a['at']) for a in actions if a['kind'] == 'duel' and a.get('success')}
+    recoveries = [
+        a for a in actions if a['kind'] == 'recovery' and a['at'] is not None and (a['side'], a['at']) not in tackles
+    ]
+    for p in passes:
+        if p.get('success') is not False or not p.get('opponent_id') or p.get('start_ms') is None:
+            continue
+        side = 'away' if p['side'] == 'home' else 'home'
+        same = next(
+            (a for a in recoveries if a['side'] == side and abs(a['at'] - p['start_ms']) <= PASS_INTERCEPTION_MS),
+            None,
+        )
+        if same is not None:
+            same['player_id'] = same['player_id'] or str(p['opponent_id'])
+            continue
+        actions.append(
+            {
+                'kind': 'recovery',
+                'side': side,
+                'player_id': str(p['opponent_id']),
+                'on_target': None,
+                'outcome': None,
+                'success': None,
+                'at': p['start_ms'],
+                't': p['start_ms'] if clock == 'video' else None,
+            }
+        )
 
 
 def _participation(db, match, pub, run_id):
@@ -180,6 +216,7 @@ def _points_for_match(db, match, snapshot, run, stats):
             }
             for shot in _cv_shots(run, 'all', _people(db, run))
         )
+    _pass_interceptions(actions, stats.get('passes') or [], clock)
     presence = {}
     for person in (part.document.get('players') or []) if part else []:
         if person.get('presence') is not None:

@@ -138,6 +138,7 @@ def _pass_points(records, period_of, source):
             'side': r['side'],
             'player_id': r.get('player_id'),
             'recipient_id': r.get('recipient_id'),
+            'opponent_id': r.get('opponent_id'),
             'start_xy': [float(v) for v in r['start_xy']],
             'end_xy': [float(v) for v in r['end_xy']],
             'length_m': _length(r['start_xy'], r['end_xy']),

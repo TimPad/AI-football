@@ -111,56 +111,78 @@ const reviewed = (body: Record<string, unknown>) =>
   Object.fromEntries(
     ((body.document as { actions: Record<string, unknown>[] }).actions ?? []).map((a) => [
       a.id,
-      [a.review, a.decision, a.success, a.recipient_id],
+      [a.review, a.decision, a.success, a.player_id, a.recipient_id, a.opponent_id],
     ]),
   );
+const teams = { home: 'ВШЭ Ю', away: 'Мархур' };
+const group = (area: HTMLElement, name: string) => within(area).getByRole('group', { name });
 
-it('walks through video passes: right, inaccurate, not a pass, and saves a checked version', async () => {
-  render(<PassReview matchId="m1" actorId="a1" />);
+it('walks through video passes: who to whom, inaccurate with the opponent who took the ball, not a pass', async () => {
+  render(<PassReview matchId="m1" actorId="a1" teams={teams} />);
   const area = await screen.findByRole('region', { name: 'Проверка передач' });
   // Передача без поля проверки в автоматической версии — тоже непроверенная.
   expect(within(area).getByRole('status', { name: 'Проверено передач' })).toHaveTextContent('0 / 3');
   expect(title(area)).toHaveTextContent('0:10 · Иванов → Петров · точная · не проверена');
-  fireEvent.click(within(area).getByRole('button', { name: /^Верно/ }));
-  // Следующая — неточная: клавиша T делает её точной, Enter — подтверждает.
+  fireEvent.click(within(area).getByRole('button', { name: /^Готово, дальше/ }));
+  // Вторая неточная, и обработчик перепутал игрока: отдал Петров Иванову, мяч забрал Сидоров.
   expect(title(area)).toHaveTextContent('0:30 · Иванов · неточная · не проверена');
+  expect(within(group(area, 'Исход')).getByRole('button', { name: 'Неточная 2' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  const passer = group(area, 'Отдал · ВШЭ Ю');
+  expect(within(passer).queryByRole('button', { name: /Сидоров/ })).toBeNull();
+  fireEvent.click(within(passer).getByRole('button', { name: 'Петров, №9' }));
+  const target = group(area, 'Кому хотел отдать · ВШЭ Ю');
+  expect(within(target).queryByRole('button', { name: /Петров/ })).toBeNull();
+  fireEvent.click(within(target).getByRole('button', { name: 'Иванов, №7' }));
+  fireEvent.click(within(group(area, 'Мяч забрал · Мархур')).getByRole('button', { name: 'Сидоров, №4' }));
+  expect(title(area)).toHaveTextContent('0:30 · Петров → Иванов · неточная, забрал Сидоров · проверена');
   const grid = area.querySelector('.pass-review-grid')!;
-  fireEvent.keyDown(grid, { key: 't' });
-  fireEvent.change(within(area).getByLabelText('Принял'), { target: { value: H2 } });
   fireEvent.keyDown(grid, { key: 'Enter' });
-  // Третья — не передача (русская раскладка: Ч на месте X).
+  // Третья: клавиша 2 — неточная, Ч (русская раскладка на месте X) — не передача, выбор игроков исчезает.
   expect(title(area)).toHaveTextContent('0:50 · Иванов → Петров · точная');
+  fireEvent.keyDown(grid, { key: '2' });
+  expect(within(area).getByRole('group', { name: 'Мяч забрал · Мархур' })).toBeInTheDocument();
   fireEvent.keyDown(grid, { key: 'ч' });
   expect(within(area).getByRole('status', { name: 'Проверено передач' })).toHaveTextContent('3 / 3');
   expect(within(area).getByRole('note')).toHaveTextContent('Все передачи проверены — сохраните проверку.');
-  // «Сидоров» из другой команды в выборе игрока не предлагается.
   fireEvent.click(within(area).getByRole('button', { name: /^Все · 3/ }));
-  fireEvent.click(within(area).getByRole('button', { name: /0:30/ }));
-  expect(within(within(area).getByLabelText('Отдал')).queryByText(/Сидоров/)).toBeNull();
+  fireEvent.click(within(area).getByRole('button', { name: /0:50/ }));
+  expect(within(area).queryByRole('group', { name: /Отдал/ })).toBeNull();
 
   fireEvent.click(within(area).getByRole('button', { name: 'Сохранить и подтвердить проверку' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].url).toContain('/matches/m1/performance-actions');
   expect(puts[0].body).toMatchObject({ expected_revision: 1, expected_match_revision: 7, status: 'confirmed' });
   expect(reviewed(puts[0].body)).toEqual({
-    p1: ['checked', 'accepted', true, H2],
-    p2: ['checked', 'accepted', true, H2],
-    p3: ['checked', 'rejected', true, H2],
+    p1: ['checked', 'accepted', true, H1, H2, null],
+    p2: ['checked', 'accepted', false, H2, H1, A1],
+    p3: ['checked', 'rejected', false, H1, H2, null],
   });
 });
 
-it('keeps unchecked passes as auto and does not save before any check', async () => {
-  render(<PassReview matchId="m1" actorId="a1" />);
+it('makes an accurate pass inaccurate and back without keeping the opponent', async () => {
+  render(<PassReview matchId="m1" actorId="a1" teams={teams} />);
   const area = await screen.findByRole('region', { name: 'Проверка передач' });
   expect(within(area).getByRole('button', { name: 'Сохранить и подтвердить проверку' })).toBeDisabled();
-  fireEvent.click(within(area).getByRole('button', { name: 'Неточная T' }));
+  fireEvent.click(within(area).getByRole('button', { name: 'Неточная 2' }));
+  // У неточной адресат остаётся («кому хотел отдать»), соперника можно указать.
+  expect(within(group(area, 'Кому хотел отдать · ВШЭ Ю')).getByRole('button', { name: 'Петров, №9' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  fireEvent.click(within(group(area, 'Мяч забрал · Мархур')).getByRole('button', { name: 'Сидоров, №4' }));
+  fireEvent.click(within(area).getByRole('button', { name: 'Точная 1' }));
+  expect(within(area).queryByRole('group', { name: /Мяч забрал/ })).toBeNull();
+  fireEvent.click(within(area).getByRole('button', { name: 'Неточная 2' }));
   fireEvent.click(within(area).getByRole('button', { name: 'Сохранить как черновик версии' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].body.status).toBe('review');
   expect(reviewed(puts[0].body)).toEqual({
-    p1: ['checked', 'accepted', false, null],
-    p2: ['auto', 'accepted', false, null],
-    p3: ['auto', 'accepted', true, H2],
+    p1: ['checked', 'accepted', false, H1, H2, null],
+    p2: ['auto', 'accepted', false, H1, null, null],
+    p3: ['auto', 'accepted', true, H1, H2, null],
   });
 });
 
@@ -174,7 +196,7 @@ it('opens the local recording and jumps to the selected pass', async () => {
   expect(player).toHaveAttribute('src', 'blob:match');
   // За 2 с до передачи на 10 с.
   await waitFor(() => expect(player.currentTime).toBe(8));
-  fireEvent.click(within(area).getByRole('button', { name: /^Верно/ }));
+  fireEvent.click(within(area).getByRole('button', { name: /^Готово, дальше/ }));
   await waitFor(() => expect(player.currentTime).toBe(28));
 });
 
@@ -209,7 +231,7 @@ it('shows the frames of the selected pass and plays the recording from the serve
   const player = within(area).getByLabelText('Запись матча') as HTMLVideoElement;
   expect(player).toHaveAttribute('src', '/api/v1/matches/m1/analysis/runs/run1/source-video');
   expect(await within(area).findByText('Удар по мячу · 0:10,0')).toBeInTheDocument();
-  fireEvent.click(within(area).getByRole('button', { name: /^Верно/ }));
+  fireEvent.click(within(area).getByRole('button', { name: /^Готово, дальше/ }));
   expect(await within(area).findByText('Куда ушёл мяч · 0:10,0')).toBeInTheDocument();
   fireEvent.error(player);
   expect(within(area).getByText(/Запись на сервере недоступна/)).toBeInTheDocument();

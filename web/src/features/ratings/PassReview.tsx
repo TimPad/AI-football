@@ -1,17 +1,28 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
+import type { components } from '../../api/types';
 import { PassMap } from '../../components/pitch/PassMap';
 import { Loading, useLoad } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
 import { CommandStatus, useRatingCommand } from './commands';
 import { MomentFrames } from './MomentFrames';
+import { onScreenAt, type Person, PlayerChoice } from './PlayerChips';
 import type { Action, ActionDoc, Actions, ActionsVersion } from './types';
 import './pass-review.css';
 
 type Review = 'auto' | 'checked';
 type Draft = { revision: number; matchRevision: number; document: ActionDoc };
-type Person = { player_id: string; display_name: string; side: string; shirt_number?: string | number | null };
 type Filter = 'unchecked' | 'all' | 'failure';
+type Side = 'home' | 'away';
+type Outcome = 'accurate' | 'inaccurate' | 'none';
+type Moments = components['schemas']['RunMoments'];
+const OUTCOMES: [Outcome, string, string][] = [
+  ['accurate', 'Точная', '1'],
+  ['inaccurate', 'Неточная', '2'],
+  ['none', 'Не передача', 'X'],
+];
+const outcomeOf = (a: Action): Outcome | null =>
+  a.decision === 'rejected' ? 'none' : a.success === true ? 'accurate' : a.success === false ? 'inaccurate' : null;
 
 function validDraft(v: unknown): v is Draft {
   const d = v as Draft;
@@ -40,18 +51,22 @@ const outcomeText = (a: Action) =>
 const statusText = (a: Action) =>
   a.review === 'auto' ? 'не проверена' : a.decision === 'rejected' ? 'не передача' : 'проверена';
 
-// Проверка передач из видео: каждая передача — «верно», «неточная/точная», другой игрок или «не передача».
+// Проверка передач из видео: исход (точная, неточная, не передача), кто отдал и кому; у неточной — кому хотел отдать
+// и кто из соперников забрал мяч (это его перехват в рейтинге матча).
 // Кадры передачи и запись матча берутся с сервера (запись, которую обрабатывали); без неё запись можно открыть
 // с компьютера — файл никуда не уходит, время передач из видео — время этого файла.
 export function PassReview({
   matchId,
   actorId,
   selectedRunId,
+  teams,
   onSaved,
 }: {
   matchId: string;
   actorId: string;
   selectedRunId?: string;
+  /** Названия команд для подписей выбора игрока. */
+  teams?: Record<Side, string>;
   onSaved?: () => void;
 }) {
   const suffix = selectedRunId ? `?run_id=${encodeURIComponent(selectedRunId)}` : '';
@@ -66,6 +81,7 @@ export function PassReview({
       value={state.data}
       selectedRunId={selectedRunId}
       actorId={actorId}
+      teams={teams ?? { home: 'Хозяева', away: 'Гости' }}
       onSaved={() => {
         state.reload();
         onSaved?.();
@@ -78,11 +94,13 @@ function PassReviewForm({
   value,
   actorId,
   selectedRunId,
+  teams,
   onSaved,
 }: {
   value: Actions;
   actorId: string;
   selectedRunId?: string;
+  teams: Record<Side, string>;
   onSaved: () => void;
 }) {
   const current = value.current!;
@@ -128,7 +146,18 @@ function PassReviewForm({
   );
   const pass = passes.find((a) => a.id === selected) ?? null;
   const side = pass?.side ?? null;
+  const rival: Side = side === 'home' ? 'away' : 'home';
   const mates = lineup.filter((p) => p.side === side);
+  const rivals = lineup.filter((p) => p.side === rival);
+  const runId = doc.clock_basis === 'video' ? doc.source_analysis_run_id : null;
+  const runPath = runId ? `/matches/${value.match_id}/analysis/runs/${runId}` : null;
+  // Кто когда в кадре — по разметке видео: такие игроки идут первыми. Без закладок выбор просто по номерам.
+  const moments = useLoad(
+    async () => (runPath ? api<Moments>(`${runPath}/moments`).catch(() => undefined) : undefined),
+    runPath ?? '',
+  );
+  const onScreen = new Map((moments.data?.on_screen ?? []).map((p) => [p.player_id, p.intervals]));
+  const near = (ms: number | null | undefined) => (ms == null ? new Set<string>() : onScreenAt(onScreen, ms));
 
   function change(id: string, patch: Partial<Action>) {
     draft.change({
@@ -151,34 +180,40 @@ function PassReviewForm({
     const target = passes[at + delta];
     if (target) setSelected(target.id);
   }
+  // «Готово»: передача проверена в том виде, как сейчас на карточке, — к следующей непроверенной.
   const accept = () => {
     if (!pass) return;
-    change(pass.id, { decision: 'accepted' });
+    change(pass.id, pass.decision === 'rejected' ? {} : { decision: 'accepted' });
     next();
   };
-  const reject = () => {
+  // Исход: у точной соперник не нужен; «не передача» убирает её из статистики и сразу ведёт дальше.
+  const setOutcome = (outcome: Outcome) => {
     if (!pass) return;
-    change(pass.id, { decision: 'rejected' });
-    next();
+    if (outcome === 'none') {
+      change(pass.id, { decision: 'rejected' });
+      next();
+    } else if (outcome === 'accurate')
+      change(pass.id, { decision: 'accepted', success: true, outcome: 'success', opponent_id: null });
+    else change(pass.id, { decision: 'accepted', success: false, outcome: 'failure' });
   };
-  const toggle = () => {
-    if (!pass) return;
-    const ok = pass.success !== true;
+  const toggle = () => pass && setOutcome(pass.success === true ? 'inaccurate' : 'accurate');
+  const setPasser = (id: string | null) =>
+    pass &&
     change(pass.id, {
       decision: 'accepted',
-      success: ok,
-      outcome: ok ? 'success' : 'failure',
-      recipient_id: ok ? pass.recipient_id : null,
+      player_id: id,
+      recipient_id: pass.recipient_id === id ? null : pass.recipient_id,
     });
-  };
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     const tag = (e.target as HTMLElement).tagName;
     if (locked || ['INPUT', 'SELECT', 'TEXTAREA', 'VIDEO', 'BUTTON'].includes(tag)) return;
     const key = e.key.toLowerCase();
     const actions: Record<string, () => void> = {
       enter: accept,
-      x: reject,
-      ч: reject,
+      '1': () => setOutcome('accurate'),
+      '2': () => setOutcome('inaccurate'),
+      x: () => setOutcome('none'),
+      ч: () => setOutcome('none'),
       t: toggle,
       е: toggle,
       arrowright: () => step(1),
@@ -202,8 +237,7 @@ function PassReviewForm({
     );
   }
   const pitch = value.pitch as { length_m: number; width_m: number } | null;
-  const runId = video ? doc.source_analysis_run_id : null;
-  const runPath = runId ? `/matches/${value.match_id}/analysis/runs/${runId}` : null;
+  const shownOutcome = pass ? outcomeOf(pass) : null;
   return (
     <section className="surface pass-review" aria-label="Проверка передач">
       <div className="panel-head">
@@ -254,7 +288,8 @@ function PassReviewForm({
               <p className="pass-review-title">
                 <i className={`side-dot ${side}`} aria-hidden="true" />{' '}
                 <b className="num">{clock(pass.start_ms, video)}</b> · {name(pass.player_id) ?? 'игрок не определён'}
-                {pass.recipient_id ? ` → ${name(pass.recipient_id)}` : ''} · {outcomeText(pass)} ·{' '}
+                {pass.recipient_id ? ` → ${name(pass.recipient_id)}` : ''} · {outcomeText(pass)}
+                {pass.success === false && pass.opponent_id ? `, забрал ${name(pass.opponent_id)}` : ''} ·{' '}
                 <span className={`pass-status ${pass.review === 'auto' ? 'open' : pass.decision}`}>
                   {statusText(pass)}
                 </span>
@@ -266,15 +301,59 @@ function PassReviewForm({
                   empty="Кадров нет: запись не найдена на сервере или передача добавлена вручную."
                 />
               )}
+              <fieldset className="pass-outcome-choice">
+                <legend>Исход</legend>
+                <div className="segmented">
+                  {OUTCOMES.map(([outcome, label, key]) => (
+                    <button
+                      key={outcome}
+                      type="button"
+                      disabled={locked}
+                      aria-pressed={shownOutcome === outcome}
+                      className={shownOutcome === outcome ? 'active' : ''}
+                      onClick={() => setOutcome(outcome)}
+                    >
+                      {label} <kbd>{key}</kbd>
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              {pass.decision !== 'rejected' && (
+                <div className="pass-review-people">
+                  <PlayerChoice
+                    label={`Отдал · ${teams[(side ?? 'home') as Side]}`}
+                    players={mates}
+                    value={pass.player_id ?? null}
+                    near={near(pass.start_ms)}
+                    emptyLabel="Не определён"
+                    locked={locked}
+                    onChange={setPasser}
+                  />
+                  <PlayerChoice
+                    label={`${pass.success === false ? 'Кому хотел отдать' : 'Принял'} · ${teams[(side ?? 'home') as Side]}`}
+                    players={mates.filter((p) => p.player_id !== pass.player_id)}
+                    value={pass.recipient_id ?? null}
+                    near={near(pass.end_ms ?? pass.start_ms)}
+                    emptyLabel="Не определён"
+                    locked={locked}
+                    onChange={(id) => change(pass.id, { decision: 'accepted', recipient_id: id })}
+                  />
+                  {pass.success === false && (
+                    <PlayerChoice
+                      label={`Мяч забрал · ${teams[rival]}`}
+                      players={rivals}
+                      value={pass.opponent_id ?? null}
+                      near={near(pass.end_ms ?? pass.start_ms)}
+                      emptyLabel="Никто: аут или мимо"
+                      locked={locked}
+                      onChange={(id) => change(pass.id, { decision: 'accepted', opponent_id: id })}
+                    />
+                  )}
+                </div>
+              )}
               <div className="pass-review-actions">
                 <button type="button" className="primary" disabled={locked} onClick={accept}>
-                  Верно <kbd>Enter</kbd>
-                </button>
-                <button type="button" disabled={locked} onClick={toggle}>
-                  {pass.success === true ? 'Неточная' : 'Точная'} <kbd>T</kbd>
-                </button>
-                <button type="button" disabled={locked} onClick={reject}>
-                  Не передача <kbd>X</kbd>
+                  Готово, дальше <kbd>Enter</kbd>
                 </button>
                 <button type="button" disabled={locked} onClick={() => step(-1)} aria-label="Предыдущая передача">
                   ←
@@ -282,44 +361,6 @@ function PassReviewForm({
                 <button type="button" disabled={locked} onClick={() => step(1)} aria-label="Следующая передача">
                   →
                 </button>
-              </div>
-              <div className="pass-review-people">
-                <label>
-                  <span className="muted small">Отдал</span>
-                  <select
-                    disabled={locked}
-                    value={pass.player_id ?? ''}
-                    onChange={(e) => change(pass.id, { decision: 'accepted', player_id: e.target.value || null })}
-                  >
-                    <option value="">Игрок не определён</option>
-                    {mates.map((p) => (
-                      <option key={p.player_id} value={p.player_id}>
-                        {p.shirt_number ? `${p.shirt_number} · ` : ''}
-                        {p.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {pass.success === true && (
-                  <label>
-                    <span className="muted small">Принял</span>
-                    <select
-                      disabled={locked}
-                      value={pass.recipient_id ?? ''}
-                      onChange={(e) => change(pass.id, { decision: 'accepted', recipient_id: e.target.value || null })}
-                    >
-                      <option value="">Игрок не определён</option>
-                      {mates
-                        .filter((p) => p.player_id !== pass.player_id)
-                        .map((p) => (
-                          <option key={p.player_id} value={p.player_id}>
-                            {p.shirt_number ? `${p.shirt_number} · ` : ''}
-                            {p.display_name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                )}
               </div>
               {pitch && pass.start_xy && pass.end_xy && (
                 <PassMap
@@ -347,7 +388,9 @@ function PassReviewForm({
                 />
               )}
               <p className="muted small">
-                Клавиши: Enter — верно, T — сменить исход, X — не передача, ← → — соседние передачи.
+                Если обработчик ошибся, выберите, кто отдал и кому, и исход; у неточной — кто из соперников забрал мяч:
+                это его перехват в рейтинге матча. Клавиши: 1 — точная, 2 — неточная, X — не передача, Enter — готово и
+                к следующей, ← → — соседние передачи.
               </p>
             </div>
           ) : (
@@ -381,6 +424,7 @@ function PassReviewForm({
                   <span className="num">{clock(a.start_ms, video)}</span> <i className={`side-dot ${a.side}`} />{' '}
                   {name(a.player_id) ?? 'игрок?'}
                   {a.recipient_id ? ` → ${name(a.recipient_id)}` : ''}
+                  {a.success === false && a.opponent_id ? ` · забрал ${name(a.opponent_id)}` : ''}
                 </button>
                 <span className={`pass-outcome ${a.success === false ? 'failure' : ''}`}>{outcomeText(a)}</span>
                 <span className={`pass-status ${a.review === 'auto' ? 'open' : a.decision}`}>{statusText(a)}</span>

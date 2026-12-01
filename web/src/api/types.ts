@@ -6433,6 +6433,8 @@ export interface components {
             player_id: string | null;
             /** Recipient Id */
             recipient_id: string | null;
+            /** Opponent Id */
+            opponent_id?: string | null;
             /** Start Xy */
             start_xy: number[];
             /** End Xy */
