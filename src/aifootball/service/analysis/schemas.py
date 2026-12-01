@@ -287,6 +287,11 @@ class MomentShot(MomentAction):
     on_target: bool | None
 
 
+class MomentPresence(BaseModel):
+    player_id: UUID
+    intervals: list[list[float]]
+
+
 class RunMoments(BaseModel):
     """Закладки разметки ударов и защиты по видео: время — секунды записи."""
 
@@ -299,6 +304,7 @@ class RunMoments(BaseModel):
     replays: list[list[float]]
     shots: list[MomentShot]
     interceptions: list[MomentAction]
+    on_screen: list[MomentPresence] = []
 
 
 class ScoreboardGoal(BaseModel):

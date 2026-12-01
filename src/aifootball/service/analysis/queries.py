@@ -266,9 +266,42 @@ def get_public_analysis(db, match_id, attachment_root=None):
     }
 
 
-def run_moments(run):
+# Отрезки одного игрока с паузой меньше этой (с) — одно появление в кадре.
+ON_SCREEN_GAP_S = 0.5
+
+
+def _on_screen(db, run):
+    """Когда размеченный игрок в кадре: объединённые отрезки его фрагментов (секунды записи). Подсказка разметке
+    ударов и защиты — кто мог сделать отметку; на трансляции в кадре обычно 2–4 игрока команды из 12."""
+    assigned = {
+        a.track_id: str(a.player_id)
+        for a in db.scalars(
+            select(AnalysisAssignment).where(
+                AnalysisAssignment.run_id == run.id, AnalysisAssignment.player_id.is_not(None)
+            )
+        )
+    }
+    spans = {}
+    for track in (run.tracks or {}).get('tracks', []):
+        player = assigned.get(track['track_id'])
+        if player is not None:
+            spans.setdefault(player, []).extend(track['intervals'])
+    out = []
+    for player, intervals in spans.items():
+        merged = []
+        for a, b in sorted(intervals):
+            if merged and a - merged[-1][1] < ON_SCREEN_GAP_S:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        out.append({'player_id': player, 'intervals': [[round(a, 2), round(b, 2)] for a, b in merged]})
+    return sorted(out, key=lambda p: p['player_id'])
+
+
+def run_moments(db, run):
     """Закладки разметки по видео: таймы основного периода, голы с табло трансляции (плашка слева/справа),
-    повторы трансляции и удары-кандидаты обработчика (подсказки: находится треть ударов, верны две трети)."""
+    повторы трансляции и удары-кандидаты обработчика (подсказки: находится треть ударов, верны две трети),
+    и кто из размеченных игроков когда в кадре."""
     periods = {p['key']: p for p in run.report['periods']}
     primary = periods.get(run.manifest['primary_period_key']) or run.report['periods'][0]
     board = run.report.get('scoreboard') or {}
@@ -291,4 +324,5 @@ def run_moments(run):
             for e in events.get('interceptions', [])
             if e['team'] in run.side_map
         ],
+        'on_screen': _on_screen(db, run),
     }

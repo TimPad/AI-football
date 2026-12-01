@@ -76,7 +76,8 @@ DERIVED_PARTS = {'goal_conceded', 'team_goal', 'team_conceded'}  # не гово
 def match_points(*, lineup, goals, cards, actions, passes, goalkeepers, presence, partial, policy):
     """lineup: [{player_id, side, display_name}]; goals: [{id, side (команда автора), player_id, assist_id,
     own_goal, t}]; cards: [{player_id, card}]; actions: размеченные действия [{kind, side, player_id, t,
-    on_target, outcome, success, at — время записи для сверки отбора и возврата}] без голов (голы — из протокола); passes: {player_id: число передач};
+    on_target, outcome, success, at — время записи для сверки отбора и возврата, source: 'cv' — удар найден видео}]
+    без голов (голы — из протокола); passes: {player_id: число передач};
     goalkeepers: {side: [{player_id, intervals | None}]}; presence: {player_id: интервалы на площадке};
     partial: категории с неполной разметкой."""
     points = policy['points']
@@ -86,6 +87,9 @@ def match_points(*, lineup, goals, cards, actions, passes, goalkeepers, presence
         'goals_total': len(goals),
         'goals_without_author': 0,
         'actions_without_player': 0,
+        # Без игрока — по строкам расшифровки (разметку можно дополнить) и удары, найденные видео без игрока.
+        'without_player': {},
+        'cv_shots_without_player': 0,
         'goalkeeper_unknown': [s for s in SIDES if not goalkeepers.get(s)],
         'without_on_court': 0,
         'partial_categories': sorted(partial),
@@ -151,6 +155,10 @@ def match_points(*, lineup, goals, cards, actions, passes, goalkeepers, presence
             pid = _keeper(goalkeepers, a['side'], a['t'])
         if not add(pid, key):
             missing['actions_without_player'] += 1
+            if a.get('source') == 'cv':
+                missing['cv_shots_without_player'] += 1
+            else:
+                missing['without_player'][key] = missing['without_player'].get(key, 0) + 1
 
     for pid, n in passes.items():
         if n:

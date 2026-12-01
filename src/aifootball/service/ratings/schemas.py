@@ -492,6 +492,9 @@ class MatchPointsMissing(BaseModel):
     goals_total: int
     goals_without_author: int
     actions_without_player: int
+    # Отметки разметки без игрока по строкам расшифровки (tackle, interception, shot_block, shot_on_target, save).
+    without_player: dict[str, int] = {}
+    cv_shots_without_player: int = 0
     goalkeeper_unknown: list[Literal['home', 'away']]
     without_on_court: int
     partial_categories: list[str]

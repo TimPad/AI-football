@@ -86,6 +86,34 @@ function unratedTeamNotes(view: MatchPoints, teamName: (side: 'home' | 'away') =
     });
 }
 
+const WITHOUT_PLAYER: Record<string, string> = {
+  tackle: 'отборы',
+  interception: 'перехваты',
+  shot_block: 'блоки',
+  shot_on_target: 'удары в створ',
+  save: 'сейвы',
+};
+
+// Действия без игрока: по видам, чтобы было видно, что дополнить в разметке; удары, найденные видео, — отдельно.
+function unattributedNotes(m: MatchPoints['missing']): string[] {
+  const order = Object.keys(WITHOUT_PLAYER);
+  const rank = (k: string) => (order.includes(k) ? order.indexOf(k) : order.length);
+  const kinds = Object.entries(m.without_player ?? {})
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => rank(a) - rank(b));
+  const video = m.cv_shots_without_player ?? 0;
+  // Ответ сервера без разбивки (старая версия) — одной строкой.
+  if (!kinds.length && !video && m.actions_without_player)
+    return [`У ${m.actions_without_player} отметок разметки не выбран игрок — они в рейтинг не вошли.`];
+  const notes: string[] = [];
+  if (kinds.length)
+    notes.push(
+      `Не вошли в оценки — не выбран игрок: ${kinds.map(([k, n]) => `${WITHOUT_PLAYER[k] ?? k} ${n}`).join(', ')}. Игрока выбирают у отметки в разметке ударов и защиты.`,
+    );
+  if (video) notes.push(`Удары, найденные видео без игрока (${video}), в оценки не входят.`);
+  return notes;
+}
+
 // Чего не хватает: авторы голов, игроки у отметок разметки, вратари, время на площадке, полнота разметки.
 export function missingNotes(view: MatchPoints, teamName: (side: 'home' | 'away') => string): string[] {
   const m = view.missing;
@@ -94,8 +122,7 @@ export function missingNotes(view: MatchPoints, teamName: (side: 'home' | 'away'
   if (readiness) notes.push(readiness);
   else if (m.goals_without_author) notes.push(`Без автора голов: ${m.goals_without_author} из ${m.goals_total}.`);
   notes.push(...unratedTeamNotes(view, teamName));
-  if (m.actions_without_player)
-    notes.push(`У ${m.actions_without_player} отметок разметки не выбран игрок — они в рейтинг не вошли.`);
+  notes.push(...unattributedNotes(m));
   if (m.goalkeeper_unknown.length)
     notes.push(
       `Не указан вратарь: ${m.goalkeeper_unknown.map(teamName).join(', ')}. Сейвы и пропущенные голы без вратаря не учтены.`,

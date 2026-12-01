@@ -52,10 +52,15 @@ def _run(client, match, publish=True):
 
 
 def test_moments_give_halves_board_goals_replays_and_shot_candidates(admin_client, analytics_match):
-    run, _, _ = _run(admin_client, analytics_match, publish=False)
+    run, home, away = _run(admin_client, analytics_match, publish=False)
     moments = admin_client.get(f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}/moments')
     assert moments.status_code == 200, moments.text
-    assert moments.json() == {
+    body = moments.json()
+    # Кто в кадре: размеченные игроки и отрезки их фрагментов — подсказка, кто сделал отметку.
+    tracks = {t['track_id']: t['intervals'] for t in run['tracks']}
+    on_screen = {p['player_id']: p['intervals'] for p in body.pop('on_screen')}
+    assert on_screen == {home[0]: tracks[1], away[0]: tracks[3]}
+    assert body == {
         'run_id': run['id'],
         'video_s': 240.0,
         'halves': [[0.0, 240.0]],
@@ -68,8 +73,9 @@ def test_moments_give_halves_board_goals_replays_and_shot_candidates(admin_clien
     }
 
 
-def _tags(home, away, goal_id=None):
-    """В створ (с сейвом гостя), мимо, заблокирован (блок гостя), отбор гостя (с проигранным единоборством хозяев)."""
+def _tags(home, away, goal_id=None, blocker=None, keeper=None):
+    """В створ (с сейвом гостя), мимо, заблокирован (блок гостя), отбор гостя (с проигранным единоборством хозяев).
+    blocker и keeper — игроки гостей у блока и сейва, как их выбирает разметка."""
     on, off, blocked = (str(uuid4()) for _ in range(3))
     at = lambda s: {'start_ms': s * 1000, 'end_ms': s * 1000}
     actions = [
@@ -83,10 +89,19 @@ def _tags(home, away, goal_id=None):
             'start_xy': [30.0, 10.0],
             **at(40),
         },
-        {'id': str(uuid4()), 'kind': 'save', 'side': 'away', 'outcome': 'success', 'success': True, **at(40)},
+        {
+            'id': str(uuid4()),
+            'kind': 'save',
+            'side': 'away',
+            'player_id': keeper,
+            'shot_id': on,
+            'outcome': 'success',
+            'success': True,
+            **at(40),
+        },
         {'id': off, 'kind': 'shot', 'side': 'home', 'on_target': False, 'outcome': 'off_target', **at(100)},
-        {'id': blocked, 'kind': 'shot', 'side': 'home', 'outcome': 'failure', **at(150)},
-        {'id': str(uuid4()), 'kind': 'shot_block', 'side': 'away', 'shot_id': blocked, **at(150)},
+        {'id': blocked, 'kind': 'shot', 'side': 'home', 'opponent_id': blocker, 'outcome': 'failure', **at(150)},
+        {'id': str(uuid4()), 'kind': 'shot_block', 'side': 'away', 'player_id': blocker, 'shot_id': blocked, **at(150)},
         {'id': str(uuid4()), 'kind': 'duel', 'side': 'away', 'success': True, 'outcome': 'success', **at(200)},
         {'id': str(uuid4()), 'kind': 'duel', 'side': 'home', 'success': False, 'outcome': 'failure', **at(200)},
         {'id': str(uuid4()), 'kind': 'recovery', 'side': 'away', **at(200)},

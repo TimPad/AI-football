@@ -82,6 +82,24 @@ describe('match rating texts', () => {
     });
     expect(missingNotes(done, team)).toEqual([]);
   });
+  it('names the kinds of actions left without a player and video shots apart', () => {
+    const notes = missingNotes(
+      view({
+        missing: {
+          ...missing,
+          actions_without_player: 78,
+          without_player: { tackle: 25, interception: 18, shot_block: 12, save: 0 },
+          cv_shots_without_player: 23,
+        },
+      }),
+      team,
+    );
+    expect(notes).toContain(
+      'Не вошли в оценки — не выбран игрок: отборы 25, перехваты 18, блоки 12. Игрока выбирают у отметки в разметке ударов и защиты.',
+    );
+    expect(notes).toContain('Удары, найденные видео без игрока (23), в оценки не входят.');
+    expect(notes.some((n) => n.startsWith('У 78'))).toBe(false);
+  });
   it('rounds the required number of registered goal authors up', () => {
     expect(missingNotes(view({ missing: { ...missing, goals_total: 9, goals_without_author: 3 } }), team)[0]).toBe(
       'Для рейтинга матча нужны авторы минимум 8 из 9 голов. Сейчас указаны у 6 из 9.',

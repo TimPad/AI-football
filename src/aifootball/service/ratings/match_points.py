@@ -174,6 +174,7 @@ def _points_for_match(db, match, snapshot, run, stats):
             {
                 **shot,
                 'kind': 'shot',
+                'source': 'cv',
                 'at': shot['start_ms'],
                 't': shot['start_ms'] if clock == 'video' else None,
             }

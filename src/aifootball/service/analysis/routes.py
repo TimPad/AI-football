@@ -199,7 +199,7 @@ def detail(mid: UUID, rid: UUID, request: Request, db: Session = Depends(get_ses
     '/matches/{mid}/analysis/runs/{rid}/moments', response_model=RunMoments, dependencies=[Depends(require_admin)]
 )
 def moments(mid: UUID, rid: UUID, db: Session = Depends(get_session)):
-    return run_moments(scoped_run(db, mid, rid))
+    return run_moments(db, scoped_run(db, mid, rid))
 
 
 @router.get('/matches/{mid}/analysis/runs/{rid}/thumbs/{tid}', dependencies=[Depends(require_admin)])

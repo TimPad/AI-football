@@ -77,6 +77,11 @@ const moments = {
   board_goals: [{ t_s: 159, plate: 'left' }],
   replays: [[416, 427]],
   shots: [{ t_s: 397, side: 'home', on_target: true }],
+  // Иванов в кадре на ударе (393 с), Сидоров — нет.
+  on_screen: [
+    { player_id: H1, intervals: [[380, 395]] },
+    { player_id: A1, intervals: [[500, 520]] },
+  ],
 };
 const match = {
   id: 'm1',
@@ -153,15 +158,35 @@ it('tags shots and defence by keys at the current moment and saves a version wit
   const text = (li: HTMLElement) => li.querySelector('.link-button')!.textContent!.replace(/\s+/g, ' ');
   expect(within(items).getAllByRole('listitem').map(text)).toEqual(["6' Удар в створ", "10' Отбор"]);
   expect(within(marks).getAllByRole('listitem')[1]).toHaveTextContent('отмечено');
-  fireEvent.change(within(items).getAllByLabelText('Игрок')[0], { target: { value: H1 } });
-  // Гостей в выборе игрока хозяев нет.
-  expect(within(within(items).getAllByLabelText('Игрок')[0]).queryByText(/Сидоров/)).toBeNull();
+  // Отбор гостей без игрока — в оценки не войдёт: сводка предлагает перейти к нему.
+  expect(within(area).getByText(/Без игрока 2 из 2/)).toBeInTheDocument();
+  fireEvent.click(within(items).getByRole('button', { name: /^6' Удар в створ/ }));
+  const panel = within(area).getByRole('region', { name: 'Кто сделал отметку' });
+  const shooter = within(panel).getByRole('group', { name: 'Бил · РЕХАБ' });
+  // Игрок в кадре в момент удара подсвечен; гостей среди бивших хозяев нет.
+  expect(within(shooter).queryByRole('button', { name: /Сидоров/ })).toBeNull();
+  fireEvent.click(within(shooter).getByRole('button', { name: 'Иванов, №7, в кадре' }));
+  const keeper = within(panel).getByRole('group', { name: 'Отбил вратарь · ВШЭ Ю' });
+  expect(within(keeper).getByRole('button', { name: 'Вратарь на площадке' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(within(keeper).getByRole('button', { name: 'Сидоров, №4' }));
+  expect(within(items).getAllByRole('listitem')[0]).toHaveTextContent('Иванов · вратарь Сидоров');
+  expect(within(area).getByText(/Без игрока 1 из 2/)).toBeInTheDocument();
+  fireEvent.click(within(area).getByRole('button', { name: 'Следующая без игрока' }));
+  expect(within(panel).getByRole('group', { name: 'Отобрал · ВШЭ Ю' })).toBeInTheDocument();
   fireEvent.click(within(area).getByLabelText(/Весь матч просмотрен/));
   fireEvent.click(within(area).getByRole('button', { name: 'Сохранить разметку' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].body).toMatchObject({ expected_revision: 3, expected_match_revision: 7, status: 'confirmed' });
   const doc = puts[0].body.document as {
-    actions: { kind: string; side: string; start_ms: number; player_id: string | null }[];
+    actions: {
+      id: string;
+      kind: string;
+      side: string;
+      start_ms: number;
+      player_id: string | null;
+      opponent_id: string | null;
+      shot_id: string | null;
+    }[];
     completeness: Record<string, { status: string }[]>;
   };
   expect(doc.actions.map((a) => [a.kind, a.side, a.start_ms])).toEqual([
@@ -173,6 +198,12 @@ it('tags shots and defence by keys at the current moment and saves a version wit
     ['recovery', 'away', 600000],
   ]);
   expect(doc.actions[1].player_id).toBe(H1);
+  // Сейв — выбранному вратарю, со связью с ударом.
+  expect([doc.actions[1].opponent_id, doc.actions[2].player_id, doc.actions[2].shot_id]).toEqual([
+    A1,
+    A1,
+    doc.actions[1].id,
+  ]);
   expect(doc.completeness.shots[0].status).toBe('complete');
 });
 

@@ -4,6 +4,7 @@ import {
   buildDoc,
   LINKED_NOTE,
   matchClock,
+  missingRole,
   protocolGoals,
   TAG_NOTE,
   type Tag,
@@ -27,6 +28,7 @@ const tag = (id: string, kind: Tag['kind'], side: Tag['side'], ms: number, extra
   side,
   ms,
   playerId: null,
+  opponentId: null,
   xy: null,
   ...extra,
 });
@@ -66,6 +68,25 @@ describe('video tagging', () => {
     // Сохранённую разметку можно открыть снова: отметки восстанавливаются, связанные действия — нет.
     expect(tagsFromDoc(doc)).toEqual(tags);
     expect(doc.actions!.filter((a) => a.notes === LINKED_NOTE)).toHaveLength(4);
+  });
+
+  it('gives the block to the chosen opponent and the save to the chosen goalkeeper', () => {
+    const tags = [
+      tag('s', 'on_target', 'home', 60_000, { playerId: 'h7', opponentId: 'a1' }),
+      tag('b', 'blocked', 'home', 90_000, { playerId: 'h9', opponentId: 'a4' }),
+      tag('k', 'on_target', 'home', 95_000),
+    ];
+    const { doc } = buildDoc(base, tags, [], false, newId);
+    const linked = (kind: string, shot: string) => doc.actions!.find((a) => a.kind === kind && a.shot_id === shot)!;
+    expect([linked('save', 's').player_id, linked('shot_block', 'b').player_id]).toEqual(['a1', 'a4']);
+    expect(doc.actions!.find((a) => a.id === 'b')!.opponent_id).toBe('a4');
+    // Вратарь не выбран — сейв без игрока: рейтинг отдаст его вратарю на площадке.
+    expect(linked('save', 'k').player_id).toBeNull();
+    expect(tagsFromDoc(doc)).toEqual(tags);
+    expect(tags.map(missingRole)).toEqual([null, null, 'Бил']);
+    expect(missingRole(tag('t', 'tackle', 'home', 1))).toBe('Отобрал');
+    expect(missingRole(tag('x', 'blocked', 'home', 1, { playerId: 'h1' }))).toBe('Заблокировал');
+    expect(missingRole(tag('y', 'on_target', 'home', 1))).toBe('Бил');
   });
 
   it('replaces its own earlier actions and links goals to protocol goals by order', () => {

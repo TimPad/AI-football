@@ -5643,6 +5643,18 @@ export interface components {
             goals_without_author: number;
             /** Actions Without Player */
             actions_without_player: number;
+            /**
+             * Without Player
+             * @default {}
+             */
+            without_player?: {
+                [key: string]: number;
+            };
+            /**
+             * Cv Shots Without Player
+             * @default 0
+             */
+            cv_shots_without_player?: number;
             /** Goalkeeper Unknown */
             goalkeeper_unknown: ("home" | "away")[];
             /** Without On Court */
@@ -5903,6 +5915,16 @@ export interface components {
              * @enum {string}
              */
             plate: "left" | "right";
+        };
+        /** MomentPresence */
+        MomentPresence: {
+            /**
+             * Player Id
+             * Format: uuid
+             */
+            player_id: string;
+            /** Intervals */
+            intervals: number[][];
         };
         /** MomentShot */
         MomentShot: {
@@ -8600,6 +8622,11 @@ export interface components {
             shots: components["schemas"]["MomentShot"][];
             /** Interceptions */
             interceptions: components["schemas"]["MomentAction"][];
+            /**
+             * On Screen
+             * @default []
+             */
+            on_screen?: components["schemas"]["MomentPresence"][];
         };
         /** RunSummary */
         RunSummary: {

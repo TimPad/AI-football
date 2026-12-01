@@ -1,12 +1,23 @@
 import type { Action, ActionDoc } from './types';
 
 // Разметка ударов и защиты по видео: отметка — момент записи, сторона и вид; из неё собираются действия версии.
-// Удар в створ без гола — сейв соперника, заблокированный — блок соперника, отбор — выигранное единоборство,
+// Удар в створ без гола — сейв соперника (вратарю, если выбран), заблокированный — блок выбранного соперника,
+// отбор — выигранное единоборство,
 // проигранное у соперника и возврат мяча, перехват — возврат мяча. Гол — официальный факт протокола: в разметке
 // он «связь с официальным голом» и, если гол есть в протоколе, связывается с ним по порядку у своей стороны.
 export type Side = 'home' | 'away';
 export type TagKind = 'on_target' | 'off_target' | 'blocked' | 'goal' | 'tackle' | 'interception';
-export type Tag = { id: string; kind: TagKind; side: Side; ms: number; playerId: string | null; xy: number[] | null };
+// playerId — кто сделал отметку (своя команда); opponentId — соперник у удара: кто заблокировал или вратарь, который
+// отбил (пусто — вратарь на площадке по участию).
+export type Tag = {
+  id: string;
+  kind: TagKind;
+  side: Side;
+  ms: number;
+  playerId: string | null;
+  opponentId: string | null;
+  xy: number[] | null;
+};
 export type Link = NonNullable<ActionDoc['links']>[number];
 export type ProtocolGoal = { id: string; side: Side; period: number | null; elapsed_ms: number | null };
 
@@ -20,6 +31,22 @@ export const TAG_LABEL: Record<TagKind, string> = {
   interception: 'Перехват',
 };
 export const SHOT_TAGS = new Set<TagKind>(['on_target', 'off_target', 'blocked', 'goal']);
+// Кого спрашивать у отметки: игрок своей команды и, для удара в створ или заблокированного, соперник.
+export const TAG_ROLES: Record<TagKind, { own: string; opponent?: string }> = {
+  on_target: { own: 'Бил', opponent: 'Отбил вратарь' },
+  off_target: { own: 'Бил' },
+  blocked: { own: 'Бил', opponent: 'Заблокировал' },
+  goal: { own: 'Автор' },
+  tackle: { own: 'Отобрал' },
+  interception: { own: 'Перехватил' },
+};
+// Кого не хватает, чтобы отметка вошла в оценку игрока: удар в створ — бившему, блок — заблокировавшему, отбор и
+// перехват — сделавшему. Сейв без выбранного вратаря достаётся вратарю на площадке по участию.
+export function missingRole(t: Tag): string | null {
+  if (t.kind === 'blocked') return t.opponentId ? null : 'Заблокировал';
+  if (['on_target', 'tackle', 'interception'].includes(t.kind)) return t.playerId ? null : TAG_ROLES[t.kind].own;
+  return null;
+}
 export const TAGGED_CATEGORIES = ['shots', 'saves', 'shot_blocks', 'duels', 'recoveries'] as const;
 // Метки в заметке действия: по ним разметка узнаёт свои действия в сохранённой версии.
 export const TAG_NOTE = 'Разметка по видео';
@@ -55,9 +82,14 @@ export function blankAction(id: string, kind: Action['kind'], side: Side, ms: nu
   };
 }
 
-// Отметки из сохранённой версии: главные действия разметки (связанные собираются заново при сохранении).
+// Отметки из сохранённой версии: главные действия разметки (связанные собираются заново при сохранении). Соперник
+// у удара — игрок связанного блока или сейва (связь по shot_id).
 export function tagsFromDoc(doc: ActionDoc): Tag[] {
   const out: Tag[] = [];
+  const opponent = new Map<string, string>();
+  for (const a of doc.actions ?? [])
+    if (a.notes === LINKED_NOTE && (a.kind === 'shot_block' || a.kind === 'save') && a.shot_id && a.player_id)
+      opponent.set(a.shot_id, a.player_id);
   for (const a of doc.actions ?? []) {
     if (a.notes !== TAG_NOTE || a.start_ms == null || (a.side !== 'home' && a.side !== 'away')) continue;
     const kind: TagKind | null =
@@ -74,7 +106,16 @@ export function tagsFromDoc(doc: ActionDoc): Tag[] {
             : a.kind === 'recovery'
               ? 'interception'
               : null;
-    if (kind) out.push({ id: a.id, kind, side: a.side, ms: a.start_ms, playerId: a.player_id, xy: a.start_xy });
+    if (kind)
+      out.push({
+        id: a.id,
+        kind,
+        side: a.side,
+        ms: a.start_ms,
+        playerId: a.player_id,
+        opponentId: opponent.get(a.id) ?? null,
+        xy: a.start_xy,
+      });
   }
   return out.sort((a, b) => a.ms - b.ms);
 }
@@ -106,13 +147,19 @@ export function buildDoc(
     });
     const linked = (kind: Action['kind'], side: Side) => blankAction(newId(), kind, side, t.ms, LINKED_NOTE);
     if (t.kind === 'on_target') {
-      actions.push({ ...main('shot'), on_target: true, outcome: 'saved' });
-      actions.push({ ...linked('save', other(t.side)), success: true, outcome: 'success' });
+      actions.push({ ...main('shot'), on_target: true, outcome: 'saved', opponent_id: t.opponentId });
+      actions.push({
+        ...linked('save', other(t.side)),
+        player_id: t.opponentId,
+        shot_id: t.id,
+        success: true,
+        outcome: 'success',
+      });
     } else if (t.kind === 'off_target') {
       actions.push({ ...main('shot'), on_target: false, outcome: 'off_target' });
     } else if (t.kind === 'blocked') {
-      actions.push({ ...main('shot'), outcome: 'failure' });
-      actions.push({ ...linked('shot_block', other(t.side)), shot_id: t.id });
+      actions.push({ ...main('shot'), outcome: 'failure', opponent_id: t.opponentId });
+      actions.push({ ...linked('shot_block', other(t.side)), player_id: t.opponentId, shot_id: t.id });
     } else if (t.kind === 'goal') {
       const target = goals[t.side][used[t.side]++];
       // Автор гола — из протокола: разметка его не переписывает.

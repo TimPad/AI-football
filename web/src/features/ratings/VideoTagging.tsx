@@ -7,9 +7,11 @@ import { Loading, useLoad } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
 import { CommandStatus, useRatingCommand } from './commands';
 import { MomentFrames } from './MomentFrames';
+import { type Person, TagPlayers } from './TagPlayers';
 import {
   buildDoc,
   matchClock,
+  missingRole,
   type ProtocolGoal,
   protocolGoals,
   SHOT_TAGS,
@@ -24,7 +26,6 @@ import type { Actions, ActionsVersion } from './types';
 import './tagging.css';
 
 type Moments = components['schemas']['RunMoments'];
-type Person = { player_id: string; display_name: string; side: string; shirt_number?: string | number | null };
 type Draft = { revision: number; tags: Tag[]; complete: boolean };
 type Mark = { key: string; at: number; seek: number; label: string; side: Side | null; done: boolean };
 
@@ -132,7 +133,8 @@ function TaggingForm({
   const [now, setNow] = useState(0);
   const [rate, setRate] = useState(1);
   useEffect(() => () => void (url?.startsWith('blob:') && URL.revokeObjectURL(url)), [url]);
-  const tags = draft.value.tags;
+  // Черновики до выбора соперника у удара — без opponentId.
+  const tags = draft.value.tags.map((t) => (t.opponentId === undefined ? { ...t, opponentId: null } : t));
   const locked = command.locked || draft.corrupt;
   const periods = ((value.rules as { periods_s?: number[] }).periods_s ?? []).map(Number);
   const halves = moments.halves;
@@ -142,6 +144,16 @@ function TaggingForm({
   const team = (side: Side) => (side === 'home' ? match.home.team.name : match.away.team.name);
   const pitch = value.pitch as { length_m: number; width_m: number } | null;
   const tag = tags.find((t) => t.id === selected) ?? null;
+  const onScreen = new Map((moments.on_screen ?? []).map((p) => [p.player_id, p.intervals]));
+  // Отметки, которые без игрока не войдут в оценки игроков: «Следующая» выбирает ближайшую после выбранной.
+  const unattributed = tags.filter((t) => missingRole(t));
+  const nextUnattributed = unattributed.find((t) => !tag || t.ms > tag.ms) ?? unattributed[0] ?? null;
+  const roleName = (t: Tag) => {
+    const own = name(t.playerId);
+    const rival = name(t.opponentId);
+    const rivalRole = t.kind === 'blocked' ? 'блок' : t.kind === 'on_target' ? 'вратарь' : null;
+    return [own, rival && rivalRole ? `${rivalRole} ${rival}` : null].filter(Boolean).join(' · ');
+  };
   // Плашка табло — команда по счёту протокола, как на странице матча.
   const score = match.projection.effective_score as { home: number | null; away: number | null };
   const board = moments.board_final;
@@ -163,7 +175,8 @@ function TaggingForm({
   function add(kind: TagKind, side: Side) {
     const v = video.current;
     if (!url || !v || locked) return;
-    const t: Tag = { id: newId(), kind, side, ms: Math.round(v.currentTime * 1000), playerId: null, xy: null };
+    const ms = Math.round(v.currentTime * 1000);
+    const t: Tag = { id: newId(), kind, side, ms, playerId: null, opponentId: null, xy: null };
     setTags([...tags, t]);
     setSelected(t.id);
     setPlacing(SHOT_TAGS.has(kind) && !!pitch);
@@ -400,9 +413,21 @@ function TaggingForm({
             <p className="muted small">
               Цифры 1–6 — хозяева, с Shift — гости. Пробел — пауза, ← → — 5 с назад и вперёд (с Shift — 1 с), Backspace
               — удалить выбранную отметку. Удар в створ без гола — сейв соперника, заблокированный — блок соперника,
-              отбор — выигранное единоборство.
+              отбор — выигранное единоборство. Кто бил, отобрал, перехватил или заблокировал — выберите у отметки: без
+              игрока она в оценки игроков не входит.
             </p>
           </div>
+          {tag && (
+            <TagPlayers
+              tag={tag}
+              minute={clock(tag.ms).minute}
+              lineup={lineup}
+              team={team}
+              onScreen={onScreen}
+              locked={locked}
+              onChange={(patch) => change(tag.id, patch)}
+            />
+          )}
           {pitch && (
             <figure className="tagging-pitch pitch-map">
               <svg
@@ -462,6 +487,22 @@ function TaggingForm({
               </tbody>
             </table>
           </div>
+          {unattributed.length > 0 && (
+            <p className="tag-missing">
+              Без игрока {unattributed.length} из {tags.length}: в оценки игроков не войдут.{' '}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  if (!nextUnattributed) return;
+                  setSelected(nextUnattributed.id);
+                  seek(nextUnattributed.ms / 1000 - 3);
+                }}
+              >
+                Следующая без игрока
+              </button>
+            </p>
+          )}
           <ol className="tag-items" aria-label="Отметки">
             {tags.map((t) => (
               <li key={t.id} aria-current={t.id === selected ? 'true' : undefined}>
@@ -473,22 +514,6 @@ function TaggingForm({
                   <span className="num">{clock(t.ms).minute}</span> <i className={`side-dot ${t.side}`} />{' '}
                   {TAG_LABEL[t.kind]}
                 </button>
-                <select
-                  aria-label="Игрок"
-                  disabled={locked}
-                  value={t.playerId ?? ''}
-                  onChange={(e) => change(t.id, { playerId: e.target.value || null })}
-                >
-                  <option value="">Игрок не указан</option>
-                  {lineup
-                    .filter((p) => p.side === t.side)
-                    .map((p) => (
-                      <option key={p.player_id} value={p.player_id}>
-                        {p.shirt_number ? `${p.shirt_number} · ` : ''}
-                        {p.display_name}
-                      </option>
-                    ))}
-                </select>
                 {SHOT_TAGS.has(t.kind) && pitch && (
                   <button
                     type="button"
@@ -507,7 +532,8 @@ function TaggingForm({
                 >
                   ×
                 </button>
-                {name(t.playerId) && <span className="muted small">{name(t.playerId)}</span>}
+                {roleName(t) && <span className="muted small">{roleName(t)}</span>}
+                {missingRole(t) && <span className="tag-warn small">нет: {missingRole(t)?.toLowerCase()}</span>}
               </li>
             ))}
           </ol>

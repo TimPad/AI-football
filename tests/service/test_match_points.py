@@ -37,6 +37,7 @@ def test_rating_waits_for_goal_authors_of_a_team_and_says_what_is_missing(admin_
     assert missing['goals_by_side']['home'] == {'total': 1, 'without_author': 1}
     # Сейв без вратаря, блок и отбор без игрока; возврат в момент отбора — часть отбора.
     assert missing['actions_without_player'] == 3
+    assert missing['without_player'] == {'save': 1, 'shot_block': 1, 'tackle': 1}
     assert missing['goalkeeper_unknown'] == ['home', 'away']
     assert 'shots' in missing['partial_categories']
     assert value['policy']['points']['goal'] == 1.0
@@ -68,3 +69,17 @@ def test_rating_counts_goal_assist_tagged_shot_and_passes(admin_client, analytic
 def test_rating_needs_a_published_protocol(admin_client, analytics_match):
     response = admin_client.get(f'/api/v1/public/matches/{analytics_match["id"]}/match-rating')
     assert response.status_code == 404
+
+
+def test_rating_credits_the_chosen_blocker_and_goalkeeper(admin_client, analytics_match, send_command):
+    match, _ = _protocol(admin_client, analytics_match, send_command, publish=True)
+    _, home, away = _run(admin_client, match)
+    # Блок и сейв — тем гостям, кого выбрали в разметке, даже без вратаря в участии.
+    actions, links = _tags(home, away, blocker=away[0], keeper=away[1])
+    _save(admin_client, match, actions, links)
+    value = _rating(admin_client, match)
+    items = {i['player_id']: i for i in value['items']}
+    parts = lambda pid: {p['key']: (p['count'], p['points']) for p in items[pid]['parts']}
+    assert parts(away[0])['shot_block'] == (1, 0.15)
+    assert parts(away[1])['save'] == (1, 0.2)
+    assert value['missing']['without_player'] == {'tackle': 1}

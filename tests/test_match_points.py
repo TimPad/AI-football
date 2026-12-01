@@ -165,4 +165,29 @@ def test_recovery_without_player_outside_a_tackle_is_missing():
         goalkeepers={'home': [], 'away': []},
     )
     assert result['missing']['actions_without_player'] == 2
+    assert result['missing']['without_player'] == {'interception': 1, 'shot_on_target': 1}
     assert result['items'] == []
+
+
+def test_defence_counts_for_the_chosen_players_and_video_shots_are_apart():
+    # Отбор, перехват и блок — тем, кого выбрали в разметке; сейв — выбранному вратарю. Удар, найденный видео
+    # без игрока, разметкой не исправить: он считается отдельно.
+    result = compute(
+        actions=[
+            act('duel', 'home', H1, 100, success=True),
+            act('recovery', 'home', None, 100, at=100),
+            act('recovery', 'home', H2, 200),
+            act('shot_block', 'away', A1, 300),
+            act('save', 'away', AG, 310),
+            act('shot_block', 'away', None, 320),
+            act('shot', 'home', None, 330, on_target=True, source='cv'),
+        ],
+    )
+    items = by_player(result)
+    assert parts(items[H1]) == {'tackle': (1, 0.15)}
+    assert parts(items[H2]) == {'interception': (1, 0.1)}
+    assert parts(items[A1]) == {'shot_block': (1, 0.15)}
+    assert parts(items[AG]) == {'save': (1, 0.2)}
+    assert result['missing']['without_player'] == {'shot_block': 1}
+    assert result['missing']['cv_shots_without_player'] == 1
+    assert result['missing']['actions_without_player'] == 2
