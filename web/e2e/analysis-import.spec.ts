@@ -209,7 +209,9 @@ test('external report → identities → one-match history → separate publicat
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Разрезать трек', exact: true }).click();
   await page.getByText('Видео целиком и ввод времени').click();
+  // Введённое время становится разрезом по «Добавить разрез» (или Enter); разрезов может быть несколько.
   await page.getByLabel('Момент разреза').fill('0:20');
+  await page.getByRole('button', { name: 'Добавить разрез' }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Сохранить разрез' }).click();
   await page.getByRole('button', { name: 'Трек после разреза · 5' }).click();
@@ -223,8 +225,9 @@ test('external report → identities → one-match history → separate publicat
   await page.getByRole('button', { name: 'Разрезать трек', exact: true }).click();
   await page.getByText('Видео целиком и ввод времени').click();
   await page.getByLabel('Момент разреза').fill('0:40');
-  await page.getByLabel('Игрок до разреза').selectOption(people[0].id);
-  await page.getByLabel('Игрок после разреза').selectOption(people[0].id);
+  await page.getByLabel('Момент разреза').press('Enter');
+  await page.getByLabel('Игрок части 1').selectOption(people[0].id);
+  await page.getByLabel('Игрок части 2').selectOption(people[0].id);
   await page.route(
     '**/track-split',
     async (route) => {
