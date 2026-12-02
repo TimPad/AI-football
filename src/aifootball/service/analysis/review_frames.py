@@ -125,6 +125,57 @@ def read_review_frames(settings, run, track, page, dense, near_s):
 
 
 THUMB_GAP_S = 0.5
+# Раскраска кадров: столько кадров на трек, не чаще шага — граница части точна до половины шага (трек до 48 с —
+# ±0,25 с). Редкий кадр требует перемотки записи: замер 1.12 на ВШЭ Ю — трек 6–8 с (медиана) за 0,3–0,5 с,
+# самые длинные (1,5–2,5 мин, 96 кадров) за 3,4–6,3 с.
+PAINT_FRAMES = 96
+PAINT_STEP_S = 0.5
+
+
+def paint_indexes(times: list[float], limit: int = PAINT_FRAMES, step_min: float = PAINT_STEP_S):
+    """Номера кадров раскраски: равномерно по времени наблюдения (паузы трека не считаются), первый кадр после
+    паузы и последний кадр трека — всегда. Возвращает (номера, шаг)."""
+    n = len(times)
+    if n <= 1:
+        return list(range(n)), step_min
+    observed = sum(b - a for a, b in zip(times, times[1:]) if b - a <= THUMB_GAP_S)
+    step = max(step_min, observed / (limit - 1))
+    picks, since = [0], 0.0
+    for i in range(1, n):
+        gap = times[i] - times[i - 1]
+        since += gap if gap <= THUMB_GAP_S else step
+        if since >= step - 1e-9:
+            picks.append(i)
+            since = 0.0
+    if picks[-1] != n - 1:
+        picks.append(n - 1)
+    if len(picks) > limit:
+        # Много пауз: каждая добавляет кадр сверх шага — прореживаем равномерно, концы остаются.
+        picks = sorted({picks[round(k * (len(picks) - 1) / (limit - 1))] for k in range(limit)})
+    return picks, step
+
+
+def read_paint_frames(settings, run, track, limit=PAINT_FRAMES):
+    from aifootball.report.frames import grab_images
+
+    rows = _track_rows(settings, run, track)
+    video = source_for_review(settings, run) if rows is not None else None
+    if video is None:
+        return None
+    times = rows['ts'].to_list()
+    picks, step = paint_indexes(times, limit)
+    requests = {}
+    for i in picks:
+        row = rows.row(i, named=True)
+        requests[str(i)] = {'kind': 'review', 'ts': row['ts'], 'box': [row[col] for col in BOX]}
+    try:
+        images = grab_images(video, requests)
+    except (OSError, ValueError):
+        raise DomainError('review_frames', 'Не удалось открыть запись для раскраски кадров', status=503) from None
+    return {
+        'frames': [{'at_s': times[i], 'image': images[str(i)]} for i in picks if str(i) in images],
+        'step_s': step,
+    }
 
 
 def read_review_thumb(settings, run, track) -> bytes | None:

@@ -10,6 +10,7 @@ vi.mock('../../api/client', async () => {
 
 import { api } from '../../api/client';
 import { IdentityReview } from './IdentityReview';
+import { openTools } from './identityFixtures';
 import { ReviewWorkspace } from './ReviewWorkspace';
 
 const base = {
@@ -66,7 +67,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 function openTrackBrowser() {
-  fireEvent.click(screen.getByRole('button', { name: 'Все инструменты разметки' }));
+  openTools();
   fireEvent.click(screen.getByRole('button', { name: /По фрагментам/ }));
 }
 

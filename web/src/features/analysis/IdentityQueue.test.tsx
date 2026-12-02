@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AnalysisAssignment } from '../../api/domain';
 import { IdentityQueue } from './IdentityQueue';
 import { IdentityReview } from './IdentityReview';
-import { base, sideMap, smallRun } from './identityFixtures';
+import { base, openFocused, openTools, sideMap, smallRun } from './identityFixtures';
 import { TrackSplitEditor } from './TrackSplitEditor';
 
 const run = { ...smallRun, track_event_counts: { 3: 1, 2: 1, 6: 1 } };
@@ -198,8 +198,8 @@ describe('review tab', () => {
         <IdentityReview run={{ ...run, assignments: base }} actorId="admin" editable onSave={save} />
       </MemoryRouter>,
     );
+    openFocused();
     expect(screen.getByRole('heading', { name: 'Трек 2' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Сетка' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать игрока' }));
     fireEvent.change(screen.getByLabelText('Игрок из состава'), { target: { value: 'p2' } });
     expect(save).not.toHaveBeenCalled();
@@ -225,6 +225,7 @@ describe('review tab', () => {
       })),
     };
     render(<IdentityReview run={legacy} actorId="admin" editable onSave={save} />);
+    openFocused();
     const seen = new Set<string>();
     for (let i = 0; i < 3; i++) {
       const heading = screen.getByRole('heading', { name: /Трек \d+/ });
@@ -249,6 +250,7 @@ describe('review tab', () => {
         onSplit={vi.fn()}
       />,
     );
+    openFocused();
     expect(screen.getByRole('heading', { name: 'Трек 3' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать игрока' }));
     expect(screen.getByRole('option', { name: /№7.*пересечение/i })).toBeEnabled();
@@ -271,6 +273,7 @@ describe('review tab', () => {
         autosaveMs={null}
       />,
     );
+    openFocused();
     fireEvent.click(screen.getByRole('button', { name: 'Сверить треки 1 и 3' }));
     expect(screen.queryByRole('button', { name: 'Сохранить сопоставление' })).not.toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
@@ -292,7 +295,7 @@ describe('review tab', () => {
         autosaveMs={null}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Все инструменты разметки' }));
+    openTools();
     fireEvent.click(screen.getByRole('button', { name: 'Очередь' }));
     fireEvent.click(screen.getByRole('button', { name: /№7.*сверить пересечение/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Перенести на трек 3' }));
@@ -321,7 +324,7 @@ describe('review tab', () => {
         <IdentityReview run={source} actorId="admin" editable onSave={vi.fn()} onSplit={split} />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Все инструменты разметки' }));
+    openTools();
     fireEvent.click(screen.getByRole('button', { name: 'Очередь' }));
     fireEvent.click(screen.getByRole('button', { name: /№7.*сверить пересечение/ }));
     fireEvent.click(screen.getByText('Исправить трек', { exact: true }));
@@ -375,7 +378,7 @@ describe('review tab', () => {
         <IdentityReview run={source} actorId="admin" editable onSave={vi.fn()} onSplit={split} />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Все инструменты разметки' }));
+    openTools();
     fireEvent.click(screen.getByRole('button', { name: /По фрагментам/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Сверить треки 1 и 3' }));
     fireEvent.click(screen.getByText('Исправить трек', { exact: true }));
@@ -426,7 +429,7 @@ describe('review tab', () => {
         <IdentityReview run={{ ...run, assignments: base }} actorId="admin" editable onSave={vi.fn()} />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Все инструменты разметки' }));
+    openTools();
     fireEvent.click(screen.getByRole('button', { name: 'Игроки' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Участвовал в матче: Север · игрок 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Очередь' }));

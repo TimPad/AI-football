@@ -2,13 +2,17 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { downloadJson, ErrorBox } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
+import { ConflictsPanel } from './ConflictsPanel';
 import { clock, dropConflicts, identityConflicts, overlaps, rejectedAssignments } from './candidates';
 import { FocusedIdentityQueue } from './FocusedIdentityQueue';
 import { IdentityGrid } from './IdentityGrid';
 import { IdentityQueue } from './IdentityQueue';
 import { identityFingerprint } from './identityBase';
 import { PlayersPanel } from './PlayersPanel';
+import type { PaintedTrack } from './paint';
 import { filteredCount, TRACK_FILTERS, type TrackFilter, trackState, visibleTrackIds } from './reviewQueue';
+import { SuspectsPanel } from './SuspectsPanel';
+import { TrackPainter } from './TrackPainter';
 import {
   type TrackInspection,
   type TrackJoin,
@@ -44,7 +48,9 @@ function valid(v: unknown): v is Review {
   );
 }
 type View = { filter?: TrackFilter; page: number; item: number | null };
-type ReviewMode = 'focused' | 'queue' | 'grid' | 'players' | 'tracks';
+type ReviewMode = 'focused' | 'queue' | 'grid' | 'players' | 'tracks' | 'conflicts' | 'suspects';
+/** Раскраска кадров, открытая из сетки или «По фрагментам»: треки (цепочка склейки) и их команда. */
+type Painting = { trackIds: number[]; team: 'A' | 'B' };
 const PAGE = 20;
 /** Новые части разрезанного трека по порядку времени (номера, которых не было до разреза). */
 function splitParts(tracks: AnalysisRun['tracks'], before: Set<number>) {
@@ -63,6 +69,7 @@ export function IdentityReview({
   editable,
   onSave,
   onSplit,
+  onPaint,
   onBreakGroup,
   onJoinGroup,
   onDirty,
@@ -78,6 +85,7 @@ export function IdentityReview({
   editable: boolean;
   onSave: (v: Review) => Promise<unknown>;
   onSplit?: (split: TrackSplit, v: Review) => Promise<AnalysisRun>;
+  onPaint?: (tracks: PaintedTrack[], v: Review) => Promise<AnalysisRun>;
   onBreakGroup?: (ids: number[], v: Review) => Promise<AnalysisRun>;
   onJoinGroup?: (pair: TrackJoin, v: Review) => Promise<AnalysisRun>;
   onDirty?: (dirty: boolean) => void;
@@ -111,6 +119,7 @@ export function IdentityReview({
   const [splitResult, setSplitResult] = useState<number[]>();
   const pendingSplit = useRef<{ edit: TrackSplit; trackIds: Set<number> }>(undefined);
   const [groupSaved, setGroupSaved] = useState(false);
+  const [painting, setPainting] = useState<Painting | null>(null);
   const [local, setLocal] = useState<View>({ page: 1, item: null });
   const view = external ?? local;
   const navigate = onView ?? ((patch: Partial<View>) => setLocal((v) => ({ ...v, ...patch })));
@@ -118,13 +127,8 @@ export function IdentityReview({
   const advancedId = useId();
   const hasTrackLink = view.item != null || external?.filter !== undefined || view.page > 1;
   const gridKey = `aifootball:identity-grid:v1:${actorId}:${run.id}`;
-  const [mode, setMode] = useState<ReviewMode>(() => {
-    if (view.item != null) return 'tracks';
-    try {
-      if (sessionStorage.getItem(`${gridKey}:open`) === '1') return 'grid';
-    } catch {}
-    return hasTrackLink ? 'tracks' : 'focused';
-  });
+  // По умолчанию — сетка (правка пользователя 1.12: ею и размечают); ссылка на трек открывает «По фрагментам».
+  const [mode, setMode] = useState<ReviewMode>(() => (hasTrackLink ? 'tracks' : 'grid'));
   const [advanced, setAdvanced] = useState(mode !== 'focused');
   const linkedItem = external?.item;
   useEffect(() => {
@@ -137,10 +141,7 @@ export function IdentityReview({
   }, [draft.dirty, onDirty]);
   function openMode(next: ReviewMode) {
     setMode(next);
-    try {
-      if (next === 'grid') sessionStorage.setItem(`${gridKey}:open`, '1');
-      else sessionStorage.removeItem(`${gridKey}:open`);
-    } catch {}
+    setPainting(null);
     if (next !== 'tracks' && view.item != null) navigate({ item: null });
   }
   function change(next: Review) {
@@ -351,6 +352,28 @@ export function IdentityReview({
       setBusy(false);
     }
   }
+  // Раскраска с разрезом, сменой команды или разрывом склейки — одна команда сервера. Ошибку показывает раскраска.
+  async function paintCommand(tracks: PaintedTrack[]) {
+    if (!onPaint) throw Error('Раскраска недоступна в этой версии.');
+    if (stale) throw Error('Черновик устарел: выберите версию сервера или оставьте черновик.');
+    if (blocked) throw Error('Сначала снимите недопустимые назначения или укажите причину исключения.');
+    if (saving.current) throw Error('Идёт сохранение разметки. Повторите через секунду.');
+    saving.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onPaint(tracks, draft.value);
+      draft.markSaved(draft.value);
+      onDirty?.(false);
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+  const paintEnabled = !!onPaint && editable && !draft.corrupt;
+  const openPainting = (trackIds: number[], team: string | null | undefined) => {
+    if (team === 'A' || team === 'B') setPainting({ trackIds, team });
+  };
   function cut(split: TrackSplit) {
     if (!onSplit) return;
     void editTracks(
@@ -464,6 +487,16 @@ export function IdentityReview({
             <button type="button" aria-pressed={mode === 'tracks'} onClick={() => openMode('tracks')}>
               По фрагментам · {run.tracks.length}
             </button>
+            {paintEnabled && (
+              <button type="button" aria-pressed={mode === 'conflicts'} onClick={() => openMode('conflicts')}>
+                Конфликты · {conflicts.length}
+              </button>
+            )}
+            {paintEnabled && (
+              <button type="button" aria-pressed={mode === 'suspects'} onClick={() => openMode('suspects')}>
+                Подозрительные
+              </button>
+            )}
           </div>
           {mode === 'tracks' && (
             <>
@@ -554,6 +587,39 @@ export function IdentityReview({
         />
       )}
       {inspection && <ErrorBox error={error || draft.error} />}
+      {painting && !inspection && (
+        <TrackPainter
+          key={painting.trackIds.join(',')}
+          run={run}
+          panes={[{ trackIds: painting.trackIds }]}
+          assignments={assignments}
+          sideMap={draft.value.side_map}
+          absent={absent}
+          team={painting.team}
+          disabled={disabled || stale}
+          busy={busy}
+          heading={
+            <b>
+              {painting.trackIds.length > 1
+                ? `Цепочка склейки · треки ${painting.trackIds.join(', ')}`
+                : `Трек ${painting.trackIds[0]}`}
+            </b>
+          }
+          saveLabel="Сохранить"
+          onDraft={setAssignments}
+          onCommand={paintCommand}
+          onDone={() => setPainting(null)}
+          onClose={() => setPainting(null)}
+          onExactCut={
+            splitEnabled
+              ? (id) => {
+                  setPainting(null);
+                  inspect({ ids: [id], startMode: 'cut' });
+                }
+              : undefined
+          }
+        />
+      )}
       {separateNote && !inspection && (
         <p className="muted small" role="status">
           {separateNote}
@@ -585,7 +651,7 @@ export function IdentityReview({
           )}
         </div>
       )}
-      <div hidden={splitting || mode === 'focused'}>
+      <div hidden={splitting || mode === 'focused' || !!painting}>
         {mode === 'focused' ? null : mode === 'queue' ? (
           <IdentityQueue
             run={run}
@@ -604,9 +670,33 @@ export function IdentityReview({
             assignments={assignments}
             sideMap={draft.value.side_map}
             absent={absent}
-            disabled={disabled || splitting}
+            disabled={disabled || splitting || !!painting}
             onInspect={splitEnabled ? inspect : undefined}
+            onPaint={paintEnabled ? (c) => openPainting(c.trackIds, c.team) : undefined}
             onChange={setAssignments}
+          />
+        ) : mode === 'conflicts' ? (
+          <ConflictsPanel
+            run={run}
+            assignments={assignments}
+            sideMap={draft.value.side_map}
+            absent={absent}
+            disabled={disabled || stale || splitting}
+            busy={busy}
+            onDraft={setAssignments}
+            onCommand={paintCommand}
+          />
+        ) : mode === 'suspects' ? (
+          <SuspectsPanel
+            run={run}
+            actorId={actorId}
+            assignments={assignments}
+            sideMap={draft.value.side_map}
+            absent={absent}
+            disabled={disabled || stale || splitting}
+            busy={busy}
+            onDraft={setAssignments}
+            onCommand={paintCommand}
           />
         ) : mode === 'players' ? (
           <PlayersPanel
@@ -722,6 +812,15 @@ export function IdentityReview({
                       {onBreakGroup && run.groups?.some((group) => group.length > 1 && group.includes(t.track_id))
                         ? 'Проверить склейку'
                         : 'Разрезать трек'}
+                    </button>
+                  )}
+                  {paintEnabled && ['player', 'goalkeeper'].includes(t.role) && (
+                    <button
+                      type="button"
+                      disabled={disabled || splitting}
+                      onClick={() => openPainting([t.track_id], t.team)}
+                    >
+                      Раскрасить по кадрам
                     </button>
                   )}
                   {hint && (
@@ -852,12 +951,17 @@ export function IdentityReview({
           </button>
         </div>
       )}
-      {mode !== 'focused' && conflicts.length > 0 && !inspection && (
+      {mode !== 'focused' && mode !== 'conflicts' && conflicts.length > 0 && !inspection && !painting && (
         <div className="warning conflict-banner" role="alert">
           <span>
             У одного игрока фрагменты, видные одновременно: {conflicts.length} {conflicts.length === 1 ? 'пара' : 'пар'}
             . Пересечение длится больше 3 с. Сверьте фрагменты. Если это дубль, оставьте более полный трек.
           </span>
+          {paintEnabled && (
+            <button type="button" disabled={disabled || splitting} onClick={() => openMode('conflicts')}>
+              Разобрать во вкладке «Конфликты»
+            </button>
+          )}
           {splitEnabled && (
             <div className="row wrap">
               {conflicts.map(({ keep, drop }) => (
