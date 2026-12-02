@@ -20,8 +20,10 @@ from aifootball.service.analysis.queries import (
     run_view,
 )
 from aifootball.service.analysis.review_frames import (
+    PAINT_FRAMES,
     read_action_frames,
     read_moment_frames,
+    read_paint_frames,
     read_review_frames,
     read_review_thumb,
     read_track_boxes,
@@ -34,6 +36,7 @@ from aifootball.service.analysis.schemas import (
     JobView,
     MomentFrames,
     Overview,
+    PaintFrames,
     PlayerHistoryView,
     PointerMutation,
     PublicAnalysis,
@@ -44,6 +47,7 @@ from aifootball.service.analysis.schemas import (
     TrackGlimpse,
     TrackGroupUpdate,
     TrackJoinUpdate,
+    TrackPaintUpdate,
     TrackSplitUpdate,
     VideoQueueView,
     VideoTaskView,
@@ -303,6 +307,26 @@ def track_frames(
 
 
 @router.get(
+    '/matches/{mid}/analysis/runs/{rid}/track-paint-frames/{tid}',
+    response_model=PaintFrames | None,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def track_paint_frames(
+    mid: UUID,
+    rid: UUID,
+    tid: int,
+    request: Request,
+    response: Response,
+    limit: int = Query(default=PAINT_FRAMES, ge=12, le=PAINT_FRAMES),
+    db: Session = Depends(get_session),
+):
+    # limit меньше 96 — для длинной цепочки склейки: кадров всей цепочки на экране не больше нескольких сотен.
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return read_paint_frames(request.app.state.settings, run, review_track(run, tid), limit)
+
+
+@router.get(
     '/matches/{mid}/analysis/runs/{rid}/track-boxes/{tid}',
     response_model=ReviewTrackBoxes | None,
     dependencies=[Depends(require_analytics_reader)],
@@ -380,6 +404,21 @@ def split(
     with db.begin():
         return mutate(
             db, mid, rid, admin.id, data, 'track-split', attachment_root=request.app.state.settings.attachment_root
+        )
+
+
+@router.post('/matches/{mid}/analysis/runs/{rid}/track-paint', response_model=RunView)
+def paint(
+    mid: UUID,
+    rid: UUID,
+    data: TrackPaintUpdate,
+    request: Request,
+    admin=Depends(require_analytics_admin),
+    db: Session = Depends(get_session),
+):
+    with db.begin():
+        return mutate(
+            db, mid, rid, admin.id, data, 'track-paint', attachment_root=request.app.state.settings.attachment_root
         )
 
 

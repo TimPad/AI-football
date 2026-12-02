@@ -9,6 +9,7 @@ from aifootball.service.analysis.context import build_context, context_hash
 from aifootball.service.analysis.group_edits import break_track_group, join_tracks
 from aifootball.service.analysis.jobs import prior_command, remember
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
+from aifootball.service.analysis.paint import paint_tracks
 from aifootball.service.analysis.part_teams import apply_kit_teams
 from aifootball.service.analysis.queries import run_view
 from aifootball.service.analysis.review_frames import review_folder
@@ -17,6 +18,7 @@ from aifootball.service.analysis.splits import split_track_at
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
+from aifootball.service.ratings.actions import carry_tagging
 from aifootball.service.ratings.auto import confirm_auto_sources, publish_auto_sources
 
 
@@ -59,11 +61,21 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
         set_assignments(db, run, job, data)
         run.side_map_verified = True
         run.revision += 1
-    elif kind in ('track-split', 'track-group', 'track-join'):
+    elif kind in ('track-split', 'track-group', 'track-join', 'track-paint'):
         if run.status != 'review':
             raise DomainError('immutable_analysis', 'Создайте новую версию для исправления треков', status=409)
         part_assignments = []
-        if kind == 'track-split':
+        if kind == 'track-paint':
+            coordinates = (
+                review_folder(attachment_root, run.storage_key) / 'tracks.parquet'
+                if attachment_root is not None
+                else None
+            )
+            final = paint_tracks(run, job, data, coordinates)
+            # Команды частей и целых треков поменяны на месте (см. track-split ниже).
+            flag_modified(run, 'tracks')
+            data = data.model_copy(update={'assignments': final})
+        elif kind == 'track-split':
             parts = split_track_at(run, data.track_id, data.cut_times)
             players = data.part_player_ids or [None] * len(parts)
             if attachment_root is not None:
@@ -123,6 +135,8 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
         match.analysis_revision += 1
         # Участие и передачи для оценок — из этого же сопоставления, без ручной разметки.
         note = confirm_auto_sources(db, match, run, job, actor_id)
+        # Разметка ударов и защиты прежней версии того же видео — после автоматических версий, чтобы быть последней.
+        carry_tagging(db, run, actor_id)
     elif kind in ('activate', 'publish'):
         if run.status != 'confirmed':
             raise DomainError('analysis_unconfirmed', 'Сначала подтвердите аналитику')
@@ -131,6 +145,8 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
         else:
             match.published_analysis_run_id = run.id
             note = publish_auto_sources(db, match, run, job, actor_id)
+        # Версия, подтверждённая до переноса разметки, получает её при выборе.
+        carry_tagging(db, run, actor_id)
         match.analysis_revision += 1
         run.revision += 1
     elif kind == 'reviews':

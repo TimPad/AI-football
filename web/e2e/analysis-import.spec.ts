@@ -245,6 +245,48 @@ test('external report → identities → one-match history → separate publicat
   await page.getByRole('button', { name: 'Трек после разреза · 7' }).click();
   await expect(page.getByLabel('Игрок фрагмента 7')).toHaveValue(people[0].id);
   expect((await (await spectator.request.get(`/api/v1/public${path}/analysis`)).json()).run_id).toBe(published.run_id);
+  // Раскраска кадров: конец трека 2 (2:00–4:00) — другой игрок соперника. Кадры подменены, команда сервера настоящая.
+  await page.route('**/track-paint-frames/**', (route) =>
+    route.fulfill({
+      json: {
+        step_s: 30,
+        frames: [120, 150, 180, 210, 240].map((at_s) => ({
+          at_s,
+          image: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+        })),
+      },
+    }),
+  );
+  await page.getByLabel('Фильтр треков').selectOption('all');
+  await page.getByRole('button', { name: /^Очередь · / }).click();
+  await page
+    .getByRole('navigation', { name: 'Очередь треков' })
+    .getByRole('button', { name: /Трек 2(?!\d)/ })
+    .click();
+  await page.getByRole('button', { name: 'Раскрасить по кадрам' }).click();
+  await page.getByRole('button', { name: /^Другой игрок/ }).click();
+  await page.getByRole('button', { name: /^Кадр 3:30,0/ }).click();
+  await page.getByRole('button', { name: /^Кадр 4:00,0/ }).click({ modifiers: ['Shift'] });
+  await expect(page.getByLabel('Итог раскраски')).toContainText('Трек 2: 2:00,0–3:15,0');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page
+    .getByRole('region', { name: 'Раскраска кадров' })
+    .getByRole('button', { name: /^Сохранить/ })
+    .click();
+  await expect(page.getByRole('region', { name: 'Раскраска кадров' })).toHaveCount(0);
+  const versions = await (await page.request.get(`/api/v1${path}/analysis`)).json();
+  const reviewId = versions.runs.find((r: { status: string }) => r.status === 'review').id;
+  const painted = await (await page.request.get(`/api/v1${path}/analysis/runs/${reviewId}`)).json();
+  const parts = painted.tracks
+    .filter((t: { split_from?: number }) => t.split_from === 2)
+    .sort((a: { intervals: number[][] }, b: { intervals: number[][] }) => a.intervals[0][0] - b.intervals[0][0]);
+  expect(parts.map((t: { team: string; intervals: number[][] }) => [t.team, t.intervals])).toEqual([
+    ['A', [[120, 195]]],
+    ['B', [[195, 240]]],
+  ]);
+  const byTrack = new Map(painted.assignments.map((a: { track_id: number }) => [a.track_id, a]));
+  expect((byTrack.get(parts[0].track_id) as { player_id: string }).player_id).toBe(people[0].id);
+  expect(byTrack.has(parts[1].track_id)).toBe(false);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openUpload(page);
   await page

@@ -1,0 +1,178 @@
+.track-painter {
+  display: grid;
+  gap: 12px;
+}
+.paint-head {
+  justify-content: space-between;
+  align-items: center;
+}
+.paint-heading {
+  display: grid;
+  gap: 2px;
+}
+.paint-brushes {
+  display: grid;
+  gap: 8px;
+}
+.paint-brushes.need {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 4px;
+  border-radius: var(--radius);
+}
+.paint-team {
+  display: grid;
+  gap: 4px;
+}
+.paint-brush {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-left: 6px solid var(--c);
+}
+.paint-brush[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  border-left-color: var(--c);
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+.track-painter kbd {
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+  color: var(--text-muted);
+}
+.paint-panes {
+  display: grid;
+  gap: 16px;
+}
+.paint-panes.pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+.paint-pane {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.paint-frames {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.paint-frames > li {
+  position: relative;
+}
+.paint-seam {
+  grid-column: 1 / -1;
+  border-top: 1px dashed var(--border-strong, var(--border));
+  padding-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.paint-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 3px dashed var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+  cursor: crosshair;
+}
+.paint-frame.set {
+  border-style: solid;
+  border-color: var(--c);
+}
+.paint-frame img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  pointer-events: none;
+}
+.paint-frame.x img {
+  opacity: 0.35;
+}
+.paint-frame.overlap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  background: var(--warn);
+  border-bottom-left-radius: 6px;
+}
+.paint-time {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 11px;
+  color: #fff;
+  text-shadow: 0 0 3px #000;
+}
+.paint-who {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 1px 4px;
+  font-size: 11px;
+  color: #fff;
+  background: var(--c);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paint-summary p {
+  margin: 2px 0;
+}
+.paint-warn {
+  color: var(--warn);
+}
+.paint-ok {
+  color: var(--ok, var(--text-muted));
+}
+.paint-spacer {
+  flex: 1;
+}
+.suspect-refs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.suspect-ref {
+  display: grid;
+  gap: 4px;
+}
+.suspect-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+}
+.paint-brush.clear {
+  border-left: 6px dashed var(--border);
+}
+.paint-clash {
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--hover);
+}
+.paint-clash.fresh {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.paint-clash span {
+  flex: 1 1 320px;
+}

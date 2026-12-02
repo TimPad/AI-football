@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from .test_analysis_assignments import command
 from .test_analysis_jobs import analytics_match, new_job  # noqa: F401
 from .test_auto_rating_sources import _protocol
 from .test_video_tagging import _run, _save, _tags
@@ -83,3 +84,29 @@ def test_rating_credits_the_chosen_blocker_and_goalkeeper(admin_client, analytic
     assert parts(away[0])['shot_block'] == (1, 0.15)
     assert parts(away[1])['save'] == (1, 0.2)
     assert value['missing']['without_player'] == {'tackle': 1}
+
+
+def test_corrected_video_version_keeps_shots_and_defence_in_rating(admin_client, analytics_match, send_command):
+    match, _ = _protocol(admin_client, analytics_match, send_command, publish=True)
+    run, home, away = _run(admin_client, match)
+    actions, links = _tags(home, away, blocker=away[0], keeper=away[1])
+    tagged = _save(admin_client, match, actions, links)
+    before = {i['player_id']: i['parts'] for i in _rating(admin_client, match)['items']}
+    # Правка подписей игроков — новая версия разбора того же видео: разметка ударов и защиты переходит в неё.
+    review = command(admin_client, match, run, 'reviews').json()
+    confirmed = command(admin_client, match, review, 'confirm')
+    assert confirmed.status_code == 200, confirmed.text
+    url = f'/api/v1/matches/{match["id"]}/performance-actions'
+    current = admin_client.get(f'{url}?run_id={review["id"]}').json()['current']
+    assert current['auto'] is False and current['status'] == 'confirmed'
+    assert current['document']['source_analysis_run_id'] == review['id']
+    assert current['provenance']['carried_from_version_id'] == tagged['id']
+    assert current['canonical_actions'] == tagged['canonical_actions']
+    published = command(admin_client, match, confirmed.json(), 'publish')
+    assert published.status_code == 200, published.text
+    after = {i['player_id']: i['parts'] for i in _rating(admin_client, match)['items']}
+    assert after == before
+    assert {p['key'] for p in after[away[1]]} >= {'save'} and {p['key'] for p in after[away[0]]} >= {'shot_block'}
+    # Публикация не копирует разметку второй раз: у версии уже есть своя.
+    versions = admin_client.get(url).json()['versions']
+    assert sum(1 for v in versions if not v['auto']) == 2

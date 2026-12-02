@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from aifootball.service.analysis.group_edits import BREAKS_KEY, JOINS_KEY, apply_group_breaks, join_tracks
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisRun
+from aifootball.service.analysis.paint import TEAMS_KEY
 from aifootball.service.analysis.splits import split_track
 from aifootball.service.errors import DomainError
 
@@ -36,9 +37,10 @@ def _replay_track_edits(run, previous, keys):
     cuts = previous.tracks.get('manual_splits', [])
     breaks = previous.tracks.get(BREAKS_KEY, [])
     joins = previous.tracks.get(JOINS_KEY, [])
-    if (not cuts and not breaks and not joins) or run.manifest['source_video']['sha256'] != previous.manifest[
-        'source_video'
-    ]['sha256']:
+    teams = {item['track_id']: item['team'] for item in previous.tracks.get(TEAMS_KEY, [])}
+    if (not cuts and not breaks and not joins and not teams) or run.manifest['source_video'][
+        'sha256'
+    ] != previous.manifest['source_video']['sha256']:
         return False
     fields = ('tracks', 'report', 'events', 'understanding', 'understanding_reviews', 'checks')
     draft = SimpleNamespace(**{key: getattr(run, key) for key in fields})
@@ -56,6 +58,16 @@ def _replay_track_edits(run, previous, keys):
         old = previous_parts.get(track['track_id'])
         if track.get('split_from') is not None and old is not None and old['intervals'] == track['intervals']:
             track['team'], track['role'] = old.get('team'), old['role']
+    if teams:
+        # Команда целого трека, сменённая раскраской; копии треков — прежняя версия run не меняется при отказе.
+        draft.tracks = {
+            **draft.tracks,
+            'tracks': [
+                {**track, 'team': teams[track['track_id']]} if track['track_id'] in teams else track
+                for track in draft.tracks['tracks']
+            ],
+            TEAMS_KEY: list(previous.tracks[TEAMS_KEY]),
+        }
     if sorted(map(_key, draft.tracks['tracks'])) != keys:
         return False
     failed = 0

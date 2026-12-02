@@ -1673,6 +1673,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-paint-frames/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Track Paint Frames */
+        get: operations["track_paint_frames_api_v1_matches__mid__analysis_runs__rid__track_paint_frames__tid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/analysis/runs/{rid}/track-boxes/{tid}": {
         parameters: {
             query?: never;
@@ -1769,6 +1786,23 @@ export interface paths {
         put?: never;
         /** Split */
         post: operations["split_api_v1_matches__mid__analysis_runs__rid__track_split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/track-paint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Paint */
+        post: operations["paint_api_v1_matches__mid__analysis_runs__rid__track_paint_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6145,6 +6179,25 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** PaintFrames */
+        PaintFrames: {
+            /** Frames */
+            frames: components["schemas"]["ReviewFrame"][];
+            /** Step S */
+            step_s: number;
+        };
+        /** PaintedTrack */
+        PaintedTrack: {
+            /** Track Id */
+            track_id: number;
+            /**
+             * Cuts
+             * @default []
+             */
+            cuts?: number[];
+            /** Parts */
+            parts: components["schemas"]["PartLabel"][];
+        };
         /** PairView */
         PairView: {
             /** Key */
@@ -6188,6 +6241,18 @@ export interface components {
             home_from: string | null;
             /** Away From */
             away_from: string | null;
+        };
+        /**
+         * PartLabel
+         * @description Метка части раскрашенного трека: игрок, сторона без игрока (соперник без имени), исключение или пусто.
+         */
+        PartLabel: {
+            /** Player Id */
+            player_id?: string | null;
+            /** Side */
+            side?: ("home" | "away") | null;
+            /** Excluded Reason */
+            excluded_reason?: string | null;
         };
         /** ParticipationDocument */
         "ParticipationDocument-Input": {
@@ -10072,6 +10137,29 @@ export interface components {
             before_track_id: number;
             /** After Track Id */
             after_track_id: number;
+        };
+        /**
+         * TrackPaintUpdate
+         * @description Раскраска кадров нескольких треков: разрезы и метки частей — одной командой.
+         */
+        TrackPaintUpdate: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Side Map */
+            side_map: {
+                [key: string]: "home" | "away";
+            };
+            /** Assignments */
+            assignments: components["schemas"]["AssignmentInput"][];
+            /** Absent Players */
+            absent_players?: string[] | null;
+            /** Tracks */
+            tracks: components["schemas"]["PaintedTrack"][];
         };
         /**
          * TrackSplitUpdate
@@ -14218,6 +14306,41 @@ export interface operations {
             };
         };
     };
+    track_paint_frames_api_v1_matches__mid__analysis_runs__rid__track_paint_frames__tid__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                tid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaintFrames"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     track_boxes_api_v1_matches__mid__analysis_runs__rid__track_boxes__tid__get: {
         parameters: {
             query?: never;
@@ -14402,6 +14525,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TrackSplitUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paint_api_v1_matches__mid__analysis_runs__rid__track_paint_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackPaintUpdate"];
             };
         };
         responses: {

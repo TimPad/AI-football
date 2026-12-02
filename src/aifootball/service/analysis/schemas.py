@@ -78,6 +78,54 @@ class TrackSplitUpdate(AssignmentsUpdate):
         return [self.at_s] if self.cuts is None else list(self.cuts)
 
 
+# Раскраска кадров: смен цвета на треке за раз (96 кадров на трек) и треков за раз (цепочка склейки, пара конфликта).
+MAX_PAINT_CUTS = 20
+MAX_PAINT_TRACKS = 50
+
+
+class PartLabel(BaseModel):
+    """Метка части раскрашенного трека: игрок, сторона без игрока (соперник без имени), исключение или пусто."""
+
+    model_config = ConfigDict(extra='forbid')
+    player_id: UUID | None = None
+    side: Literal['home', 'away'] | None = None
+    excluded_reason: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @field_validator('excluded_reason')
+    @classmethod
+    def nonblank_reason(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError('Укажите причину исключения')
+        return value.strip() if value else value
+
+    @model_validator(mode='after')
+    def one_label(self):
+        if sum(value is not None for value in (self.player_id, self.side, self.excluded_reason)) > 1:
+            raise ValueError('У части одна метка: игрок, сторона или исключение')
+        return self
+
+
+class PaintedTrack(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    track_id: int = Field(ge=0)
+    cuts: list[Annotated[float, Field(gt=0, allow_inf_nan=False)]] = Field(default=[], max_length=MAX_PAINT_CUTS)
+    parts: list[PartLabel] = Field(min_length=1, max_length=MAX_PAINT_CUTS + 1)
+
+    @model_validator(mode='after')
+    def parts_match_cuts(self):
+        if any(later <= earlier for earlier, later in zip(self.cuts, self.cuts[1:])):
+            raise ValueError('Моменты разрезов должны идти по возрастанию')
+        if len(self.parts) != len(self.cuts) + 1:
+            raise ValueError('Метка указывается для каждой части трека')
+        return self
+
+
+class TrackPaintUpdate(AssignmentsUpdate):
+    """Раскраска кадров нескольких треков: разрезы и метки частей — одной командой."""
+
+    tracks: list[PaintedTrack] = Field(min_length=1, max_length=MAX_PAINT_TRACKS)
+
+
 class TrackGroupUpdate(AssignmentsUpdate):
     break_after_track_ids: list[Annotated[int, Field(ge=0)]] = Field(min_length=1, max_length=999)
 
@@ -161,6 +209,12 @@ class MomentFrames(BaseModel):
 class TrackGlimpse(BaseModel):
     # Начало, середина и конец трека (у коротких — меньше): быстрый просмотр в сетке разметки.
     frames: list[ReviewFrame]
+
+
+class PaintFrames(BaseModel):
+    # Кадры трека для раскраски: до 96, равномерно по времени наблюдения, не чаще step_s.
+    frames: list[ReviewFrame]
+    step_s: float
 
 
 class ReviewFramePage(BaseModel):

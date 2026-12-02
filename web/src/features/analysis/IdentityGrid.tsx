@@ -50,6 +50,7 @@ export function IdentityGrid({
   disabled,
   storageKey,
   onInspect,
+  onPaint,
   onChange,
 }: {
   run: AnalysisRun;
@@ -59,6 +60,8 @@ export function IdentityGrid({
   disabled: boolean;
   storageKey?: string;
   onInspect?: (inspection: TrackInspection) => void;
+  /** Раскраска кадров плитки: разрез трека и метки частей. */
+  onPaint?: (candidate: Candidate) => void;
   onChange: (next: AnalysisAssignment[]) => void;
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
@@ -326,15 +329,29 @@ export function IdentityGrid({
                     {clock(c.span[0])}–{clock(c.span[1])}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="grid-peek"
-                  aria-label={`Кадры фрагмента ${clock(c.span[0])}–${clock(c.span[1])}`}
-                  title="Начало, середина и конец каждого фрагмента"
-                  onClick={() => setPeek(key)}
-                >
-                  Кадры
-                </button>
+                <div className="grid-actions">
+                  <button
+                    type="button"
+                    className="grid-peek"
+                    aria-label={`Кадры фрагмента ${clock(c.span[0])}–${clock(c.span[1])}`}
+                    title="Начало, середина и конец каждого фрагмента"
+                    onClick={() => setPeek(key)}
+                  >
+                    Кадры
+                  </button>
+                  {onPaint && (
+                    <button
+                      type="button"
+                      className="grid-paint"
+                      disabled={disabled}
+                      aria-label={`Раскрасить кадры фрагмента ${clock(c.span[0])}–${clock(c.span[1])}`}
+                      title="Раскрасить кадры по игрокам: разрез трека на части"
+                      onClick={() => onPaint(c)}
+                    >
+                      Раскрасить
+                    </button>
+                  )}
+                </div>
               </li>
             );
           })}

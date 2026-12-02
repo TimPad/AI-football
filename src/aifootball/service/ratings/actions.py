@@ -299,3 +299,71 @@ def save_actions(db, match_id, actor_id, data, *, source_kind=None):
     db.add(version)
     db.flush()
     return remember(db, match_id, actor_id, data.request_id, hashed, action_view(version))
+
+
+def _video(run):
+    video = run.manifest.get('source_video') or {}
+    return video.get('sha256'), video.get('duration_s')
+
+
+def _on_episodes(version):
+    """Есть отметки по проверке эпизодов видео: в новой версии эпизоды проверяются заново, а рейтинги снимают такие
+    факты прежней версии (inputs._without_superseded_video) — такую разметку не переносим."""
+    return any(a.get('source_episode_id') and a.get('decision') != 'rejected' for a in version.document['actions'])
+
+
+def carry_tagging(db, run, actor_id):
+    """Разметка ударов и защиты привязана к версии видеоанализа (source_analysis_run_id), а правка подписей игроков
+    создаёт новую версию. Подтверждённая или опубликованная версия того же видео без своей ручной разметки получает
+    копию последней ручной разметки матча по этому видео: последней подтверждённой и более новой непроверенной, если
+    она есть. Шкала — время записи, игроки — UUID, поэтому от подписей фрагментов разметка не зависит. Разметка с
+    отметками по проверке эпизодов видео не переносится: эпизоды новой версии проверяются заново. Без переноса публикация
+    исправленной версии убирала из рейтинга удары, сейвы и защиту (1.12: JWH — 12 сейвов вратаря)."""
+    versions = list(
+        db.scalars(select(ActionVersion).where(ActionVersion.match_id == run.match_id).order_by(ActionVersion.revision))
+    )
+    manual = [v for v in versions if not is_auto(v) and v.source_analysis_run_id is not None]
+    if any(v.source_analysis_run_id == run.id for v in manual):
+        return []
+    video = _video(run)
+    if video[0] is None:
+        return []
+    runs = {v.source_analysis_run_id for v in manual}
+    same = {
+        other.id for other in db.scalars(select(AnalysisRun).where(AnalysisRun.id.in_(runs))) if _video(other) == video
+    }
+    own = [v for v in manual if v.source_analysis_run_id in same and not _on_episodes(v)]
+    if not own:
+        return []
+    confirmed = [v for v in own if v.status == 'confirmed']
+    picks = confirmed[-1:]
+    if own[-1].status != 'confirmed':
+        picks.append(own[-1])
+    revision = versions[-1].revision
+    created = []
+    for source in picks:
+        revision += 1
+        provenance = {
+            **deepcopy(source.provenance),
+            'analysis_run_id': str(run.id),
+            'carried_from_version_id': str(source.id),
+        }
+        copy = ActionVersion(
+            id=uuid4(),
+            match_id=run.match_id,
+            revision=revision,
+            status=source.status,
+            created_by=actor_id,
+            source_participation_version_id=source.source_participation_version_id,
+            source_analysis_run_id=run.id,
+            source_protocol_version_id=source.source_protocol_version_id,
+            context_hash=sha256(canonical({'lineup': source.lineup, 'provenance': provenance})).hexdigest(),
+            document={**deepcopy(source.document), 'source_analysis_run_id': str(run.id)},
+            lineup=deepcopy(source.lineup),
+            provenance=provenance,
+            canonical_actions=deepcopy(source.canonical_actions),
+        )
+        db.add(copy)
+        created.append(copy)
+    db.flush()
+    return created

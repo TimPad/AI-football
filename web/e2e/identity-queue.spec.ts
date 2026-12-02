@@ -110,11 +110,13 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   const [p1, p2] = people.home;
 
   await page.goto(`${path}?tab=review`);
+  // По умолчанию открыта сетка; выборочная проверка — по кнопке.
+  await expect(page.getByRole('region', { name: 'Сетка разметки' })).toBeVisible();
+  await page.getByRole('button', { name: 'Выборочная проверка', exact: true }).click();
   const focused = page.getByRole('region', { name: 'Выборочная проверка треков' });
   await expect(focused.getByRole('heading', { name: /^Трек \d+/ })).toHaveCount(1);
   await focused.getByRole('button', { name: 'Пропустить', exact: true }).click();
   await expect(focused.getByRole('heading', { name: /^Трек \d+/ })).toBeFocused();
-  await page.getByRole('button', { name: 'Все инструменты разметки' }).click();
   await page.getByRole('button', { name: 'Очередь', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Очередь', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const queue = page.getByRole('region', { name: 'Очередь разметки' });
@@ -156,6 +158,7 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   await expect.poll(() => mine(p2.id)).toEqual([]);
 
   await page.reload();
+  await page.getByRole('button', { name: 'Выборочная проверка', exact: true }).click();
   await focused.getByRole('button', { name: 'Выбрать игрока' }).click();
   await expect(focused.getByRole('option', { name: new RegExp(p2.name) })).toHaveCount(0);
   for (const width of [390, 1440]) {

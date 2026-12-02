@@ -1,3 +1,4 @@
+import { fireEvent, screen } from '@testing-library/react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 
 // Признак цвета из пакета: 156 байт в base64. «Красная» и «синяя» форма, косинус между ними ≈ 0,19.
@@ -61,3 +62,15 @@ export const base: AnalysisAssignment[] = [
   { track_id: 1, player_id: 'p1' },
   { track_id: 4, player_id: 'p2' },
 ];
+
+// Инструменты разметки открыты по умолчанию (режим — сетка); щёлкать переключатель только если они свёрнуты.
+export function openTools() {
+  const toggle = screen.getByRole('button', { name: 'Все инструменты разметки' });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+}
+
+// Выборочная проверка больше не открывается сама: переключиться на неё.
+export function openFocused() {
+  openTools();
+  fireEvent.click(screen.getByRole('button', { name: 'Выборочная проверка' }));
+}

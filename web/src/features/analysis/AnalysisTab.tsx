@@ -397,7 +397,7 @@ function RunContent({
       `${base}/${kind}`,
       {
         expected_revision: run.revision,
-        ...(['assignments', 'track-split', 'track-group'].includes(kind)
+        ...(['assignments', 'track-split', 'track-group', 'track-join', 'track-paint'].includes(kind)
           ? {}
           : { expected_analysis_revision: overview.analysis_revision }),
         ...extra,
@@ -532,6 +532,12 @@ function RunContent({
               onSplit={async (split, values) => {
                 const result = await change('track-split', { ...values, ...split });
                 if (!('status' in result)) throw Error('Сервер не вернул разрезанный трек');
+                understanding.reload();
+                return result;
+              }}
+              onPaint={async (tracks, values) => {
+                const result = await change('track-paint', { ...values, tracks });
+                if (!('status' in result)) throw Error('Сервер не вернул раскрашенные треки');
                 understanding.reload();
                 return result;
               }}

@@ -9,7 +9,7 @@ const DELAY_MS = 600;
 type Trainer = (samples: Sample[], prev: MatchModel | null) => Promise<MatchModel | null>;
 
 // Фоновый поток браузера; где его нет (тесты в jsdom) — обучение в основном потоке.
-function makeTrainer(): { train: Trainer; stop: () => void } {
+export function makeTrainer(): { train: Trainer; stop: () => void } {
   if (typeof Worker === 'undefined')
     return { train: async (samples, prev) => trainModel(samples, prev), stop: () => {} };
   const worker = new Worker(new URL('./matchModel.worker.ts', import.meta.url), { type: 'module' });
