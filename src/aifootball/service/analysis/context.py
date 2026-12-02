@@ -19,6 +19,26 @@ def context_hash(context):
     return sha256(canonical_json(context)).hexdigest()
 
 
+def same_context(stored, current):
+    """Состав и камера матча не изменились с выдачи задания.
+
+    Сверяется сам снимок задания, а не его сумма: способ записи снимка с тех пор менялся, и у старых заданий сумма не
+    сходится с тем же самым снимком. Имена игроков и команд не сравниваются: человек определяется UUID, уточнение имени
+    не меняет ни назначений, ни метрик. Состав, стороны, номера, поле и камера сравниваются как прежде.
+    """
+    return canonical_json(_without_names(stored)) == canonical_json(_without_names(current))
+
+
+def _without_names(context):
+    return {
+        **context,
+        'teams': {
+            side: {k: v for k, v in team.items() if k != 'name'} for side, team in context.get('teams', {}).items()
+        },
+        'rosters': [{k: v for k, v in p.items() if k != 'display_name'} for p in context.get('rosters', [])],
+    }
+
+
 def camera_motion_context(camera):
     """Поворотная камера: тип, графика трансляции и плашка повтора. У неподвижной — ничего: её контекст прежний."""
     if not camera.is_ptz:

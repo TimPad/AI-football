@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
 from aifootball.service.analysis.assignments import check_split_assignments, create_metrics, set_assignments
-from aifootball.service.analysis.context import build_context, context_hash
+from aifootball.service.analysis.context import build_context, same_context
 from aifootball.service.analysis.group_edits import break_track_group, join_tracks
 from aifootball.service.analysis.jobs import prior_command, remember
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
@@ -110,7 +110,7 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
     elif kind == 'confirm':
         if run.status != 'review':
             raise DomainError('already_confirmed', 'Эта версия уже подтверждена', status=409)
-        if context_hash(build_context(db, match_id)) != job.context_hash:
+        if not same_context(job.context, build_context(db, match_id)):
             raise DomainError('analysis_context', 'Состав или камера изменились после импорта. Создайте новое задание.')
         from aifootball.service.analysis.team_review.confirmations import require_confirmed_sides
 

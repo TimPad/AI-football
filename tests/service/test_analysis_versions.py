@@ -101,3 +101,48 @@ def test_public_team_missing_data_retains_quality(admin_client, analytics_match)
     # Голы с табло трансляции — как в пакете, стороны плашек сопоставляет сайт по счёту протокола.
     assert public['scoreboard']['final'] == {'left': 1, 'right': 0}
     assert public['scoreboard']['goals'] == [{'side': 'left', 'period': 1, 'elapsed_s': 70.0}]
+
+
+def _review_after(client, match, change):
+    """Подтверждённая версия → правка матча после импорта → новая проверка из неё; ответ на подтверждение проверки."""
+    from sqlalchemy.orm import Session
+
+    old = confirm(client, match, import_run(client, match))
+    with Session(client.app.state.engine) as db:
+        change(db, old)
+        db.commit()
+    review = command(client, match, old, 'reviews')
+    assert review.status_code == 200, review.text
+    return command(client, match, review.json(), 'confirm')
+
+
+def test_review_confirms_after_player_name_is_completed(admin_client, analytics_match):
+    from aifootball.service.matches.models import LineupMember
+
+    def rename(db, run):
+        member = db.query(LineupMember).filter_by(match_id=analytics_match['id']).first()
+        member.display_name = f'{member.display_name} Дмитрий Георгиевич'
+
+    response = _review_after(admin_client, analytics_match, rename)
+    assert response.status_code == 200, response.text
+
+
+def test_review_confirms_when_job_sum_was_written_by_older_code(admin_client, analytics_match):
+    from aifootball.service.analysis.models import AnalysisJob
+
+    def older_sum(db, run):
+        db.get(AnalysisJob, run['job_id']).context_hash = 'f' * 64  # снимок тот же, сумма — прежним кодом
+
+    response = _review_after(admin_client, analytics_match, older_sum)
+    assert response.status_code == 200, response.text
+
+
+def test_review_still_blocked_by_changed_shirt_number(admin_client, analytics_match):
+    from aifootball.service.matches.models import LineupMember
+
+    def renumber(db, run):
+        db.query(LineupMember).filter_by(match_id=analytics_match['id']).first().shirt_number = '99'
+
+    response = _review_after(admin_client, analytics_match, renumber)
+    assert response.status_code == 422, response.text
+    assert response.json()['error']['code'] == 'analysis_context'

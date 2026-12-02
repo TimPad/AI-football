@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 
 from aifootball.service.analysis.assignments import has_identity_overlap, set_assignments
-from aifootball.service.analysis.context import build_context, context_hash
+from aifootball.service.analysis.context import build_context, same_context
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
 from aifootball.service.analysis.schemas import AssignmentInput
 from aifootball.service.common import get_entity
@@ -253,7 +253,7 @@ def admin_confirm_side(db, mid, rid, actor_id, data):
     if not data.reason.strip():
         raise DomainError('reason', 'Укажите причину самостоятельной проверки')
     job = get_entity(db, AnalysisJob, run.job_id)
-    if not run.side_map_verified or context_hash(build_context(db, mid)) != job.context_hash:
+    if not run.side_map_verified or not same_context(job.context, build_context(db, mid)):
         raise DomainError('analysis_context', 'Проверьте стороны и актуальность задания обработки', status=409)
     tracks, _, _, _ = side_material(run, job, data.side)
     rows = db.scalars(

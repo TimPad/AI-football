@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from aifootball.service.analysis.carry import carry_labelling, newest_run
-from aifootball.service.analysis.context import build_context, context_hash
+from aifootball.service.analysis.context import build_context, same_context
 from aifootball.service.analysis.jobs import prior_command, remember
 from aifootball.service.analysis.models import AnalysisJob, AnalysisRun
 from aifootball.service.analysis.queries import run_view
@@ -26,7 +26,7 @@ def import_result(db, match_id, actor_id, request_id, result, root, created_path
     if (
         job.match_id != match_id
         or manifest['context_hash'] != job.context_hash
-        or context_hash(current) != job.context_hash
+        or not same_context(job.context, current)
     ):
         raise DomainError('analysis_context', 'Состав или камера изменились. Создайте новое задание.')
     camera = job.context['camera']
