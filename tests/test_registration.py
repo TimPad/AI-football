@@ -258,3 +258,17 @@ def test_replay_flags_bridge_flicker_and_pad_edges():
     hits = (ts >= 2) & (ts <= 4) & ~np.isclose(ts, 3.0)
     flags = R.replay_flags(ts, hits)
     assert flags[np.isclose(ts, 3.0)].all() and flags[np.isclose(ts, 1.5)].all() and not flags[ts < 1.45].any()
+
+
+def test_degenerate_homographies_are_rejected_and_do_not_break_the_overlap():
+    import numpy as np
+
+    from aifootball.geometry.registration import _overlap, sane_homography
+
+    zoom = np.diag([2.0, 2.0, 1.0])
+    assert sane_homography(np.eye(3)) and sane_homography(zoom)
+    line = np.array([[1.0, 2.0, 0.0], [2.0, 4.0, 0.0], [0.0, 0.0, 1.0]])  # все точки на одну прямую
+    assert not sane_homography(line)
+    assert not sane_homography(np.full((3, 3), np.nan))
+    corners = np.array([[0, 0], [100, 0], [100, 50], [0, 50]], float)
+    assert _overlap(np.eye(3), np.zeros((3, 3)), corners, 5000.0) == 0.0

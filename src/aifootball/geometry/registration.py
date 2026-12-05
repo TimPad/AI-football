@@ -38,6 +38,7 @@ MIN_FEATURES = 200  # меньше особых точек (заставка, с
 # Меньше согласных точек — сверке не верим. Кадр, сверенный с опорным хотя бы по стольким точкам, привязан:
 # на ВШЭ кадры с 40–59 точками расходятся с прототипом на 4–5 см по медиане, как и с 60–120.
 MIN_INLIERS = 40
+MIN_AREA_SCALE = 0.02  # масштаб площади между кадрами вне 0,02–50 — вырожденная гомография (зум трансляции 0,8–1,8)
 KEY_MIN_INLIERS = 100  # новый опорный — только из уверенно привязанного кадра (смазанный кадр — плохой опорный)
 KEY_OVERLAP = 0.6
 # Согласных с опорным всё меньше, хотя вид ещё перекрывается (мало деталей, зум): новый опорный, пока кадр
@@ -114,9 +115,23 @@ class _Matcher:
         if H is None or inliers is None:
             return None
         keep = inliers.ravel().astype(bool)
-        if keep.sum() < min_inliers:
+        if keep.sum() < min_inliers or not sane_homography(H):
             return None
         return H / H[2, 2], int(keep.sum()), src[keep], dst[keep]
+
+
+def sane_homography(H) -> bool:
+    """Гомография невырождена: числа конечны, масштаб площади (определитель аффинной части) в разумных пределах.
+
+    MAGSAC возвращает почти вырожденную матрицу, когда согласные точки легли почти на одну линию (крупный план
+    баннера, повтор). Такой кадр, ставший опорным, ломал привязку дальше: обращение его матрицы падает
+    («Singular matrix», ВШЭ Ю — Мархур, 29.11.2026, 32-я минута записи).
+    """
+    if H is None or not np.isfinite(H).all() or abs(H[2, 2]) < 1e-12:
+        return False
+    H = H / H[2, 2]
+    area = abs(float(np.linalg.det(H[:2, :2])))
+    return MIN_AREA_SCALE < area < 1 / MIN_AREA_SCALE and abs(float(np.linalg.det(H))) > 1e-9
 
 
 def overlay_mask(shape: tuple[int, int], overlay: Iterable) -> np.ndarray:
@@ -141,7 +156,10 @@ def _overlap(H_cur, H_key, corners, area, symmetric=True):
     symmetric: пересечение / меньшая площадь (выбор кандидатов при разном зуме); иначе — доля текущего кадра,
     покрытая опорным (решение о новом опорном). Кадр, уходящий за плоскость опорного, — 0.
     """
-    p = np.linalg.inv(H_key) @ H_cur @ np.vstack([corners.T, np.ones(4)])
+    try:
+        p = np.linalg.inv(H_key) @ H_cur @ np.vstack([corners.T, np.ones(4)])
+    except np.linalg.LinAlgError:
+        return 0.0
     if (p[2] <= 1e-9).any():
         return 0.0
     pts = (p[:2] / p[2]).T
