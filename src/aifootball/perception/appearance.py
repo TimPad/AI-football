@@ -118,4 +118,11 @@ def siglip_embedder(models: Path | None):
     import os
 
     os.environ.setdefault('HF_HUB_OFFLINE', '1')
-    return TimmEmbedder('siglip', cache)
+    # Одна модель на процесс: признаки фрагментов и проверка связок склейки берут её по очереди.
+    key = str(cache.resolve())
+    if key not in _EMBEDDERS:
+        _EMBEDDERS[key] = TimmEmbedder('siglip', cache)
+    return _EMBEDDERS[key]
+
+
+_EMBEDDERS: dict[str, TimmEmbedder] = {}

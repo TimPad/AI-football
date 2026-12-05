@@ -556,8 +556,15 @@ def package_result(
     )
     labelled = normalized.join(labels, on='track_id').with_columns(team=pl.col('team_index'), role=pl.col('role_index'))
     bounds = {t['track_id']: (t['intervals'][0][0], t['intervals'][-1][1]) for t in indexed}
+    # Связки по движению проверяются по внешности на концах фрагментов (perception.link_look); без весов SigLIP —
+    # только по движению, как раньше (предупреждение о весах уже есть у признаков фрагментов).
+    from aifootball.perception.appearance import siglip_embedder
+    from aifootball.perception.link_look import link_checker
+
+    embed = siglip_embedder(models)
+    look = link_checker(Path(video_path), tracks, embed) if embed is not None else None
     groups = track_groups(
-        labelled, venue.width_m, max_gap_s=venue.max_gap_s if venue.is_ptz else MAX_GAP_S, bounds=bounds
+        labelled, venue.width_m, max_gap_s=venue.max_gap_s if venue.is_ptz else MAX_GAP_S, bounds=bounds, look=look
     )
     for name, value in [
         ('report.json', report),

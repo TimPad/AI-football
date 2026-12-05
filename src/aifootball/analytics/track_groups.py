@@ -123,12 +123,22 @@ def track_groups(
     *,
     max_gap_s: float = MAX_GAP_S,
     bounds: dict[int, tuple[float, float]] | None = None,
+    look=None,
 ) -> list[dict]:
-    """Кандидаты-игроки: цепочки треков одного человека (только из known, если задан)."""
+    """Кандидаты-игроки: цепочки треков одного человека (только из known, если задан).
+
+    look — проверка по внешности (perception.link_look.link_checker): [(из, в)] -> {(из, в): сходство или None}.
+    Связка со сходством ниже LINK_MIN_LOOK не ставится; без кадров (None) остаётся.
+    """
     tracks = track_ends(state, bounds)
     if known is not None:
         tracks = {t: v for t, v in tracks.items() if t in known}
     links = link_tracks(tracks, width_m, max_gap_s=max_gap_s)
+    if look is not None and links:
+        from aifootball.perception.link_look import LINK_MIN_LOOK
+
+        scores = look([(a, b) for a, (b, _) in links.items()])
+        links = {a: (b, c) for a, (b, c) in links.items() if (s := scores.get((a, b))) is None or s >= LINK_MIN_LOOK}
     has_prev = {nxt for nxt, _ in links.values()}
     groups = []
     for start in sorted(t for t in tracks if t not in has_prev):
