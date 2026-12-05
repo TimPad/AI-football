@@ -1,10 +1,12 @@
+import { useState } from 'react';
+import { ListSearch, matchesSearch } from '../../components/ListSearch';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
 import { PublicMatchCenter } from './match-center/PublicMatchCenter';
 export function PublicHome() {
   return <PublicMatchCenter />;
 }
 
-import { ArrowUpRight, Trophy } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { all, api } from '../../api/client';
 import type { PublicMatch, PublicTournament } from '../../api/domain';
@@ -24,21 +26,22 @@ import { Schedule } from './Schedule';
 export function PublicTournamentCatalog() {
   useDocumentTitle('Турниры');
   const state = useLoad(() => all<PublicTournament>('/public/tournaments'), 'public-tournaments');
+  const [search, setSearch] = useState('');
+  const filtered = state.data?.filter((t) => matchesSearch(t, search)) ?? [];
   return (
     <>
-      <div className="spectator-intro">
-        <Trophy />
-        <h1>Футбол, который нас объединяет</h1>
-        <p>Выберите турнир, чтобы посмотреть расписание, результаты и трансляции матчей.</p>
+      <div className="page-head">
+        <h1>Турниры</h1>
+        <ListSearch label="Турнир или сезон" value={search} onChange={setSearch} />
       </div>
       {!state.data ? (
         <Loading error={state.error} retry={state.reload} />
       ) : (
         <>
           <ErrorBox error={state.error} />
-          {state.data.length ? (
+          {filtered.length ? (
             <div className="public-tournaments">
-              {state.data.map((t) => (
+              {filtered.map((t) => (
                 <Link className="public-tournament" key={t.id} to={`/watch/tournaments/${t.id}`}>
                   <span className="muted">Сезон {t.season}</span>
                   <h2>{t.name}</h2>
@@ -51,7 +54,11 @@ export function PublicTournamentCatalog() {
               ))}
             </div>
           ) : (
-            <Empty>Турниров пока нет. Расписание появится здесь, когда организатор добавит матчи.</Empty>
+            <Empty>
+              {search.trim()
+                ? 'Совпадений нет'
+                : 'Турниров пока нет. Расписание появится здесь, когда организатор добавит матчи.'}
+            </Empty>
           )}
         </>
       )}

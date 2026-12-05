@@ -1,5 +1,5 @@
 :root {
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
   color: var(--text);
   background: var(--app-bg);
   font-synthesis: none;
@@ -55,6 +55,12 @@ button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+}
+button.primary,
+a.button.primary {
+  border-radius: 999px;
+  font-weight: 620;
+  padding-inline: 19px;
 }
 button.primary:hover {
   background: var(--accent-strong);
@@ -116,10 +122,11 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 28px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  line-height: 36px;
+  font-size: clamp(1.5rem, 1.25rem + 1vw, 2rem);
+  font-weight: 680;
+  letter-spacing: -0.033em;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
 }
 h2 {
   font-size: 20px;
@@ -184,8 +191,9 @@ p {
 .surface {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 26px 28px;
+  border-radius: var(--radius-panel);
+  padding: 24px;
+  min-width: 0;
 }
 .calendar {
   padding: 0;
@@ -234,8 +242,8 @@ p {
   min-width: 0;
   color: var(--text);
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
   padding: 10px 12px;
   min-height: 40px;
   font-size: 14px;
@@ -279,6 +287,7 @@ p {
 }
 .table-scroll {
   overflow: auto;
+  scrollbar-width: thin;
 }
 table {
   border-collapse: collapse;
@@ -288,15 +297,15 @@ table {
 }
 th {
   font-size: 12px;
-  font-weight: 500;
   color: var(--muted);
   background: var(--surface-2);
   padding: 14px 18px;
   border-block: 1px solid var(--line);
   white-space: nowrap;
+  font-weight: 600;
 }
 td {
-  padding: 22px 18px;
+  padding: 16px 18px;
   border-bottom: 1px solid var(--border);
 }
 th:first-child,
@@ -383,10 +392,12 @@ td .strong {
 }
 .modal {
   width: min(840px, 100%);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  min-width: 0;
+  overscroll-behavior: contain;
   overflow: auto;
   background: var(--surface);
-  border-radius: 10px;
+  border-radius: var(--radius-dialog);
   padding: 28px;
   box-shadow: 0 18px 80px #10212b33;
 }
@@ -414,21 +425,35 @@ td .strong {
   border-color: transparent;
 }
 .login {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
   padding: 24px;
 }
+:is(.app-logo, .login-brand) b {
+  display: inline-grid;
+  place-items: center;
+  background: #19342f;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px #c5edc52e;
+  border-radius: 34%;
+  letter-spacing: -0.055em;
+  line-height: 1;
+  font-weight: 740;
+  width: 1.75em;
+  height: 1.75em;
+}
 .login-brand {
-  color: var(--nav);
-  font-size: 30px;
   letter-spacing: -1px;
   margin-bottom: 24px;
-}
-.login-brand b {
-  color: var(--ok);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 650;
 }
 .login .surface {
   width: min(440px, 100%);
@@ -520,7 +545,7 @@ summary {
     font-size: 11px;
   }
   .modal {
-    padding: 22px 18px;
+    padding: 16px 18px;
   }
   .overlay {
     padding: 12px;
@@ -648,7 +673,7 @@ summary {
   display: flex;
   background: var(--hover);
   padding: 4px;
-  border-radius: 6px;
+  border-radius: 18px;
 }
 .segmented button {
   background: transparent;
@@ -1042,27 +1067,6 @@ summary {
 :root {
   --public-width: var(--public-max);
 }
-.spectator-intro {
-  max-width: 720px;
-  margin: 15px 0 48px;
-}
-.spectator-intro > svg {
-  width: 32px;
-  height: 32px;
-  margin-bottom: 24px;
-  color: var(--ok);
-}
-.spectator-intro h1 {
-  font-size: 46px;
-  line-height: 1.16;
-  letter-spacing: -1.8px;
-}
-.spectator-intro p {
-  font-size: 17px;
-  color: var(--text-muted);
-  margin-top: 20px;
-  max-width: 610px;
-}
 .public-tournaments {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1070,8 +1074,9 @@ summary {
 }
 .public-tournament {
   background: var(--surface);
-  border-top: 3px solid var(--accent);
-  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: 22px;
   display: block;
   overflow-wrap: anywhere;
 }
@@ -1158,16 +1163,6 @@ summary {
   font-size: 12px;
 }
 @media (max-width: 760px) {
-  .spectator-intro {
-    margin: 0 0 32px;
-  }
-  .spectator-intro h1 {
-    font-size: 34px;
-    letter-spacing: -1px;
-  }
-  .spectator-intro p {
-    font-size: 15px;
-  }
   .public-tournaments {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -2256,5 +2251,127 @@ summary {
   }
   .rating-table td {
     padding: 14px 10px;
+  }
+}
+
+/* The material belongs to navigation. Content, photos and charts keep their own backgrounds. */
+:root {
+  --bar-fill: var(--surface);
+  --bar-filter: none;
+  scroll-padding-top: calc(var(--bar-height) + 14px);
+  accent-color: var(--accent-line);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root {
+    --bar-fill: var(--glass-tint);
+    --bar-filter: blur(18px) saturate(1.3);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --bar-fill: var(--surface);
+    --bar-filter: none;
+  }
+}
+.public-shell,
+.cabinet,
+.captain-shell,
+.login {
+  background: radial-gradient(ellipse 90% 100% at 18% 0%, var(--wash), transparent) top / 100% 380px no-repeat;
+}
+.skip-main {
+  position: fixed;
+  top: 10px;
+  left: 16px;
+  z-index: 50;
+  padding: 12px 18px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  transform: translateY(-150%);
+}
+.skip-main:focus {
+  transform: none;
+}
+.login {
+  background:
+    radial-gradient(ellipse at 20% 0%, var(--wash), transparent 55%),
+    radial-gradient(ellipse at 86% 96%, var(--accent-soft), transparent 50%);
+}
+.login .surface {
+  padding: clamp(22px, 5vw, 38px);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--glass-shadow);
+}
+.login .surface a {
+  color: var(--link);
+}
+.login input,
+.login button.primary {
+  min-height: 46px;
+}
+a.button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+button.primary:active:not(:disabled),
+a.button.primary:active {
+  background: var(--accent-strong);
+}
+.page-head {
+  flex-wrap: wrap;
+}
+.page-head > div {
+  min-width: 0;
+}
+tbody tr:last-child td {
+  border-bottom-color: transparent;
+}
+@media (hover: hover) {
+  tbody tr:has(a):hover {
+    background-color: var(--surface-2);
+  }
+}
+body:has(.overlay) {
+  overflow: hidden;
+}
+.modal > .row:first-child > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal > .row:first-child > button {
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--hover);
+  border: 0;
+}
+.modal {
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+@media (max-width: 760px) {
+  :root {
+    --bar-height: 64px;
+    --radius-panel: 17px;
+  }
+  .page-head {
+    gap: 12px;
+  }
+  .overlay {
+    padding: 8px;
+  }
+  .modal {
+    max-height: calc(100dvh - 16px);
+    padding-inline: 16px;
+  }
+  .field input:not([type="checkbox"]),
+  .field select,
+  .field textarea {
+    font-size: 16px;
+  }
+  button.primary,
+  a.button,
+  .field input:not([type="checkbox"]),
+  .field select {
+    min-height: 44px;
   }
 }

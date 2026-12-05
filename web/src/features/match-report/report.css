@@ -21,7 +21,7 @@
 }
 .report-aside {
   position: sticky;
-  top: 16px;
+  top: calc(var(--bar-height) + 16px);
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -37,7 +37,7 @@
 .report-block {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   padding: 20px 24px;
   min-width: 0;
 }

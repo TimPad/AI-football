@@ -90,10 +90,10 @@ export function MatchRow({
       </span>
       <span className="center-match-score">
         <Score match={m} />
-        {m.status === 'live' && <small>Опубликованный счёт</small>}
       </span>
-      {(tournament || place || video || extra) && (
+      {(tournament || place || video || extra || m.status === 'live') && (
         <span className="center-match-meta">
+          {m.status === 'live' && <span>{known ? 'Опубликованный счёт' : 'Счёт не опубликован'}</span>}
           {tournament && <span>{tournament}</span>}
           {place && <span>{place}</span>}
           {video && <Radio aria-label="Есть видео" />}

@@ -4,23 +4,32 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import './shell.css';
 
 export function PublicShell() {
+  const { pathname } = useLocation();
+  const matchSection = pathname === '/' || pathname === '/watch' || pathname.startsWith('/watch/matches/');
   return (
     <div className="public-shell">
+      <a className="skip-main" href="#main-content">
+        К содержимому
+      </a>
       <header className="public-header">
         <div className="public-header-inner">
-          <Link className="app-logo" to="/">
-            <b>AI</b> Football
+          <Link className="app-logo" aria-label="AI Football" to="/">
+            <b>AI</b> <span>Football</span>
           </Link>
           <nav aria-label="Навигация зрителя">
-            <NavLink to="/" end>
+            <Link
+              to="/"
+              className={matchSection ? 'active' : undefined}
+              aria-current={matchSection ? (pathname === '/' ? 'page' : 'location') : undefined}
+            >
               Матчи
-            </NavLink>
+            </Link>
             <NavLink to="/watch/tournaments">Турниры</NavLink>
             <SignInMenu />
           </nav>
         </div>
       </header>
-      <main className="public-main">
+      <main className="public-main" id="main-content" tabIndex={-1}>
         <Outlet />
       </main>
       <footer className="public-footer">AI Football · Матчи, расписание и трансляции</footer>

@@ -199,3 +199,54 @@ describe('identity grid', () => {
     );
   });
 });
+
+describe('teams in frame preview', () => {
+  function preview(taken = false) {
+    vi.mocked(api).mockResolvedValue({ frames: [] });
+    const onCommand = vi.fn().mockResolvedValue(undefined);
+    const onPaint = vi.fn();
+    const onChange = vi.fn();
+    render(
+      <IdentityGrid
+        run={run}
+        assignments={taken ? [...base, { track_id: 7, player_id: 'p9' }] : base}
+        sideMap={sideMap}
+        absent={['p2']}
+        disabled={false}
+        onCommand={onCommand}
+        onPaint={onPaint}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Кадры фрагмента 0:50–1:30' }));
+    const dialog = within(screen.getByRole('dialog'));
+    return { dialog, onCommand, onPaint, onChange };
+  }
+
+  it('assigns an opponent through a team-changing command and keeps absent players hidden', async () => {
+    const { dialog, onCommand, onChange } = preview();
+    expect(dialog.getByRole('group', { name: 'Север' })).not.toHaveTextContent('игрок 2');
+    fireEvent.click(within(dialog.getByRole('group', { name: 'Юг' })).getByRole('button', { name: /Юг · игрок 1/ }));
+    expect(onCommand).toHaveBeenCalledWith([{ track_id: 2, cuts: [], parts: [{ player_id: 'p9' }] }]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(await screen.findByRole('dialog', { name: 'Кадры 2:50–2:55' })).toBeInTheDocument();
+  });
+
+  it('blocks overlapping opponents and opens per-frame editing without changing anything', () => {
+    const { dialog, onCommand, onPaint, onChange } = preview(true);
+    fireEvent.keyDown(window, { shiftKey: true, code: 'Digit1', key: '!' });
+    expect(dialog.getByText(/мешает фрагмент 0:00–2:30/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Разметить по кадрам' }));
+    expect(onPaint).toHaveBeenCalledWith(expect.objectContaining({ trackIds: [2] }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it('keeps the same tile open and explains a failed team change', async () => {
+    const { dialog, onCommand } = preview();
+    onCommand.mockRejectedValueOnce(Error('Повторите попытку'));
+    fireEvent.click(dialog.getByRole('button', { name: /Юг · игрок 1/ }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Повторите попытку');
+    expect(screen.getByRole('dialog', { name: 'Кадры 0:50–1:30' })).toBeInTheDocument();
+  });
+});

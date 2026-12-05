@@ -18,7 +18,7 @@
 }
 .track-evidence.focused-review-media .track-thumb,
 .track-evidence.focused-review-media .thumb-missing {
-  inline-size: min(100%, 10rem);
+  inline-size: min(100%, 13rem);
 }
 .focused-review-picker select {
   inline-size: min(100%, 20rem);
@@ -54,7 +54,7 @@
 }
 .review-bar .side-map {
   flex: 1;
-  min-width: 320px;
+  min-width: min(320px, 100%);
   margin: 0;
 }
 .review-bar .field {
@@ -205,7 +205,7 @@
   display: grid;
   gap: 12px;
   position: sticky;
-  top: 72px;
+  top: calc(var(--bar-height) + 16px);
 }
 .review-inspector h3 {
   margin: 0;
@@ -292,16 +292,19 @@
 }
 /* Сопоставление по кандидатам-игрокам */
 .review-mode {
-  display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 4px;
+  background: var(--hover);
+  border-radius: var(--radius-panel);
 }
 .review-mode button {
   min-height: 36px;
   padding: 6px 14px;
   border: 0;
-  border-radius: 0;
+  border-radius: 16px;
+  background: transparent;
 }
 .review-mode button[aria-pressed="true"] {
   background: var(--accent);
@@ -777,14 +780,13 @@
 }
 .glimpse-actions {
   position: sticky;
-  bottom: -28px;
+  bottom: -24px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 16px -28px -28px;
+  margin: 16px -28px -24px;
   padding: 12px 28px;
   border-top: 1px solid var(--line);
-  background: var(--surface);
 }
 .glimpse-actions button[aria-pressed="true"] {
   border-color: var(--accent-line);
@@ -792,8 +794,8 @@
 }
 @media (max-width: 760px) {
   .glimpse-actions {
-    bottom: -22px;
-    margin: 16px -18px -22px;
+    bottom: -24px;
+    margin: 16px -16px -24px;
     padding: 12px 18px;
   }
 }
@@ -825,4 +827,143 @@
 .grid-label {
   font-size: 13px;
   font-weight: 500;
+}
+
+.focused-review {
+  grid-template-columns: minmax(0, 1fr);
+}
+.focused-review-heading h3 {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+.review-question {
+  margin: 0;
+  font-size: clamp(1.16rem, 1rem + 0.6vw, 1.5rem);
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.focused-review-media {
+  border-radius: var(--radius);
+  padding: 12px 0;
+}
+.focused-review-actions {
+  gap: 8px;
+}
+.focused-review-actions button:last-child {
+  margin-left: auto;
+}
+.focused-review-actions button:nth-last-child(-n + 2) {
+  color: var(--text-muted);
+  border-color: transparent;
+}
+.focused-review-picker:not([hidden]) {
+  padding: 14px;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+}
+.glimpse-actions {
+  background: var(--bar-fill);
+  -webkit-backdrop-filter: var(--bar-filter);
+  backdrop-filter: var(--bar-filter);
+}
+@media (max-width: 600px) {
+  .focused-review-actions button {
+    flex: 1 1 44%;
+    min-height: 44px;
+    padding-inline: 6px;
+  }
+  .focused-review-picker select {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+.track-evidence.focused-review-media {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px;
+}
+.review-frames {
+  min-width: 0;
+  width: 100%;
+  overflow: auto;
+  max-height: 55dvh;
+  text-align: center;
+}
+.review-frames > :not([hidden]) {
+  display: block;
+  margin-inline: auto;
+}
+.review-zoom {
+  border-radius: 999px;
+  justify-self: end;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.focused-review-media:not(:has(img:not([hidden]))) .review-zoom {
+  display: none;
+}
+.review-zoom[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--selected-ink);
+}
+.review-zoom[aria-pressed="true"] + .review-frames .track-thumb {
+  inline-size: min(200%, 26rem);
+  max-width: none;
+}
+.review-zoom[aria-pressed="true"] + .review-frames .track-storyboard {
+  inline-size: min(200%, 96rem);
+  max-width: none;
+}
+@media (pointer: coarse) {
+  .review-zoom {
+    min-height: 44px;
+  }
+}
+
+.glimpse-scope {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.glimpse-rosters {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.glimpse-rosters fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.glimpse-rosters legend {
+  font-weight: 650;
+  max-width: 100%;
+  padding: 0;
+}
+.glimpse-players {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 4px;
+  padding: 4px;
+  overflow: auto;
+  max-height: min(22dvh, 190px);
+}
+.glimpse-players .glimpse-player {
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 8px;
+}
+@media (max-height: 650px), (max-width: 480px) {
+  .glimpse-actions {
+    position: static;
+  }
 }

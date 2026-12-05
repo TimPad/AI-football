@@ -112,9 +112,21 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   await page.goto(`${path}?tab=review`);
   // По умолчанию открыта сетка; выборочная проверка — по кнопке.
   await expect(page.getByRole('region', { name: 'Сетка разметки' })).toBeVisible();
+  await page.route('**/track-storyboards/*', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="150"><text x="40" y="40">7</text></svg>',
+    }),
+  );
   await page.getByRole('button', { name: 'Выборочная проверка', exact: true }).click();
   const focused = page.getByRole('region', { name: 'Выборочная проверка треков' });
   await expect(focused.getByRole('heading', { name: /^Трек \d+/ })).toHaveCount(1);
+  const frames = focused.locator('.track-storyboard');
+  await expect(frames).toBeVisible();
+  const width = await frames.evaluate((img) => img.clientWidth);
+  await focused.getByRole('button', { name: 'Увеличить кадры' }).click();
+  expect(await frames.evaluate((img) => img.clientWidth)).toBeGreaterThan(width * 1.9);
+  await page.unroute('**/track-storyboards/*');
   await focused.getByRole('button', { name: 'Пропустить', exact: true }).click();
   await expect(focused.getByRole('heading', { name: /^Трек \d+/ })).toBeFocused();
   await page.getByRole('button', { name: 'Очередь', exact: true }).click();
@@ -168,4 +180,25 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
     ).toBe(true);
     await page.screenshot({ path: `test-results/identity-queue-${width}.png`, fullPage: true });
   }
+
+  // A wrong team and its player must change together, without touching the other tile.
+  await page.getByRole('button', { name: 'Сетка', exact: true }).click();
+  await grid.getByLabel('Показать').selectOption('all');
+  await grid.getByRole('button', { name: 'Кадры фрагмента 0:00–1:00', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Кадры 0:00–1:00' });
+  const opponent = people.away[0];
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 820 });
+    await expect(dialog.getByRole('button', { name: new RegExp(opponent.name) })).toBeVisible();
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: `test-results/frame-teams-${width}.png` });
+  }
+  await dialog.getByRole('button', { name: new RegExp(opponent.name) }).click();
+  await expect.poll(() => mine(opponent.id)).toEqual([1]);
+  const updated = (await saved()).tracks;
+  expect(updated.find((t: { track_id: number }) => t.track_id === 1).team).toBe('B');
+  expect(updated.find((t: { track_id: number }) => t.track_id === 2).team).toBe('A');
+  await expect(page.getByRole('dialog', { name: 'Кадры 2:00–4:00' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(grid.getByRole('button', { name: 'Кадры фрагмента 0:00–1:00', exact: true })).toHaveCount(0);
 });

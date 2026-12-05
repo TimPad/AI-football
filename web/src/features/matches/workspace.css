@@ -225,3 +225,17 @@
 .video-upload-form input {
   max-width: 100%;
 }
+
+.cabinet-match-head .back {
+  background: var(--surface);
+  border-radius: 50%;
+}
+.cabinet-match-head {
+  margin-bottom: 20px;
+}
+.cabinet-score {
+  letter-spacing: -0.04em;
+}
+.report-sections button {
+  border-radius: 999px;
+}

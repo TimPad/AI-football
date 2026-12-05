@@ -1,3 +1,4 @@
+import { ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { clock, type identityConflicts, intervalsClash } from './candidates';
@@ -13,6 +14,16 @@ const reasonText: Record<FocusedTrack['reason'], string> = {
   team: 'Команда на видео не определена.',
   events: 'Трек участвует в пасе или ударе.',
   sample: 'Образец для проверки.',
+};
+
+const question: Record<FocusedTrack['reason'], string> = {
+  overlap: 'На каком треке этот игрок?',
+  stitch: 'До и после склейки один и тот же игрок?',
+  lineup: 'Кому принадлежит номер на форме?',
+  link: 'На связанных треках один и тот же игрок?',
+  team: 'За какую команду играет участник?',
+  events: 'Кто участвовал в эпизоде?',
+  sample: 'Кто на кадрах?',
 };
 
 type Track = AnalysisRun['tracks'][number];
@@ -68,6 +79,7 @@ export function FocusedIdentityQueue({
   });
   const current = waiting.find(({ id }) => !skipped.includes(id));
   const track = current && byId.get(current.id);
+  const questionId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const needsFocus = useRef(false);
   const wasVisible = useRef(visible);
@@ -95,11 +107,14 @@ export function FocusedIdentityQueue({
       {current && track ? (
         <>
           <div className="row wrap focused-review-heading">
-            <h3 ref={title} tabIndex={-1}>
+            <h3 ref={title} tabIndex={-1} aria-describedby={questionId}>
               Трек {track.track_id}
             </h3>
             <span className="muted small">Осталось {waiting.length - done}</span>
           </div>
+          <p id={questionId} className="review-question">
+            {question[current.reason]}
+          </p>
           <FocusedReviewCard
             key={track.track_id}
             run={run}
@@ -178,6 +193,7 @@ function FocusedReviewCard({
   onAssign: (value: string) => void;
   onSkip: () => void;
 }) {
+  const [zoomed, setZoomed] = useState(false);
   const [choose, setChoose] = useState(false);
   const [playerId, setPlayerId] = useState('');
   const pickerId = useId();
@@ -216,7 +232,18 @@ function FocusedReviewCard({
         {reason === 'stitch' && track.review_join_s != null && <span>Стык около {clock(track.review_join_s)}</span>}
       </div>
       <div className="track-evidence focused-review-media">
-        <TrackEvidence run={run} track={track} />
+        <button
+          type="button"
+          className="review-zoom"
+          aria-pressed={zoomed}
+          aria-label="Увеличить кадры"
+          onClick={() => setZoomed((v) => !v)}
+        >
+          {zoomed ? <ZoomOut aria-hidden="true" /> : <ZoomIn aria-hidden="true" />} 2×
+        </button>
+        <section className="review-frames" aria-label="Кадры игрока" tabIndex={zoomed ? 0 : undefined}>
+          <TrackEvidence run={run} track={track} />
+        </section>
       </div>
       {(currentPlayer || hintedPlayer || suggestion?.number) && (
         <div className="row wrap small">

@@ -672,6 +672,7 @@ export function IdentityReview({
             absent={absent}
             disabled={disabled || splitting || !!painting}
             onInspect={splitEnabled ? inspect : undefined}
+            onCommand={paintEnabled ? paintCommand : undefined}
             onPaint={paintEnabled ? (c) => openPainting(c.trackIds, c.team) : undefined}
             onChange={setAssignments}
           />

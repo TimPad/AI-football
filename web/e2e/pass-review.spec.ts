@@ -140,13 +140,16 @@ test('video passes are checked one by one; guests see the checked passes before 
   await expect(review.locator('.pass-review-title')).toContainText(
     `0:10 · ${people.home[0].name} → ${people.home[1].name}`,
   );
-  await review.getByRole('button', { name: /^Верно/ }).click();
+  await review.getByRole('button', { name: /^Готово, дальше/ }).click();
   // Вторая — «неточная» по видео; на записи её принял партнёр: делаем точной и указываем принявшего.
   await expect(review.locator('.pass-review-title')).toContainText('0:30');
   await review.getByRole('button', { name: /^Точная/ }).click();
-  await review.getByLabel('Принял').selectOption(people.home[1].id);
+  await review
+    .getByRole('group', { name: /^Принял/ })
+    .getByRole('button', { name: people.home[1].name })
+    .click();
   await review.screenshot({ path: 'test-results/pass-review.png' });
-  await review.getByRole('button', { name: /^Верно/ }).click();
+  await review.getByRole('button', { name: /^Готово, дальше/ }).click();
   await expect(review.getByRole('note')).toContainText('Все передачи проверены');
   await review.getByRole('button', { name: 'Сохранить и подтвердить проверку', exact: true }).click();
   // «2 / 2» черновик показывает и до ответа сервера: ждём, пока статистика перейдёт на проверенную версию.

@@ -14,6 +14,10 @@ it('offers one sign-in entry that leads to either cabinet', () => {
     </MemoryRouter>,
   );
   expect(screen.queryByRole('link', { name: /Кабинет/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'К содержимому' })).toHaveAttribute(
+    'href',
+    `#${screen.getByRole('main').id}`,
+  );
   const button = screen.getByRole('button', { name: 'Войти' });
   expect(button).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(button);

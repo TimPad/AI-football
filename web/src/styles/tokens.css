@@ -1,21 +1,21 @@
 /* Design lock 15.10.2026: docs/design/2026-10-15-ui-system.md; тёмная тема сайта зрителя — 28.10.2026. */
 :root {
-  --app-bg: #f4f6f8;
+  --app-bg: #f4f6f5;
   --surface: #fff;
-  --surface-2: #f8fafb;
-  --hover: #edf1f4;
+  --surface-2: #f7f9f8;
+  --hover: #ebefed;
   --text: #19221f;
-  --text-muted: #626d80;
-  --border: #e2e7ec;
-  --line-strong: #7d8893;
+  --text-muted: #52625e;
+  --border: #e1e7e4;
+  --line-strong: #78857f;
   --accent: #b8ec64;
   --accent-strong: #9fd94a;
   --accent-ink: #22361a;
   --accent-soft: #eef8dc;
   --accent-soft-ink: #22361a;
-  --accent-line: #5a9316;
+  --accent-line: #487611;
   --pitch: #172620;
-  --home: #488ee6;
+  --home: #316dbc;
   --away: #e9aa49;
   --ok: #2f7d32;
   --ok-soft: #e8f4e8;
@@ -27,11 +27,19 @@
   --info-soft: #eaf2fc;
   --live: #c62828;
   --logo-plate: transparent;
-  --selected-bg: #12212b;
+  --selected-bg: #19342f;
   --selected-ink: #fff;
   --link: #2f6db8;
   --focus: #3479ce;
-  --radius: 8px;
+  --radius: 12px;
+  --radius-panel: 20px;
+  --radius-dialog: 24px;
+  --bar-height: 72px;
+  --glass-tint: rgb(255 255 255 / 82%);
+  --glass-edge: rgb(255 255 255 / 92%);
+  --glass-shadow: 0 1px 3px #12332912, 0 10px 28px -13px #12332926;
+  --lift: 0 1px 4px #12332912;
+  --wash: #e6f0e8;
   --rail: 224px;
   --public-max: 1440px;
   --space-1: 4px;
@@ -53,11 +61,16 @@
 @media (prefers-color-scheme: dark) {
   :root:has(.public-shell) {
     --app-bg: #0f1412;
+    --glass-tint: rgb(29 38 35 / 90%);
+    --glass-edge: rgb(218 255 240 / 14%);
+    --glass-shadow: 0 2px 8px #0002, 0 12px 28px -14px #0006;
+    --lift: 0 1px 4px #0003;
+    --wash: #192921;
     --surface: #171d1a;
     --surface-2: #1c2420;
     --hover: #232c28;
     --text: #e8eeea;
-    --text-muted: #a3aea8;
+    --text-muted: #afbeb6;
     --border: #2b3530;
     --line-strong: #6b7a73;
     --accent: #b8ec64;

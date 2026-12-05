@@ -163,7 +163,7 @@
   display: grid;
   gap: 12px;
   position: sticky;
-  top: 72px;
+  top: calc(var(--bar-height) + 16px);
 }
 .guest-head {
   display: flex;

@@ -25,7 +25,10 @@ function CatalogMenu() {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        box.current?.querySelector('button')?.focus();
+      }
     };
     document.addEventListener('mousedown', outside);
     document.addEventListener('keydown', onEscape);
@@ -37,7 +40,12 @@ function CatalogMenu() {
   const here = CATALOG.some((c) => location.pathname.startsWith(c.to));
   return (
     <div className="catalog-menu" ref={box}>
-      <button className={`catalog-toggle${here ? ' active' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className={`catalog-toggle${here ? ' active' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
         <BookOpen />
         Справочники
         <ChevronDown />
@@ -61,11 +69,40 @@ export function CabinetShell() {
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const [rail, setRail] = useState<ReactNode>(null);
-  useEffect(() => setOpen(false), [location.pathname]);
+  const menu = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLElement>(null);
+  useEffect(() => setOpen(false), [location.key]);
+  useEffect(() => {
+    if (!open) return;
+    const active = drawer.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    (active ?? drawer.current?.querySelector('a'))?.focus();
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        menu.current?.focus();
+      }
+    };
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const closeOnResize = () => {
+      if (wide.matches) setOpen(false);
+    };
+    wide.addEventListener('change', closeOnResize);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      wide.removeEventListener('change', closeOnResize);
+      document.removeEventListener('keydown', onEscape);
+    };
+  }, [open]);
   return (
     <div className={`cabinet${rail ? '' : ' no-rail'}`}>
+      <a hidden={open} className="skip-main" href="#main-content">
+        К содержимому
+      </a>
       <header className="cabinet-top">
         <button
+          type="button"
+          ref={menu}
+          aria-controls="cabinet-drawer"
           className="icon-button cabinet-menu"
           onClick={() => setOpen(!open)}
           aria-label="Меню"
@@ -95,13 +132,18 @@ export function CabinetShell() {
               <small>{auth.session?.can_manage_analytics ? 'Админ+' : 'Администратор'}</small>
             </span>
           </span>
-          <button className="icon-button" onClick={() => void auth.logout()} aria-label="Выйти">
+          <button type="button" className="icon-button" onClick={() => void auth.logout()} aria-label="Выйти">
             <LogOut />
           </button>
         </div>
       </header>
       {open && <div className="cabinet-shade" onClick={() => setOpen(false)} />}
-      <nav className={`cabinet-rail${open ? ' open' : ''}`} aria-label={rail ? 'Турнир' : 'Меню'}>
+      <nav
+        ref={drawer}
+        id="cabinet-drawer"
+        className={`cabinet-rail${open ? ' open' : ''}`}
+        aria-label={rail ? 'Турнир' : 'Меню'}
+      >
         {rail}
         <div className="rail-global">
           <NavLink to="/tournaments" end>
@@ -117,7 +159,7 @@ export function CabinetShell() {
           ))}
         </div>
       </nav>
-      <main className="cabinet-main">
+      <main inert={open} className="cabinet-main" id="main-content" tabIndex={-1}>
         <RailContext.Provider value={setRail}>
           <Outlet />
         </RailContext.Provider>

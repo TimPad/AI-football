@@ -11,9 +11,12 @@ export function CaptainShell() {
   const teams = useLoad(() => api<{ items: TeamProfile[] }>('/captain/teams'), location.pathname);
   return (
     <div className="captain-shell">
-      <header>
+      <a className="skip-main" href="#main-content">
+        К содержимому
+      </a>
+      <header className="captain-top">
         <Link className="app-logo" to="/">
-          AI Football
+          <b>AI</b> Football
         </Link>
         <Link to="/captain">Кабинет команды</Link>
         {(teams.data?.items.length ?? 0) > 0 && (
@@ -35,7 +38,7 @@ export function CaptainShell() {
         <span>{session!.display_name}</span>
         <button onClick={() => void logout()}>Выйти</button>
       </header>
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <Outlet />
       </main>
     </div>

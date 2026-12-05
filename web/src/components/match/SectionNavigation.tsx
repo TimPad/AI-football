@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import type { MouseEvent } from 'react';
+import { useSelectedStrip } from '../useSelectedStrip';
 export type SectionItem = { id: string; label: string; state?: 'attention' | 'done'; steps?: SectionItem[] };
 const STATE_TITLE = { attention: 'Требует внимания', done: 'Готово' } as const;
 
@@ -19,6 +20,7 @@ export function SectionNavigation({
   label?: string;
   href?: (id: string) => string;
 }) {
+  const strip = useSelectedStrip<HTMLDivElement>([selected, ...items.map((i) => i.id)].join('|'));
   const open = (e: MouseEvent, id: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -46,13 +48,15 @@ export function SectionNavigation({
   const steps = active?.steps && active.steps.length > 1 ? active.steps : null;
   if (!items.some((i) => i.steps))
     return (
-      <nav className="section-nav" aria-label={label}>
+      <nav ref={strip} className="section-nav" aria-label={label}>
         {items.map((i) => link(i, i.id === selected))}
       </nav>
     );
   return (
     <nav className="section-nav-steps" aria-label={label}>
-      <div className="section-nav">{items.map((i) => link(i, i === active && !steps, i === active && !!steps))}</div>
+      <div ref={strip} className="section-nav">
+        {items.map((i) => link(i, i === active && !steps, i === active && !!steps))}
+      </div>
       {steps && <div className="section-steps">{steps.map((s) => link(s, s.id === selected))}</div>}
     </nav>
   );

@@ -1,7 +1,7 @@
 .schedule {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   overflow: hidden;
 }
 .schedule-toolbar {

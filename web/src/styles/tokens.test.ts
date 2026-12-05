@@ -16,6 +16,8 @@ const TEXT = [
   ['--text', '--hover'],
   ['--text-muted', '--surface'],
   ['--text-muted', '--app-bg'],
+  ['--text-muted', '--wash'],
+  ['--text-muted', '--hover'],
   ['--text-muted', '--surface-2'],
   ['--link', '--surface'],
   ['--accent-ink', '--accent'],

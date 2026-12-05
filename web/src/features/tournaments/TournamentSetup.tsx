@@ -4,6 +4,7 @@ import { ApiError, all, api, post } from '../../api/client';
 import type { Entry, Match, RegVersion, Tournament } from '../../api/domain';
 import { ErrorBox, Field, Loading, useLoad } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
+import { useSelectedStrip } from '../../components/useSelectedStrip';
 import { useAuth } from '../auth/Auth';
 import { useDraft } from '../protocol/drafts';
 import type { Standings } from '../stages/api';
@@ -167,6 +168,7 @@ export function TournamentSetup() {
     const stages = await api<Standings>(`/tournaments/${id}/stages`);
     return { t, entries, rules, matches, stages };
   }, id);
+  const stepStrip = useSelectedStrip<HTMLElement>(state.data ? step : '');
   if (!state.data) return <Loading error={state.error} retry={state.reload} />;
   const d = state.data;
   const index = SETUP.findIndex(([key]) => key === step);
@@ -184,7 +186,7 @@ export function TournamentSetup() {
           Сохранить и выйти
         </Link>
       </div>
-      <nav className="setup-steps" aria-label="Шаги настройки">
+      <nav ref={stepStrip} className="setup-steps" aria-label="Шаги настройки">
         {STEPS.map(([key, label]) =>
           key === 'info' ? (
             <Link key={key} to={`/tournaments/${id}?tab=info`}>

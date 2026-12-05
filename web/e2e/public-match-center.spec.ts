@@ -41,7 +41,7 @@ test('calendar groups, preserved return, empty day and responsive layout', async
   await p.getByRole('button', { name: 'Фильтры' }).click();
   await expect(p.getByRole('dialog', { name: 'Фильтры' })).toBeVisible();
   await p.getByRole('link', { name: 'Каталог турниров →' }).click();
-  await expect(p.getByRole('heading', { name: 'Футбол, который нас объединяет' })).toBeVisible();
+  await expect(p.getByRole('heading', { name: 'Турниры', level: 1 })).toBeVisible();
   await guest.close();
 });
 

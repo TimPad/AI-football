@@ -19,7 +19,7 @@ export function PublicProtocolPage() {
   return (
     <main className="public-page">
       <Link className="login-brand" to="/">
-        AI <b>Football</b>
+        <b>AI</b> Football
       </Link>
       <p className="muted">Подтверждённый ручной протокол · версия {p.number}</p>
       <h1>

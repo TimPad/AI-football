@@ -224,7 +224,6 @@ button.pending {
 }
 .section-steps a[aria-current] {
   background: var(--accent-soft);
-  color: var(--text);
   font-weight: 620;
 }
 /* Пометка данных, полученных автоматически по видео */
@@ -269,7 +268,6 @@ button.pending {
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
   box-shadow: 0 12px 40px #10212b26;
 }
 .more-menu-list button {
@@ -357,4 +355,233 @@ a.button.primary:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+}
+
+.section-nav,
+.tabs {
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px;
+  border-radius: 22px;
+  background: var(--hover);
+  border: 0;
+  overflow-x: auto;
+  gap: 3px;
+  scrollbar-width: thin;
+}
+.section-nav a,
+.tabs button {
+  flex: none;
+  margin: 0;
+  padding: 10px 15px;
+  border: 0;
+  border-radius: 17px;
+}
+.section-nav a:is([aria-current], .open),
+.tabs button.active {
+  box-shadow: var(--lift);
+  background: var(--surface);
+  color: var(--text);
+}
+.section-steps a[aria-current] {
+  color: var(--accent-soft-ink);
+}
+.section-nav-steps {
+  min-width: 0;
+  max-width: 100%;
+}
+.more-menu-list {
+  border-radius: var(--radius-panel);
+}
+@media (max-width: 760px) {
+  .section-nav a,
+  .section-steps a,
+  .tabs button {
+    min-height: 44px;
+    align-content: center;
+  }
+}
+
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.list-tools .tabs {
+  margin: 0;
+  gap: 2px;
+  padding: 4px;
+}
+.list-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 14px 4px;
+  width: min(320px, 100%);
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.list-search:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.list-search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 42px;
+  padding: 0;
+  color: var(--text);
+  border: none;
+  background: none;
+  font-size: 16px;
+}
+.list-search input:focus {
+  outline: none;
+}
+.list-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.list-search button {
+  flex: none;
+  border-radius: 50%;
+}
+.catalog-results,
+.tournaments-results {
+  padding: 10px 14px;
+}
+.catalog-results td:last-child,
+.tournaments-results td:last-child {
+  width: 1%;
+}
+.catalog-results .actions {
+  gap: 4px;
+}
+.catalog-results td,
+.tournaments-results td {
+  padding: 10px 14px;
+}
+.catalog-results th,
+.tournaments-results th {
+  background: none;
+  padding: 12px 14px;
+  border-top: 0;
+}
+.catalog-results td:first-child,
+.tournaments-results td .strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.catalog-results .actions button,
+.tournaments-results td:last-child a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+.tournaments-results td:last-child a:hover {
+  background: var(--hover);
+}
+.public-tournaments {
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+  gap: 16px;
+}
+.public-tournament {
+  display: flex;
+  flex-direction: column;
+}
+.public-tournament h2 {
+  font-size: 20px;
+}
+.public-tournament p {
+  margin: 8px 0 26px;
+}
+.public-tournament > span:last-child {
+  margin-top: auto;
+}
+@media (max-width: 760px) {
+  .list-search {
+    width: 100%;
+  }
+  .catalog-results,
+  .tournaments-results {
+    padding: 4px 12px;
+  }
+  .catalog-results td,
+  .catalog-results th {
+    padding-inline: 4px;
+  }
+  .catalog-person {
+    gap: 8px;
+  }
+  .catalog-person span {
+    min-width: 0;
+  }
+  .catalog-person img {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+  .tournaments-results .table-scroll table {
+    min-width: 0;
+  }
+  .tournaments-results thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .tournaments-results tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    padding: 12px 4px;
+    gap: 4px 8px;
+  }
+  .tournaments-results tr + tr {
+    border-top: 1px solid var(--border);
+  }
+  .tournaments-results td {
+    border: 0;
+    padding: 0;
+    grid-column: 1;
+    overflow-wrap: anywhere;
+  }
+  .tournaments-results td:not(:first-child) {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .tournaments-results td:nth-child(2)::before {
+    content: "Сезон ";
+  }
+  .tournaments-results td:last-child {
+    grid-row: 1 / 4;
+    grid-column: 2;
+    align-self: center;
+    width: auto;
+  }
+}
+
+.catalog-results .actions {
+  flex-wrap: nowrap;
+}
+.catalog-results th:last-child {
+  text-align: center;
+}
+.captain-shell .captain-review-actions,
+.cabinet .import-save-bar {
+  background: var(--bar-fill);
+  -webkit-backdrop-filter: var(--bar-filter);
+  backdrop-filter: var(--bar-filter);
+  box-shadow: var(--glass-shadow);
+  border-radius: var(--radius-panel);
+  bottom: max(8px, env(safe-area-inset-bottom));
 }

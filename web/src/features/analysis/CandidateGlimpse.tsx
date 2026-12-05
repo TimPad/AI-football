@@ -154,12 +154,12 @@ export function GlimpseDialog({
           <TrackGlimpseRow key={track.track_id} run={run} track={track} />,
         ])}
       </ol>
+      {hint && <p className="muted small">{hint}</p>}
       {actions && (
         <div className="glimpse-actions" role="group" aria-label="Назначить плитку">
           {actions}
         </div>
       )}
-      {hint && <p className="muted small">{hint}</p>}
     </Modal>
   );
 }

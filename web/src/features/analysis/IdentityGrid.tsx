@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { errorText } from '../../api/client';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { GlimpseDialog } from './CandidateGlimpse';
 import { CandidateThumb } from './CandidateThumb';
 import { baseGroups, type Candidate, candidatesOf, clock, decisionOf, trackTopology } from './candidates';
 import { applyClass, gridOrder, PAGE_TILES, rangeKeys } from './grid';
+import type { PaintedTrack } from './paint';
 import { queuePlayers } from './queue';
 import { lookIndex, trackSpan } from './similar';
 import type { TrackInspection } from './TrackSplitEditor';
@@ -51,6 +53,7 @@ export function IdentityGrid({
   storageKey,
   onInspect,
   onPaint,
+  onCommand,
   onChange,
 }: {
   run: AnalysisRun;
@@ -62,6 +65,7 @@ export function IdentityGrid({
   onInspect?: (inspection: TrackInspection) => void;
   /** Раскраска кадров плитки: разрез трека и метки частей. */
   onPaint?: (candidate: Candidate) => void;
+  onCommand?: (tracks: PaintedTrack[]) => Promise<void>;
   onChange: (next: AnalysisAssignment[]) => void;
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
@@ -90,16 +94,22 @@ export function IdentityGrid({
   const [show, setShow] = useState(restored?.show ?? 'open');
   const [similarTo, setSimilarTo] = useState<string | null>(restored?.similarTo ?? null);
   const [requestedPage, setPage] = useState(restored?.useTiles ? restored.page : 0);
-  const [tiles, setTiles] = useState(() =>
+  const [snapshot, setTiles] = useState(() =>
     restored?.useTiles
       ? [...new Set(restored.tiles.filter((key) => byKey.get(key)?.team === team))]
       : gridOrder(index, candidates, team, assignments, show, similarTo),
   );
+  // After a team correction the old team's brush must never reach the moved tile.
+  const tiles = useMemo(() => snapshot.filter((key) => byKey.get(key)?.team === team), [snapshot, byKey, team]);
   const [brush, setBrush] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string | null>(null);
   // Плитка в окне быстрого просмотра (начало, середина и конец каждого фрагмента).
   const [peek, setPeek] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState('');
+  const other = team === 'A' ? 'B' : 'A';
+  const rivals = peek ? queuePlayers(index, run.context.rosters, sideMap[other], absent, []) : [];
   const [clashed, setClashed] = useState<string[]>([]);
   const [blockedBy, setBlockedBy] = useState<Record<string, number>>({});
   const lastTopology = useRef(topology);
@@ -144,7 +154,7 @@ export function IdentityGrid({
   function apply(keys: string[], value: string) {
     const picked = keys.flatMap((k) => {
       const c = byKey.get(k);
-      return c ? [c] : [];
+      return c?.team === team ? [c] : [];
     });
     const { next, skipped, blockedBy: by } = applyClass(index, assignments, picked, value);
     setClashed(skipped);
@@ -157,14 +167,36 @@ export function IdentityGrid({
   const peekPrev = peekIndex > 0 ? tiles[peekIndex - 1] : null;
   const peekNext = peekIndex >= 0 && peekIndex < tiles.length - 1 ? tiles[peekIndex + 1] : null;
   function peekAt(key: string | null) {
+    setMoveError('');
     setPeek(key);
     if (key) setPage(Math.floor(tiles.indexOf(key) / PAGE_TILES));
   }
   function peekAssign(value: string) {
-    if (!peek || disabled) return;
+    if (!peek || disabled || moving) return;
+    setMoveError('');
     // Не назначено из-за одновременности — остаёмся на плитке: причина видна в окне.
     if (apply([peek], value).includes(peek)) return;
     peekAt(peekNext);
+  }
+  async function moveTile(playerId: string) {
+    if (!peeked || !onCommand || disabled || moving) return;
+    setMoveError('');
+    const check = applyClass(index, assignments, [peeked], playerId);
+    setClashed(check.skipped);
+    setBlockedBy(check.blockedBy);
+    if (check.skipped.length) return;
+    setMoving(true);
+    try {
+      // Change the side and the UUID atomically. A plain assignment cannot cross teams.
+      await onCommand(peeked.trackIds.map((track_id) => ({ track_id, cuts: [], parts: [{ player_id: playerId }] })));
+      setSelected((keys) => keys.filter((key) => key !== peeked.key));
+      setAnchor((key) => (key === peeked.key ? null : key));
+      setPeek((key) => (key === peeked.key ? peekNext : key));
+    } catch (error) {
+      setMoveError(errorText(error));
+    } finally {
+      setMoving(false);
+    }
   }
   // Кнопка или клавиша класса: меняет кисть; при выделении — присваивает класс всем выделенным.
   function choose(value: string) {
@@ -203,6 +235,13 @@ export function IdentityGrid({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const player = players.find((p) => p.key && p.key === e.key);
       if (peek) {
+        if (moving || e.repeat) return;
+        if (e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
+          const rival = rivals.find((p) => p.key === e.code.slice(-1));
+          if (rival) void moveTile(rival.id);
+          e.preventDefault();
+          return;
+        }
         // В быстром просмотре: ← → — соседние плитки, клавиша класса — назначить и открыть следующую.
         const value = player ? player.id : EXCLUDE_KEYS.includes(e.key) ? 'exclude' : e.key === 'Delete' ? '' : null;
         if (e.key === 'ArrowLeft' && peekPrev) peekAt(peekPrev);
@@ -335,7 +374,7 @@ export function IdentityGrid({
                     className="grid-peek"
                     aria-label={`Кадры фрагмента ${clock(c.span[0])}–${clock(c.span[1])}`}
                     title="Начало, середина и конец каждого фрагмента"
-                    onClick={() => setPeek(key)}
+                    onClick={() => peekAt(key)}
                   >
                     Кадры
                   </button>
@@ -370,26 +409,61 @@ export function IdentityGrid({
             ...(clashed.includes(peek) ? [`не назначено: ${blockText(peek)}`] : []),
           ].join(' · ')}
           prefetch={peekNext ? byKey.get(peekNext)?.trackIds : undefined}
-          onPrev={peekPrev ? () => peekAt(peekPrev) : undefined}
-          onNext={peekNext ? () => peekAt(peekNext) : undefined}
-          onClose={() => setPeek(null)}
+          onPrev={!moving && peekPrev ? () => peekAt(peekPrev) : undefined}
+          onNext={!moving && peekNext ? () => peekAt(peekNext) : undefined}
+          onClose={() => peekAt(null)}
           actions={
-            disabled ? undefined : (
+            moving ? (
+              <span role="status">Сохраняем команду и игрока…</span>
+            ) : disabled ? undefined : (
               <>
-                {players.map((p) => {
-                  const d = decisionOf(assignments, peeked.trackIds);
-                  return (
+                <div className="glimpse-scope">
+                  <strong>Назначить всю плитку</strong>
+                  {onPaint && (
                     <button
                       type="button"
-                      key={p.id}
-                      aria-pressed={d.kind === 'player' && d.playerId === p.id}
-                      onClick={() => peekAssign(p.id)}
+                      onClick={() => {
+                        peekAt(null);
+                        onPaint(peeked);
+                      }}
                     >
-                      {p.key ? `${p.key} · ` : ''}
-                      {p.label}
+                      Разметить по кадрам
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+                {moveError && (
+                  <p role="alert" className="warning">
+                    {moveError}
+                  </p>
+                )}
+                <div className="glimpse-rosters">
+                  {([team, other] as const).map((code) => {
+                    const opponent = code !== team;
+                    const roster = opponent ? rivals : players;
+                    const decision = decisionOf(assignments, peeked.trackIds);
+                    return (
+                      <fieldset key={code} disabled={opponent && !onCommand}>
+                        <legend>{run.context.teams[sideMap[code]].name}</legend>
+                        <span className="muted small">{opponent ? 'Смена · Shift + 1–0' : 'Текущая · 1–0'}</span>
+                        <div className="glimpse-players">
+                          {!roster.length && <span className="muted small">Нет участников</span>}
+                          {roster.map((p) => (
+                            <button
+                              type="button"
+                              key={p.id}
+                              className="glimpse-player"
+                              aria-pressed={decision.kind === 'player' && decision.playerId === p.id}
+                              onClick={() => (opponent ? void moveTile(p.id) : peekAssign(p.id))}
+                            >
+                              {p.key ? `${opponent ? '⇧' : ''}${p.key} · ` : ''}
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </fieldset>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   aria-pressed={decisionOf(assignments, peeked.trackIds).kind === 'excluded'}
@@ -403,7 +477,11 @@ export function IdentityGrid({
               </>
             )
           }
-          hint="Кнопка или клавиша игрока назначает плитку и открывает следующую. ← → — соседние плитки, Esc — закрыть."
+          hint={
+            onPaint
+              ? 'Выбор соперника меняет команду всей плитки. Если игрок меняется внутри трека, выберите «Разметить по кадрам».'
+              : '← → — соседние плитки, Esc — закрыть.'
+          }
         />
       )}
       {clashed.length > 0 && (

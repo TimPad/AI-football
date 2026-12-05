@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { all, api, post } from '../../api/client';
 import type { Tournament } from '../../api/domain';
+import { ListSearch, matchesSearch } from '../../components/ListSearch';
 import { Empty, ErrorBox, Field, Loading, useLoad } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
 import { dateRange } from '../matches/timezone';
@@ -99,7 +100,7 @@ export function TournamentSettings({ value, onSaved }: { value?: Tournament; onS
       <fieldset className="team-fieldset" disabled={busy || value?.archived}>
         <TournamentFields value={value} />
         <ErrorBox error={error} />
-        <button className="primary" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           {value ? 'Сохранить настройки' : 'Создать турнир'}
         </button>
       </fieldset>
@@ -110,6 +111,8 @@ export function TournamentList() {
   useDocumentTitle('Турниры');
   const state = useLoad(() => all<Tournament>('/tournaments'), 'tournaments');
   const [archive, setArchive] = useState(false);
+  const [search, setSearch] = useState('');
+  const filtered = (state.data ?? []).filter((item) => item.archived === archive && matchesSearch(item, search));
   return (
     <>
       <div className="page-head">
@@ -121,22 +124,37 @@ export function TournamentList() {
           Создать турнир
         </Link>
       </div>
-      <div className="tabs">
-        <button className={!archive ? 'active' : ''} onClick={() => setArchive(false)}>
-          Действующие
-        </button>
-        <button className={archive ? 'active' : ''} onClick={() => setArchive(true)}>
-          Архив
-        </button>
+      <div className="list-tools">
+        <div className="tabs">
+          <button
+            type="button"
+            aria-pressed={!archive}
+            className={!archive ? 'active' : ''}
+            onClick={() => setArchive(false)}
+          >
+            Действующие
+          </button>
+          <button
+            type="button"
+            aria-pressed={archive}
+            className={archive ? 'active' : ''}
+            onClick={() => setArchive(true)}
+          >
+            Архив
+          </button>
+        </div>
+        <ListSearch label="Найти турнир" value={search} onChange={setSearch} />
       </div>
-      <section className="surface">
+      <section className="surface tournaments-results">
         {!state.data ? (
           <Loading error={state.error} retry={state.reload} />
-        ) : state.data.filter((t) => t.archived === archive).length === 0 ? (
+        ) : filtered.length === 0 ? (
           <Empty>
-            {archive
-              ? 'В архиве пока нет турниров'
-              : 'Создайте первый турнир, затем настройте регламент и добавьте команды.'}
+            {search.trim()
+              ? 'Совпадений нет'
+              : archive
+                ? 'В архиве пока нет турниров'
+                : 'Создайте первый турнир, затем настройте регламент и добавьте команды.'}
           </Empty>
         ) : (
           <div className="table-scroll">
@@ -150,24 +168,22 @@ export function TournamentList() {
                 </tr>
               </thead>
               <tbody>
-                {state.data
-                  .filter((t) => t.archived === archive)
-                  .map((t) => (
-                    <tr key={t.id}>
-                      <td>
-                        <Link className="strong" to={`/tournaments/${t.id}`}>
-                          {t.name}
-                        </Link>
-                      </td>
-                      <td>{t.season}</td>
-                      <td>{dateRange(t.starts_on, t.ends_on)}</td>
-                      <td>
-                        <Link aria-label={`Открыть ${t.name}`} to={`/tournaments/${t.id}`}>
-                          <ArrowUpRight />
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
+                {filtered.map((t) => (
+                  <tr key={t.id}>
+                    <td>
+                      <Link className="strong" to={`/tournaments/${t.id}`}>
+                        {t.name}
+                      </Link>
+                    </td>
+                    <td>{t.season}</td>
+                    <td>{dateRange(t.starts_on, t.ends_on)}</td>
+                    <td>
+                      <Link aria-label={`Открыть ${t.name}`} to={`/tournaments/${t.id}`}>
+                        <ArrowUpRight />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

@@ -1,5 +1,5 @@
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { api, post, setCsrf } from '../../api/client';
 import type { Session } from '../../api/domain';
 import { ErrorBox, Field } from '../../components/ui';
@@ -108,9 +108,9 @@ export function Login() {
   }
   return (
     <main className="login">
-      <div className="login-brand">
+      <Link className="login-brand" to="/">
         <b>AI</b> Football
-      </div>
+      </Link>
       <form className="surface" onSubmit={submit}>
         <h1>Кабинет организатора</h1>
         <p className="muted">Турниры, команды и протоколы матчей</p>

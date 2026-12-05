@@ -93,7 +93,7 @@ test('reviewed actions, stable retry, immutable edition and independent public r
     .click();
   await page.screenshot({ path: 'test-results/ratings-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.cabinet-rail')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, -224, 0)');
+  await expect(page.locator('.cabinet-rail')).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Рейтинг турнира', exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/ratings-mobile.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

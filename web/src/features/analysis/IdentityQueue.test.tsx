@@ -231,6 +231,10 @@ describe('review tab', () => {
       const heading = screen.getByRole('heading', { name: /Трек \d+/ });
       seen.add(heading.textContent ?? '');
       expect(screen.getAllByRole('img')).toHaveLength(1);
+      const zoom = screen.getByRole('button', { name: 'Увеличить кадры' });
+      expect(zoom).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(zoom);
+      expect(zoom).toHaveAttribute('aria-pressed', 'true');
       fireEvent.click(screen.getByRole('button', { name: 'Пропустить' }));
     }
     expect(seen.size).toBe(3);
@@ -251,7 +255,7 @@ describe('review tab', () => {
       />,
     );
     openFocused();
-    expect(screen.getByRole('heading', { name: 'Трек 3' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Трек 3' })).toHaveAccessibleDescription('На каком треке этот игрок?');
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать игрока' }));
     expect(screen.getByRole('option', { name: /№7.*пересечение/i })).toBeEnabled();
     expect(screen.getByRole('option', { name: 'Север · игрок 2' })).toBeEnabled();
