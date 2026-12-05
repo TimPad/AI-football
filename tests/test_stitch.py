@@ -3,6 +3,7 @@ import polars as pl
 
 from aifootball import schemas
 from aifootball.perception.stitch import split_on_color_change, split_on_observation_gap, stitch_tracks
+from aifootball.perception.teams import L_WEIGHT, TeamColors
 
 
 def _track(track_id, start_ts, duration=2.0, a=100.0, b=100.0, foot_x=100.0, foot_y=100.0):
@@ -105,7 +106,9 @@ def test_does_not_stitch_far_positions():
     assert stitched['track_id'].n_unique() == 2
 
 
-CENTERS = np.array([[100.0, 100.0], [180.0, 100.0]])  # цвет формы команд A и B
+CENTERS = TeamColors(np.array([[0.0, 100.0, 100.0], [0.0, 180.0, 100.0]]))  # цвет формы команд A и B
+# Белые против тёмных: цветность одна, различает яркость (признак L·L_WEIGHT)
+LIGHTNESS_CENTERS = TeamColors(np.array([[20.0 * L_WEIGHT, 128.0, 128.0], [200.0 * L_WEIGHT, 130.0, 126.0]]), L_WEIGHT)
 
 
 def _recolor(rows, start, a, b=100.0, end=None):
@@ -151,3 +154,27 @@ def test_does_not_split_when_color_drifts_within_team():
     df = pl.DataFrame(rows, schema=schemas.TRACKS)
 
     assert split_on_color_change(df, CENTERS)['track_id'].unique().to_list() == [1]
+
+
+def _relight(rows, start, lightness, end=None):
+    for row in rows[start:end]:
+        row['torso_l'] = lightness
+    return rows
+
+
+def test_does_not_split_by_lightness_frames():
+    # Яркость торса по кадрам шумит: при делении команд с яркостью треки по цвету не режутся
+    rows = _relight(_track(1, start_ts=0.0, duration=4.0, a=128.0, b=128.0), start=0, end=20, lightness=20.0)
+    rows = _relight(rows, start=20, lightness=200.0)
+    df = pl.DataFrame(rows, schema=schemas.TRACKS)
+
+    assert split_on_color_change(df, LIGHTNESS_CENTERS)['track_id'].unique().to_list() == [1]
+
+
+def test_does_not_stitch_dark_to_white_when_lightness_separates_teams():
+    dark = _relight(_track(1, start_ts=0.0, duration=2.0, a=128.0, b=128.0, foot_x=100.0), start=0, lightness=20.0)
+    white = _relight(_track(2, start_ts=3.0, duration=2.0, a=128.0, b=128.0, foot_x=112.0), start=0, lightness=200.0)
+    df = pl.DataFrame(dark + white, schema=schemas.TRACKS)
+
+    assert stitch_tracks(df, max_gap_s=2.0, colors=LIGHTNESS_CENTERS)['track_id'].n_unique() == 2
+    assert stitch_tracks(df, max_gap_s=2.0)['track_id'].n_unique() == 1  # без цветов команд яркость не учитывается

@@ -1,10 +1,10 @@
 import polars as pl
 
 from aifootball import schemas
-from aifootball.perception.teams import assign_teams
+from aifootball.perception.teams import assign_teams, team_colors
 
 
-def _track(track_id, a, n, in_pitch=True):
+def _track(track_id, a, n, in_pitch=True, lightness=120.0, b=140.0):
     return [
         {
             'frame_id': f,
@@ -15,9 +15,9 @@ def _track(track_id, a, n, in_pitch=True):
             'x2': 10.0,
             'y2': 30.0,
             'conf': 0.9,
-            'torso_l': 120.0,
+            'torso_l': lightness + (f % 3),
             'torso_a': a + (f % 3),
-            'torso_b': 140.0,
+            'torso_b': b,
             'track_id': track_id,
             'foot_x': 5.0,
             'foot_y': 30.0,
@@ -51,6 +51,45 @@ def test_splits_red_and_green_into_two_teams():
     assert _team_of(result, 4) == _team_of(result, 5) == ['A']  # зеленее — «A»
     assert _team_of(result, 1) == _team_of(result, 2) == _team_of(result, 3) == ['B']
     assert set(result['role']) == {'player'}
+
+
+def test_white_and_dark_kits_split_by_lightness():
+    # Белая форма против тёмной одежды: по цветности (a, b) они почти одинаковы, и k-means отрезал бы
+    # жёлтого вратаря с салатовым судьёй (меньше четверти наблюдений). Тогда делит яркость.
+    tracks = _tracks(
+        _track(1, a=133, b=125, n=30, lightness=200),
+        _track(2, a=134, b=124, n=30, lightness=190),
+        _track(3, a=132, b=126, n=30, lightness=210),  # белые
+        _track(4, a=128, b=128, n=30, lightness=10),
+        _track(5, a=129, b=127, n=30, lightness=25),
+        _track(6, a=124, b=128, n=30, lightness=20),  # тёмные
+        _track(7, a=128, b=180, n=30, lightness=180),  # жёлтый вратарь
+        _track(8, a=110, b=170, n=20, lightness=150),  # салатовый судья
+    )
+
+    result = assign_teams(tracks)
+
+    white, dark = _team_of(result, 1), _team_of(result, 4)
+    assert white != dark
+    assert _team_of(result, 2) == _team_of(result, 3) == white
+    assert _team_of(result, 5) == _team_of(result, 6) == dark
+    assert team_colors(tracks).l_weight > 0
+
+
+def test_coloured_kits_ignore_lightness():
+    # Красные в тени и на свету — одна команда: при ровном делении по цветности яркость не участвует
+    tracks = _tracks(
+        _track(1, a=200, n=12, lightness=40),
+        _track(2, a=195, n=15, lightness=220),
+        _track(3, a=60, n=12, lightness=40),
+        _track(4, a=70, n=20, lightness=220),
+    )
+
+    result = assign_teams(tracks)
+
+    assert _team_of(result, 1) == _team_of(result, 2) == ['B']
+    assert _team_of(result, 3) == _team_of(result, 4) == ['A']
+    assert team_colors(tracks).l_weight == 0
 
 
 def test_short_and_off_pitch_tracks_stay_unknown():

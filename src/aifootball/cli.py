@@ -24,7 +24,7 @@ from aifootball import schemas
 from aifootball.analytics.checks import phase1_checks
 from aifootball.analytics.metrics import compute_metrics
 from aifootball.perception.frames import video_fps
-from aifootball.perception.teams import assign_roles, assign_teams
+from aifootball.perception.teams import assign_roles, assign_teams, team_colors
 from aifootball.perception.track import TRACKER_MODES, select_tracker, track_match
 from aifootball.state.project import project_tracks
 from aifootball.venue import load_venue
@@ -138,6 +138,7 @@ def cmd_track(args, venue) -> None:
         detections, venue, read_registration(args.match, venue), settings, video, args.match
     )
     assigned_teams = assign_teams(refined, min_observations=venue.min_team_observations)
+    colors = team_colors(refined, venue.min_team_observations)  # то же деление, что в assign_teams
     tracks = assign_roles(assigned_teams, venue)
     schemas.write(tracks, args.match / 'tracks.parquet', 'tracks')
     schemas.write_json({**meta, 'tracker': settings.provenance(), 'tracker_review_joins': joins}, meta_path)
@@ -146,7 +147,8 @@ def cmd_track(args, venue) -> None:
         f'track ({settings.name}): исходно {raw_count} -> {tracks["track_id"].n_unique()} треков после сшивки, '
         f'на поле {on_pitch["track_id"].n_unique()}, '
         f'роли {tracks.group_by("role").len().sort("role").rows()}, '
-        f'команды {tracks.group_by("team").len().sort("team").rows()}'
+        f'команды {tracks.group_by("team").len().sort("team").rows()} '
+        f'(цвет формы {"с яркостью" if colors is not None and colors.l_weight else "по цветности"})'
     )
 
 

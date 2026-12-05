@@ -4,6 +4,8 @@
 двух команд. Роли разделяются в фазе 3, после замера качества на валидации.
 """
 
+from dataclasses import dataclass
+
 import cv2
 import numpy as np
 import polars as pl
@@ -15,6 +17,26 @@ MIN_OBSERVATIONS = 10
 GOALKEEPER_MIN_S = 20.0
 GOAL_ZONE_M = 7.0  # зона у ворот с запасом относительно штрафной
 GOAL_CENTER_M = 5.0  # ширина зоны относительно центра ворот
+# Белая форма против тёмной одежды почти не различается по цветности (a, b): деление по ней отрезает
+# жёлтых вратарей и судью (ВШЭ Ю — «Мархур»: 7 % наблюдений). Тогда в признаки входит яркость L.
+# В футзале команды на поле 5 на 5, у меньшей команды должно быть около половины наблюдений.
+MIN_TEAM_SHARE = 0.25
+# L (0..255) разбросан втрое шире a и b, с весом 1 свет зала перебивает цвет формы
+# (на пяти прошлых записях деление с весом 1/3 совпадает с прежним на 86–100 % треков, с весом 1 — на 76–93 %).
+L_WEIGHT = 1 / 3
+
+
+@dataclass(frozen=True)
+class TeamColors:
+    """Цвета формы команд в признаках features(): строка 0 — A, строка 1 — B."""
+
+    centers: np.ndarray
+    l_weight: float = 0.0  # 0 — только цветность (a, b)
+
+    def features(self, l, a, b) -> np.ndarray:
+        a = np.asarray(a, dtype=np.float64)
+        lightness = np.asarray(l, dtype=np.float64) * self.l_weight if self.l_weight else np.zeros_like(a)
+        return np.column_stack([lightness, a, np.asarray(b, dtype=np.float64)])
 
 
 def assign_teams(tracks: pl.DataFrame, min_observations: int = MIN_OBSERVATIONS) -> pl.DataFrame:
@@ -23,7 +45,7 @@ def assign_teams(tracks: pl.DataFrame, min_observations: int = MIN_OBSERVATIONS)
     if len(per_track) < 2:
         return tracks.with_columns(role=pl.lit('unknown'), team=pl.lit(None, dtype=pl.Utf8))
 
-    labels, _ = _two_clusters(per_track.select('a', 'b').to_numpy().astype(np.float32))
+    labels, _ = _fit(per_track)
     teams = pl.DataFrame(
         {'track_id': per_track['track_id'], 'team_new': labels},
         schema={'track_id': pl.Int32, 'team_new': pl.Utf8},
@@ -37,32 +59,48 @@ def assign_teams(tracks: pl.DataFrame, min_observations: int = MIN_OBSERVATIONS)
     )
 
 
-def team_color_centers(tracks: pl.DataFrame, min_observations: int = MIN_OBSERVATIONS) -> np.ndarray | None:
-    """Цвет формы команд (a, b): строка 0 — A, строка 1 — B, как в assign_teams. None — треков меньше двух."""
+def team_colors(tracks: pl.DataFrame, min_observations: int = MIN_OBSERVATIONS) -> TeamColors | None:
+    """Цвета формы команд, как в assign_teams. None — треков меньше двух."""
     per_track = _track_colors(tracks, min_observations)
     if len(per_track) < 2:
         return None
-    _, centers = _two_clusters(per_track.select('a', 'b').to_numpy().astype(np.float32))
-    return centers
+    return _fit(per_track)[1]
 
 
 def _track_colors(tracks: pl.DataFrame, min_observations: int) -> pl.DataFrame:
-    """Медианный цвет торса (a, b) каждого трека, достаточно долго бывшего на поле.
-
-    Только a и b (цветность), без яркости L: освещение в зале неровное,
-    а цвет формы от него почти не зависит.
-    """
+    """Медианный цвет торса (L, a, b) каждого трека, достаточно долго бывшего на поле."""
     return (
         tracks.filter(pl.col('in_pitch') & pl.col('torso_a').is_not_nan())
         .group_by('track_id')
         .agg(
             n=pl.len(),
+            l=pl.col('torso_l').median(),
             a=pl.col('torso_a').median(),
             b=pl.col('torso_b').median(),
         )
         .filter(pl.col('n') >= min_observations)
         .sort('track_id')
     )
+
+
+def _fit(per_track: pl.DataFrame) -> tuple[list[str], TeamColors]:
+    """Деление по цветности (a, b); если меньшей команде досталось меньше MIN_TEAM_SHARE наблюдений —
+    с яркостью, и из двух берётся более ровное.
+
+    Цветность — основной признак: освещение в зале неровное, а цвет формы от него почти не зависит.
+    """
+    weights = per_track['n'].to_numpy()
+    best = None
+    for l_weight in (0.0, L_WEIGHT):
+        space = TeamColors(np.zeros((2, 3)), l_weight)
+        labels, centers = _two_clusters(space.features(per_track['l'], per_track['a'], per_track['b']))
+        share_a = weights[np.array(labels) == 'A'].sum() / weights.sum()
+        smaller = min(share_a, 1.0 - share_a)
+        if best is None or smaller > best[0]:
+            best = (smaller, labels, TeamColors(centers, l_weight))
+        if smaller >= MIN_TEAM_SHARE:
+            break
+    return best[1], best[2]
 
 
 def assign_roles(tracks: pl.DataFrame, venue) -> pl.DataFrame:
@@ -163,7 +201,7 @@ def _two_clusters(features: np.ndarray) -> tuple[list[str], np.ndarray]:
     """k-means на 2 кластера: метки и центры (A, B). Имена стабильны: «A» — кластер с меньшим a (зеленее)."""
     cv2.setRNGSeed(0)
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.1)
-    _, labels, centers = cv2.kmeans(features, 2, None, criteria, 5, cv2.KMEANS_PP_CENTERS)
-    first = int(np.argmin(centers[:, 0]))
+    _, labels, centers = cv2.kmeans(features.astype(np.float32), 2, None, criteria, 5, cv2.KMEANS_PP_CENTERS)
+    first = int(np.argmin(centers[:, 1]))
     names = ['A' if label == first else 'B' for label in labels.ravel()]
     return names, centers[[first, 1 - first]].astype(float)

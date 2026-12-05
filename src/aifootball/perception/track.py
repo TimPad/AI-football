@@ -20,7 +20,7 @@ from aifootball.perception.sports_appearance import (
     normalized,
 )
 from aifootball.perception.stitch import split_on_color_change, split_on_observation_gap, stitch_tracks
-from aifootball.perception.teams import team_color_centers
+from aifootball.perception.teams import team_colors
 from aifootball.venue import Venue
 
 # Сколько держать потерянный трек. В trackers буфер задаётся в кадрах при 30 fps
@@ -121,12 +121,13 @@ def track_match(
 
 
 def _stitch(tracks: pl.DataFrame, venue: Venue) -> pl.DataFrame:
-    tracks = split_on_color_change(tracks, team_color_centers(tracks, venue.min_team_observations))
+    colors = team_colors(tracks, venue.min_team_observations)
+    tracks = split_on_color_change(tracks, colors)
     gap = venue.max_gap_s * 5.0
     if venue.is_ptz:
         gap = venue.max_gap_s
         tracks = split_on_observation_gap(tracks, gap)
-    return stitch_tracks(tracks, max_gap_s=gap)
+    return stitch_tracks(tracks, max_gap_s=gap, colors=colors)
 
 
 def _tracking_input(detections, venue, registration):

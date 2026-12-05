@@ -3,8 +3,10 @@
 import numpy as np
 import polars as pl
 
+from aifootball.perception.teams import TeamColors
+
 # Смена игрока внутри трека: цвет торса много кадров подряд на стороне другой команды.
-# Сторона — проекция цвета (a, b) на отрезок между цветами команд: 0 — A, 1 — B. Сырое расстояние
+# Сторона — проекция цвета (признаки TeamColors) на отрезок между цветами команд: 0 — A, 1 — B. Сырое расстояние
 # между цветами не годится: оранжевая форма от света гуляет сильнее, чем шум между кадрами.
 SPLIT_SIDE_MARGIN = 0.2  # проекция в 0.3..0.7 — цвет неясный, кадр не голосует
 SPLIT_MIN_FRAMES = 8  # ~0.5 с при 15 fps: короче — блик, наклон, рука соседа
@@ -29,7 +31,7 @@ def split_on_observation_gap(tracks: pl.DataFrame, max_gap_s: float) -> pl.DataF
 
 def split_on_color_change(
     tracks: pl.DataFrame,
-    centers: np.ndarray | None,
+    colors: TeamColors | None,
     min_frames: int = SPLIT_MIN_FRAMES,
     margin: float = SPLIT_SIDE_MARGIN,
     ref_frames: int = SPLIT_REF_FRAMES,
@@ -38,21 +40,23 @@ def split_on_color_change(
 
     Когда игроки сходятся, ByteTrack по пересечению рамок может продолжить трек на
     сопернике, и тот уносит с собой команду трека. Признак — min_frames уверенных
-    кадров подряд с цветом другой команды (centers — teams.team_color_centers).
+    кадров подряд с цветом другой команды (colors — teams.team_colors).
     Кадры, где торс закрыт чужой рамкой, не голосуют: там цвет смешан, а трек
     обычно верный. Новый кусок получает новый track_id; соединить куски одного
     игрока обратно — дело stitch_tracks.
     """
-    if tracks.is_empty() or centers is None:
+    # Команды, поделённые с яркостью, по кадрам не режутся: яркость торса в отдельном кадре шумит (крупные планы,
+    # пол в зоне торса), и на «Мархуре» 21 разрез из 30 проверенных оказался ложным. Перескоки ловит сшивка с яркостью.
+    if colors is not None and colors.l_weight:
+        return tracks
+    axis = None if colors is None else colors.centers[1] - colors.centers[0]
+    if tracks.is_empty() or axis is None or not axis @ axis > 0:  # цвета команд совпали — сторону не определить
         return tracks
 
     df = tracks.with_row_index('_row')
-    color_a, color_b = df['torso_a'].to_numpy(), df['torso_b'].to_numpy()
-    axis = centers[1] - centers[0]
-    distance_squared = float(axis @ axis)
-    if not distance_squared > 0:
-        return tracks
-    along = ((color_a - centers[0][0]) * axis[0] + (color_b - centers[0][1]) * axis[1]) / distance_squared
+    color_a = df['torso_a'].to_numpy()
+    features = colors.features(df['torso_l'].to_numpy(), color_a, df['torso_b'].to_numpy())
+    along = (features - colors.centers[0]) @ axis / float(axis @ axis)
     usable = df['in_pitch'].to_numpy() & ~np.isnan(color_a) & ~_torso_covered(df)
     side = np.where(usable & (along < 0.5 - margin), 0, np.where(usable & (along > 0.5 + margin), 1, -1))
 
@@ -105,11 +109,13 @@ def stitch_tracks(
     max_gap_s: float = 5.0,
     max_color_dist: float = 15.0,
     max_spatial_dist_px: float = 150.0,
+    colors: TeamColors | None = None,
 ) -> pl.DataFrame:
     """Объединяет разделенные треки одного и того же игрока.
 
     Использует зазор во времени, совпадение цвета формы (Lab) и близкие
-    координаты конца первого и начала второго трека.
+    координаты конца первого и начала второго трека. Цвет сравнивается в признаках
+    colors (с яркостью, если по ней различаются команды), без colors — по цветности (a, b).
     """
     if tracks.is_empty():
         return tracks
@@ -120,6 +126,7 @@ def stitch_tracks(
         return tracks
 
     stats = valid.group_by('track_id').agg(
+        l=pl.col('torso_l').median(),
         a=pl.col('torso_a').median(),
         b=pl.col('torso_b').median(),
     )
@@ -147,6 +154,7 @@ def stitch_tracks(
         )
     )
 
+    space = colors or TeamColors(np.zeros((2, 3)))
     meta = stats.join(start_pos, on='track_id').join(end_pos, on='track_id').sort('start_ts', 'track_id').to_dicts()
 
     # Составляем список кандидатов на сшивку (T_A -> T_B)
@@ -161,7 +169,9 @@ def stitch_tracks(
             if dt > max_gap_s:
                 break  # meta отсортирован по start_ts
 
-            color_dist = float(np.hypot(ta['a'] - tb['a'], ta['b'] - tb['b']))
+            color_dist = float(
+                np.linalg.norm(space.features(ta['l'], ta['a'], ta['b']) - space.features(tb['l'], tb['a'], tb['b']))
+            )
             if color_dist > max_color_dist:
                 continue
 
