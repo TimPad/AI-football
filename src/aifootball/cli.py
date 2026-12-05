@@ -320,7 +320,7 @@ def cmd_report(args, venue) -> None:
     step = float(np.median(dt[dt > 0])) if np.any(dt > 0) else 1.0 / venue.target_fps
     processed_end = float(times[-1]) + step
     video_s, estimated = _report_video_duration(args, processed_end)
-    spans = parse_halves(args.halves, video_s) if args.halves else find_halves(tracks)
+    spans = parse_halves(args.halves, video_s) if args.halves else find_halves(tracks, state)
     if not spans:
         spans = [(float(times[0]), min(processed_end, video_s))]
     if args.halves and any(end > processed_end + 1e-3 for start, end in spans):

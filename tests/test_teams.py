@@ -223,3 +223,70 @@ def test_goalkeeper_role_survives_change_of_ends(venue):
     res = assign_roles(pl.DataFrame(rows, schema=schemas.TRACKS), venue)
     assert _roles(res, 3) == [('goalkeeper', 'B')]
     assert _roles(res, 4) == [('goalkeeper', 'A')]
+
+
+def _kit_rows(track_id, start_s, seconds, at, a, b, team):
+    """Трек start_s..start_s+seconds при 10 fps; at(t) -> (x, y) в метрах (venue: 10 px = 1 м)."""
+    rows = _role_rows(track_id, 0.0, 0.0, seconds, team=team, a=a)
+    for r in rows:
+        r['ts'] += start_s
+        r['frame_id'] += int(start_s * 10)
+        x, y = at(r['ts'])
+        r['foot_x'], r['foot_y'], r['torso_b'] = x * 10, y * 10, b
+    return rows
+
+
+def _field(seconds):
+    """Полевые: зелёные A справа (x 25–35 м), красные B слева (x 5–15 м), по три в кадре весь отрезок."""
+    rows = []
+    for k in range(3):
+        rows += _kit_rows(10 + k, 0, seconds, lambda t, k=k: (25 + 3 * k + (t % 7), 6 + 4 * k), 100.0, 130.0, 'A')
+        rows += _kit_rows(20 + k, 0, seconds, lambda t, k=k: (5 + 3 * k + (t % 7), 6 + 4 * k), 160.0, 130.0, 'B')
+    return rows
+
+
+def test_goalkeeper_kit_gives_role_to_short_fragments(venue):
+    # Жёлтый вратарь у левых ворот рваными обрывками по 8 с (меньше GOALKEEPER_MIN_S): роль по форме,
+    # команда — защищающая левые ворота (B).
+    from aifootball.perception.teams import assign_roles
+
+    rows = _field(80)
+    for k in range(8):
+        rows += _kit_rows(100 + k, k * 10, 8, lambda t: (1.5, 10.0), 128.0, 190.0, 'B')
+    res = assign_roles(pl.DataFrame(rows, schema=schemas.TRACKS), venue)
+    assert all(_roles(res, 100 + k) == [('goalkeeper', 'B')] for k in range(8))
+    assert _roles(res, 10) == [('player', 'A')]
+
+
+def test_referee_kit_along_one_touchline(venue):
+    # Салатовый судья ходит вдоль дальней бровки (y = 18 м, в 2 м от линии) по всему полю
+    from aifootball.perception.teams import assign_roles
+
+    rows = _field(60) + _kit_rows(200, 0, 60, lambda t: (5 + (t * 0.5) % 30, 18.0), 105.0, 175.0, 'B')
+    res = assign_roles(pl.DataFrame(rows, schema=schemas.TRACKS), venue)
+    assert _roles(res, 200) == [('referee', None)]
+
+
+def test_team_colour_worn_by_three_at_once_is_not_a_kit(venue):
+    # Трое в оранжевом одновременно у бровки — манишки команды, а не судья
+    from aifootball.perception.teams import assign_roles
+
+    rows = _field(60)
+    for k in range(3):
+        rows += _kit_rows(300 + k, 0, 60, lambda t, k=k: (5 + 8 * k + (t * 0.5) % 5, 18.0), 175.0, 175.0, 'B')
+    res = assign_roles(pl.DataFrame(rows, schema=schemas.TRACKS), venue)
+    assert all(_roles(res, 300 + k) == [('player', 'B')] for k in range(3))
+
+
+def test_one_goalkeeper_per_goal_at_a_time(venue):
+    # В затяжной атаке у левых ворот двое по 30 с; вратарь — тот, кто стоит в самих воротах (x = 1 м)
+    from aifootball.perception.teams import assign_roles
+
+    rows = (
+        _field(40)
+        + _kit_rows(400, 0, 30, lambda t: (1.0, 10.0), 160.0, 130.0, 'B')
+        + _kit_rows(401, 0, 30, lambda t: (5.5, 11.0), 100.0, 130.0, 'A')
+    )
+    res = assign_roles(pl.DataFrame(rows, schema=schemas.TRACKS), venue)
+    assert _roles(res, 400) == [('goalkeeper', 'B')]
+    assert _roles(res, 401) == [('player', 'A')]

@@ -426,7 +426,7 @@ def package_result(
     steps = [b - a for a, b in zip(times, times[1:]) if 0 < b - a <= 1]
     step = sorted(steps)[len(steps) // 2] if steps else 1 / venue.target_fps
     end = min(source['duration_s'], times[-1] + step)
-    spans = parse_halves(halves, source['duration_s']) if halves else find_halves(tracks)
+    spans = parse_halves(halves, source['duration_s']) if halves else find_halves(tracks, state)
     spans = [(a, min(b, end)) for a, b in spans] if spans else [(times[0], end)]
     ensure(all(b > a for a, b in spans), 'Нет данных внутри выбранных периодов')
     context = job.contract['context']

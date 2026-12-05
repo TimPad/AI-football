@@ -80,3 +80,39 @@ def test_parse_halves_validates_clocks_and_count(text):
 def test_find_halves_handles_empty_field_gap():
     tracks = _crowd(1000, lambda t: 8 if t < 300 or 600 <= t < 900 else 0)
     assert find_halves(tracks) == [(0.0, 300.0), (600.0, 900.0)]
+
+
+def _sides(seconds, swap_at=None, noise=None):
+    """positions: по наблюдению A и B в секунду; до swap_at B ближе к правым воротам (x 25 против 15), после — наоборот."""
+    rows = []
+    for t in range(seconds):
+        flipped = swap_at is not None and t >= swap_at
+        if noise is not None and noise(t):
+            flipped = not flipped
+        for team, x in (('A', 15.0), ('B', 25.0)):
+            rows.append({'ts': float(t), 'team': team, 'role': 'player', 'x_m': 40.0 - x if flipped else x})
+    return pl.DataFrame(rows, schema={'ts': pl.Float64, 'team': pl.Utf8, 'role': pl.Utf8, 'x_m': pl.Float32})
+
+
+def test_find_halves_splits_on_change_of_ends_at_quietest_moment():
+    # Перерыв вырезан трансляцией: на поле всё время ≥ 4 человек, кроме 30 с (меньше BREAK_MIN_S);
+    # команды меняются воротами на 900-й секунде, а пустее всего — 930–960 с.
+    tracks = _crowd(1800, lambda t: 2 if 930 <= t < 960 else 8)
+    halves = find_halves(tracks, _sides(1800, swap_at=900))
+    assert len(halves) == 2
+    (s1, e1), (s2, e2) = halves
+    assert s1 == pytest.approx(0, abs=10) and e2 == pytest.approx(1800, abs=10)
+    assert e1 == s2 == pytest.approx(945, abs=10)
+
+
+def test_find_halves_keeps_one_span_without_change_of_ends():
+    tracks = _crowd(1800, lambda t: 8)
+    assert len(find_halves(tracks, _sides(1800))) == 1
+    # Знак разницы скачет каждые две минуты — смены ворот нет
+    assert len(find_halves(tracks, _sides(1800, noise=lambda t: (t // 120) % 2 == 1))) == 1
+
+
+def test_short_clip_is_not_split_by_sides():
+    # В отрывке короче двух SIDE_MIN_S ворота не меняют, даже если знак сменился
+    tracks = _crowd(900, lambda t: 8)
+    assert len(find_halves(tracks, _sides(900, swap_at=450))) == 1
