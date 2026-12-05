@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api } from '../../api/client';
+import { all, api } from '../../api/client';
 import type { components } from '../../api/types';
 import { Check, Empty, Field, Loading, useLoad } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
@@ -27,10 +27,10 @@ export function CaptainApplications() {
   const state = useLoad(async () => {
     const [team, applications, options] = await Promise.all([
       api<Team>(`/captain/teams/${id}`),
-      api<{ items: Application[] }>(`/captain/teams/${id}/applications?limit=100`),
-      api<{ items: Option[] }>(`/captain/teams/${id}/tournament-options?limit=100`),
+      all<Application>(`/captain/teams/${id}/applications`),
+      all<Option>(`/captain/teams/${id}/tournament-options`),
     ]);
-    return { team, applications: applications.items, options: options.items };
+    return { team, applications, options };
   }, id);
   const command = useRatingCommand<Application>(`aifootball:application-create:${session!.id}:${id}`, (a) =>
     navigate(`/captain/applications/${a.id}`),

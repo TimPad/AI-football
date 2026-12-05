@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CaptainEntryPage } from './CaptainEntryPage';
+import { CaptainApplications, CaptainEntryPage } from './CaptainEntryPage';
 
 vi.mock('./CaptainAuth', () => ({ useCaptainAuth: () => ({ session: { id: 'captain' } }) }));
 afterEach(() => {
@@ -57,4 +57,31 @@ it('keeps the submitted version visible while draft edits require saving', async
   expect(screen.getByRole('button', { name: 'Отправить заявку' })).toBeDisabled();
   expect(screen.getByText('Сначала сохраните изменения черновика')).toBeInTheDocument();
   expect(screen.getByText('№ 7')).toBeInTheDocument();
+});
+
+it('matches tournaments to existing applications beyond the first page', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      const id = url.searchParams.get('offset') || '0';
+      const tournament = { id, name: `Турнир ${id}`, season: '2026', applications_open: true };
+      const data = url.pathname.endsWith('/tournament-options')
+        ? { items: [tournament], total: 2 }
+        : url.pathname.endsWith('/applications')
+          ? { items: [{ id, tournament_id: id, tournament, status: 'draft' }], total: 2 }
+          : { name: 'Север' };
+      return new Response(JSON.stringify(data));
+    }),
+  );
+  render(
+    <MemoryRouter initialEntries={['/captain/teams/t1/applications']}>
+      <Routes>
+        <Route path="/captain/teams/:id/applications" element={<CaptainApplications />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await screen.findByRole('heading', { name: 'Турнир 1' });
+  expect(screen.getAllByRole('link', { name: 'Открыть заявку' })).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Подготовить заявку' })).not.toBeInTheDocument();
 });
