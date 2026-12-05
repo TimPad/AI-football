@@ -152,7 +152,9 @@ describe('match workspace', () => {
     const user = userEvent.setup();
     show('?tab=history');
     expect(await screen.findByText('Все изменения сохранены')).toBeInTheDocument();
-    expect(owners.active).toBe(1);
+    // Очередь монтируется после ответа сервера, вне act: эффект React запускает отдельной задачей,
+    // и на нагруженной машине findBy* возвращается раньше него.
+    await waitFor(() => expect(owners.active).toBe(1));
     // Старые задачи доступны из раскрывающихся настроек.
     expect(screen.getByText('Другие настройки матча').closest('details')).not.toHaveAttribute('open');
     await go(user, 'Протокол');
