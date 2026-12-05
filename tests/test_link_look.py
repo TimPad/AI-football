@@ -1,12 +1,15 @@
 """Проверка связок склейки по внешности на концах фрагментов."""
 
+from types import SimpleNamespace
+
 import cv2
 import numpy as np
 import polars as pl
 
-from aifootball.analytics.track_groups import track_groups
+from aifootball.analytics.track_groups import MAX_GAP_S, track_groups
 from aifootball.perception.link_look import (
     LINK_MIN_LOOK,
+    LINK_MIN_LOOK_PTZ,
     PER_END,
     WINDOW_S,
     end_crops,
@@ -70,6 +73,28 @@ def test_a_link_between_different_looking_people_is_dropped():
     assert chains(rows, look(LINK_MIN_LOOK + 0.1)) == [[1, 2]]
     # Нет годных кадров у одной из сторон — проверки нет, связка по движению остаётся.
     assert chains(rows, look(None)) == [[1, 2]]
+
+
+def test_a_stricter_floor_drops_a_middling_link():
+    rows = [piece(1, 'A', 0, 10, (5, 5), (10, 5)), piece(2, 'A', 12, 20, (11, 5), (15, 8))]
+
+    def middling(pairs):
+        return {p: (LINK_MIN_LOOK + LINK_MIN_LOOK_PTZ) / 2 for p in pairs}
+
+    assert chains(rows, middling) == [[1, 2]]
+    assert track_groups(state(*rows), 20.0, look=middling, min_look=LINK_MIN_LOOK_PTZ) == []
+
+
+def test_broadcast_chains_bridge_long_gaps_but_check_looks_more_strictly():
+    from aifootball.processor.job import chain_settings
+
+    assert chain_settings(SimpleNamespace(is_ptz=True)) == {'max_gap_s': MAX_GAP_S, 'min_look': LINK_MIN_LOOK_PTZ}
+    assert chain_settings(SimpleNamespace(is_ptz=False)) == {'max_gap_s': MAX_GAP_S, 'min_look': LINK_MIN_LOOK}
+    # Пауза 8 с на трансляции склеивается, если человек на концах похож.
+    rows = [piece(1, 'A', 0, 10, (5, 5), (10, 5)), piece(2, 'A', 18, 25, (11, 5), (15, 8))]
+    settings = chain_settings(SimpleNamespace(is_ptz=True))
+    groups = track_groups(state(*rows), 20.0, look=lambda pairs: {p: 1.9 for p in pairs}, **settings)
+    assert [g['track_ids'] for g in groups] == [[1, 2]]
 
 
 def test_link_checker_compares_tail_with_head_in_the_video(tmp_path):

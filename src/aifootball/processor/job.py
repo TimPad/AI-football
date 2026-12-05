@@ -23,6 +23,7 @@ from aifootball.analytics.exchange import (
     validate_result,
 )
 from aifootball.analytics.track_groups import MAX_GAP_S, track_groups
+from aifootball.perception.link_look import LINK_MIN_LOOK, LINK_MIN_LOOK_PTZ
 from aifootball.understanding.schema import restrict_to_tracks
 
 # Передачи замерены на 15 кадрах/с; на 10 кадрах/с точность падает 0.78 → 0.70 (scripts/eval_events.py, Ярославль).
@@ -368,6 +369,16 @@ def appearance(video_path, tracks, venue, artifacts, track_ids, frame_size, mode
     return out, warning
 
 
+def chain_settings(venue) -> dict:
+    """Склейка фрагментов в цепочки: паузы до MAX_GAP_S; на трансляции проверка по внешности строже.
+
+    Трансляция рвёт трек на паузе наблюдения дольше 1 с (perception.track), поэтому связок у неё больше. Склейка
+    только через паузы до 1 с теряла больше половины верных связок; паузы до 20 с с порогом LINK_MIN_LOOK_PTZ на
+    JWH и РЕХАБ дали меньше связок между разными людьми и больше верных (perception.link_look).
+    """
+    return {'max_gap_s': MAX_GAP_S, 'min_look': LINK_MIN_LOOK_PTZ if venue.is_ptz else LINK_MIN_LOOK}
+
+
 def package_result(
     job_path,
     video_path,
@@ -563,9 +574,7 @@ def package_result(
 
     embed = siglip_embedder(models)
     look = link_checker(Path(video_path), tracks, embed) if embed is not None else None
-    groups = track_groups(
-        labelled, venue.width_m, max_gap_s=venue.max_gap_s if venue.is_ptz else MAX_GAP_S, bounds=bounds, look=look
-    )
+    groups = track_groups(labelled, venue.width_m, bounds=bounds, look=look, **chain_settings(venue))
     for name, value in [
         ('report.json', report),
         ('checks.json', checks),
