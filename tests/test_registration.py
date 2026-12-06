@@ -128,13 +128,19 @@ def pan_frames(image, path):
 
 
 @pytest.fixture(scope='module')
-def match(tmp_path_factory):
+def pan(tmp_path_factory):
     tmp = tmp_path_factory.mktemp('ptz')
     image = scene()
+    views = pan_frames(image, tmp / 'pan.mp4')
+    return tmp, image, views
+
+
+@pytest.fixture(scope='module')
+def match(pan):
+    tmp, image, views = pan
     root = ptz_venue(tmp, badge_xy=(500, 300), overlay=[(0.75, 0.8, 1.0, 1.0)])
     cv2.imwrite(str(root / 'replay_badge.png'), cv2.cvtColor(badge_image(), cv2.COLOR_BGR2GRAY))
     reference = render(image, REF_VIEW)
-    views = pan_frames(image, tmp / 'pan.mp4')
     venue = load_venue(root)
     result = R.register_video(tmp / 'pan.mp4', venue, reference)
     return venue, views, result
@@ -183,6 +189,43 @@ def test_full_screen_graphics_is_lost_and_replay_is_flagged(match):
     assert statuses[225:245] == ['replay'] * 20 and statuses[220:225] == ['replay'] * 5
     assert len(result.summary['replays']) == 1
     assert statuses[-5:] == ['ok'] * 5
+
+
+def test_rescan_flags_replays_of_a_badge_set_after_registration(match, pan):
+    # Привязка без плашки: повтор прошёл как игра. Повторы перечитываются, гомографии не меняются.
+    venue, _, result = match
+    tmp, _, _ = pan
+    unflagged = result.frames.with_columns(
+        status=pl.when(pl.col('status') == 'replay').then(pl.lit('ok')).otherwise(pl.col('status'))
+    )
+    frames, summary = R.rescan_replays(tmp / 'pan.mp4', venue, unflagged)
+    assert frames['status'].to_list() == result.frames['status'].to_list()
+    assert frames.drop('status').equals(result.frames.drop('status'))
+    assert summary['replays'] == result.summary['replays']
+    assert summary['share'] == result.summary['share']
+
+
+def test_rescan_with_another_badge_unflags_old_replays_without_trusting_them(match, pan, tmp_path):
+    # Плашка другого оформления в записи не встречается: прежние повторы не становятся ok — их сверку не проверяли.
+    _, _, result = match
+    tmp, _, _ = pan
+    root = ptz_venue(tmp_path, badge_xy=(500, 300), overlay=[(0.75, 0.8, 1.0, 1.0)])
+    other = np.full((40, 120), 255, np.uint8)  # светлая плашка с тёмными полосами — не похожа на «REPLAY»
+    other[:, ::12] = 0
+    other[18:22] = 0
+    cv2.imwrite(str(root / 'replay_badge.png'), other)
+    frames, summary = R.rescan_replays(tmp / 'pan.mp4', load_venue(root), result.frames)
+    before, after = result.frames['status'].to_list(), frames['status'].to_list()
+    assert summary['replays'] == [] and 'replay' not in after
+    assert all(b == a for b, a in zip(before, after) if b != 'replay')
+    assert {a for b, a in zip(before, after) if b == 'replay'} <= {'weak', 'lost'}
+
+
+def test_rescan_refuses_a_registration_of_another_recording(match, pan):
+    venue, _, result = match
+    tmp, _, _ = pan
+    with pytest.raises(ValueError, match='не совпадают'):
+        R.rescan_replays(tmp / 'pan.mp4', venue, result.frames.with_columns(frame_id=pl.col('frame_id') + 1))
 
 
 def test_registration_round_trips_through_the_schema(match, tmp_path):

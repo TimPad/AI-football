@@ -520,6 +520,51 @@ def register_video(
     return register_frames(frames, reference, venue, venue.target_fps)
 
 
+def rescan_replays(video: Path, venue, registration: pl.DataFrame) -> tuple[pl.DataFrame, dict]:
+    """Повторы заново по плашке профиля для готовой привязки: плашку задали после обработки или трансляция
+    сменила оформление (ВШЭ Ю — «Мархур», 29.11.2026: 14 повторов голов прошли как игра).
+
+    Гомографии от плашки не зависят — повтор снят той же камерой, — поэтому меняются только статусы. Кадры
+    с новой плашкой (с той же склейкой мигания и запасом по краям, что при привязке) становятся повторами.
+    Прежние повторы без новой плашки получают weak (или lost без гомографии): их сверку не проверяли, а координаты
+    дают только кадры ok. Отличие от новой привязки целиком: опорные кадры, взятые прежде из повторов, остаются —
+    это виды той же камеры с той же точностью сверки.
+    """
+    from aifootball.perception.frames import iter_frames
+
+    badge, (x, y) = venue.replay_badge, venue.replay_badge_xy
+    if badge is None:
+        raise ValueError('Нет образца плашки повтора')
+    frame_ids = registration['frame_id'].to_numpy()
+    ts = registration['ts'].to_numpy()
+    # Плашка ищется в окрестности: кадр целиком в серый не переводится.
+    h, w = badge.shape
+    x0, y0 = max(0, x - REPLAY_SEARCH_PX), max(0, y - REPLAY_SEARCH_PX)
+    x1, y1 = x + w + REPLAY_SEARCH_PX, y + h + REPLAY_SEARCH_PX
+    hits = np.zeros(len(frame_ids), bool)
+    n = 0
+    # Те же кадры и номера, что у привязки и детекции: чтение подряд с частотой обработки.
+    for frame_id, t, image in iter_frames(Path(video), venue.target_fps, seek=False):
+        if n >= len(frame_ids) or frame_id != frame_ids[n] or abs(t - ts[n]) > 1e-3:
+            raise ValueError('Кадры записи не совпадают с привязкой: другая запись или частота обработки')
+        gray = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        hits[n] = _replay_score(gray, badge, (x - x0, y - y0)) >= REPLAY_SCORE
+        n += 1
+    if n != len(frame_ids):
+        raise ValueError('Запись короче привязки')
+    replay = replay_flags(ts, hits)
+    status = registration['status'].to_numpy().astype(object)
+    has_h = np.isfinite(registration['h0'].to_numpy())
+    was_replay = status == 'replay'
+    status[was_replay & ~replay] = np.where(has_h[was_replay & ~replay], 'weak', 'lost')
+    status[replay] = 'replay'
+    data = registration.with_columns(status=pl.Series(status.tolist(), dtype=pl.Utf8))
+    share = {s: 0.0 for s in STATUSES}
+    for value, count in data.group_by('status').len().iter_rows():
+        share[value] = round(count / data.height, 4)
+    return data, {'share': share, 'replays': _intervals(ts, replay)}
+
+
 def frame_homographies(registration: pl.DataFrame, statuses=('ok',)) -> dict[int, np.ndarray]:
     """{номер кадра: гомография пикселей кадра -> пиксели эталона} для кадров с данными статусами."""
     usable = registration.filter(pl.col('status').is_in(list(statuses)))

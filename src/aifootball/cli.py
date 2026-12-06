@@ -415,6 +415,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help='Шаблон табло трансляции (configs/broadcasts/*.json): голы и минуты по табло в отчёте',
     )
+    reuse = sub.add_parser(
+        'reuse-cv',
+        help='Завести каталог обработки задания с новой плашкой повтора из каталога прежнего: детекция и привязка '
+        'те же, повторы перечитываются; дальше — process-job --resume с этим каталогом',
+    )
+    reuse.add_argument('--job', type=Path, required=True, help='Новое задание (с новой плашкой повтора)')
+    reuse.add_argument('--prior-job', type=Path, required=True, help='Задание, по которому получен --prior-work-dir')
+    reuse.add_argument('--prior-work-dir', type=Path, required=True)
+    reuse.add_argument('--video', type=Path, required=True)
+    reuse.add_argument('--work-dir', type=Path, required=True, help='Новый каталог обработки (ещё не существует)')
 
     def add(name, video=False, models=False, seconds=False):
         p = sub.add_parser(name)
@@ -504,6 +514,17 @@ def main(argv=None) -> int:
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+        return 0
+    if args.command == 'reuse-cv':
+        from aifootball.processor.reuse import reuse_cv
+
+        try:
+            summary = reuse_cv(args.job, args.prior_job, args.prior_work_dir, args.video, args.work_dir)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        replays = summary['replays']
+        print(f'Повторов: {len(replays)}, {sum(b - a for a, b in replays):.0f} с; доли кадров: {summary["share"]}')
         return 0
     venue = load_venue(args.venue)
     result = COMMANDS[args.command](args, venue)
