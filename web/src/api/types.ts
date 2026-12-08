@@ -5971,6 +5971,10 @@ export interface components {
             side: "home" | "away";
             /** On Target */
             on_target: boolean | null;
+            /** Player Id */
+            player_id?: string | null;
+            /** Xy */
+            xy?: number[] | null;
         };
         /** NextRound */
         NextRound: {

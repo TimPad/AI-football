@@ -94,9 +94,11 @@ const match = {
 
 let puts: { url: string; body: Record<string, unknown> }[] = [];
 let posts: { url: string; body: Record<string, unknown> }[] = [];
+let served: Record<string, unknown> = moments;
 beforeEach(() => {
   puts = [];
   posts = [];
+  served = moments;
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:match', revokeObjectURL: () => undefined }));
   vi.stubGlobal(
     'fetch',
@@ -111,7 +113,7 @@ beforeEach(() => {
         posts.push({ url: path, body: JSON.parse(String(options.body)) });
         return json({ ...match, revision: 8 + posts.length });
       }
-      if (path.includes('/moments')) return json(moments);
+      if (path.includes('/moments')) return json(served);
       if (path.includes('/moment-frames?t=')) {
         const t = Number(path.split('t=')[1]);
         return json({ frames: [{ at_s: t, image: 'data:image/jpeg;base64,AA', label: 'момент' }] });
@@ -205,6 +207,34 @@ it('tags shots and defence by keys at the current moment and saves a version wit
     doc.actions[1].id,
   ]);
   expect(doc.completeness.shots[0].status).toBe('complete');
+});
+
+it('fills the shooter and the shot point from the video shot hint near the tag', async () => {
+  // У трека Иванова мяч в момент удара-подсказки: закладка его называет, отметка удара рядом его подставляет.
+  served = { ...moments, shots: [{ t_s: 397, side: 'home', on_target: true, player_id: H1, xy: [31.5, 8.2] }] };
+  const { area, player, grid } = await open();
+  const marks = within(area).getByRole('list', { name: 'Закладки' });
+  fireEvent.click(within(marks).getByRole('button', { name: /Удар\? по видео, в створ · РЕХАБ · Иванов/ }));
+  fireEvent.keyDown(grid, { code: 'Digit2' }); // мимо в 393 с, подсказка в 397 с — тот же удар
+  // Точка уже есть — ставить её на поле не просят.
+  expect(within(area).getByText(/Точка удара — по кнопке/)).toBeInTheDocument();
+  player.currentTime = 395;
+  fireEvent.keyDown(grid, { code: 'Digit1', shiftKey: true }); // удар гостей рядом с подсказкой хозяев
+  player.currentTime = 600;
+  fireEvent.keyDown(grid, { code: 'Digit1' }); // через 200 с от подсказки
+  const items = within(within(area).getByRole('list', { name: 'Отметки' })).getAllByRole('listitem');
+  expect(items[0]).toHaveTextContent('Иванов');
+  expect(within(items[0]).getByRole('button', { name: 'Точка ✓' })).toBeInTheDocument();
+  for (const item of items.slice(1)) {
+    expect(item).not.toHaveTextContent('Иванов');
+    expect(within(item).getByRole('button', { name: 'Точка' })).toBeInTheDocument();
+  }
+  // Подставленного бьющего предлагают проверить.
+  fireEvent.click(within(items[0]).getByRole('button', { name: /^6' Удар мимо/ }));
+  const panel = within(area).getByRole('region', { name: 'Кто сделал отметку' });
+  expect(within(panel).getByText(/Бьющий подставлен по видео/)).toBeInTheDocument();
+  const shooter = within(panel).getByRole('group', { name: 'Бил · РЕХАБ' });
+  expect(within(shooter).getByRole('button', { name: /Иванов/ })).toHaveAttribute('aria-pressed', 'true');
 });
 
 it('puts tagged goals into the protocol draft by half and time from its start', async () => {

@@ -270,10 +270,13 @@ def get_public_analysis(db, match_id, attachment_root=None):
 ON_SCREEN_GAP_S = 0.5
 
 
-def _on_screen(db, run):
-    """Когда размеченный игрок в кадре: объединённые отрезки его фрагментов (секунды записи). Подсказка разметке
-    ударов и защиты — кто мог сделать отметку; на трансляции в кадре обычно 2–4 игрока команды из 12."""
-    assigned = {
+# Запас на кадр у границы отрезка трека: момент удара берётся по рамке, отрезок кончается на ней же.
+SHOT_TRACK_SLACK_S = 0.05
+
+
+def _assigned_players(db, run):
+    """Трек → UUID размеченного игрока (строкой)."""
+    return {
         a.track_id: str(a.player_id)
         for a in db.scalars(
             select(AnalysisAssignment).where(
@@ -281,6 +284,29 @@ def _on_screen(db, run):
             )
         )
     }
+
+
+def shot_player(track_id, at_s, tracks, assigned, sides, side):
+    """Размеченный игрок трека бьющего в момент удара или None.
+
+    Удар-кандидат обработчика хранит трек того, у кого мяч в момент удара (track_id пакета). При разметке трек могли
+    разрезать: части помнят исходный трек в split_from, и берётся часть, в отрезках которой момент удара. Игрок
+    другой команды (перескок трека на соперника) — не бьющий: None.
+    """
+    if track_id is None:
+        return None
+    for track in tracks:
+        if track['track_id'] != track_id and track.get('split_from') != track_id:
+            continue
+        if any(a - SHOT_TRACK_SLACK_S <= at_s <= b + SHOT_TRACK_SLACK_S for a, b in track['intervals']):
+            player = assigned.get(track['track_id'])
+            return player if player is not None and sides.get(player) == side else None
+    return None
+
+
+def _on_screen(run, assigned):
+    """Когда размеченный игрок в кадре: объединённые отрезки его фрагментов (секунды записи). Подсказка разметке
+    ударов и защиты — кто мог сделать отметку; на трансляции в кадре обычно 2–4 игрока команды из 12."""
     spans = {}
     for track in (run.tracks or {}).get('tracks', []):
         player = assigned.get(track['track_id'])
@@ -300,12 +326,23 @@ def _on_screen(db, run):
 
 def run_moments(db, run):
     """Закладки разметки по видео: таймы основного периода, голы с табло трансляции (плашка слева/справа),
-    повторы трансляции и удары-кандидаты обработчика (подсказки: находится треть ударов, верны две трети),
-    и кто из размеченных игроков когда в кадре."""
+    повторы трансляции и удары-кандидаты обработчика (подсказки: находится треть ударов, верны две трети) с
+    размеченным игроком трека бьющего и точкой удара, и кто из размеченных игроков когда в кадре."""
     periods = {p['key']: p for p in run.report['periods']}
     primary = periods.get(run.manifest['primary_period_key']) or run.report['periods'][0]
     board = run.report.get('scoreboard') or {}
     events = run.events or {}
+    assigned = _assigned_players(db, run)
+    job = get_entity(db, AnalysisJob, run.job_id)
+    sides = {p['player_id']: p['side'] for p in (job.context.get('rosters') or [])}
+    tracks = (run.tracks or {}).get('tracks', [])
+    pitch = run.report.get('pitch') or {}
+
+    def point(xy):
+        if not xy or not pitch.get('length_m') or not pitch.get('width_m'):
+            return None
+        return [round(min(max(v, 0.0), hi), 1) for v, hi in zip(xy, (pitch['length_m'], pitch['width_m']), strict=True)]
+
     return {
         'run_id': run.id,
         'video_s': run.manifest['source_video']['duration_s'],
@@ -315,7 +352,15 @@ def run_moments(db, run):
         'board_goals': [{'t_s': g['t_s'], 'plate': g['side']} for g in board.get('goals', [])],
         'replays': (run.checks.get('camera_registration') or {}).get('replays', []),
         'shots': [
-            {'t_s': c['start_s'], 'side': run.side_map[c['team']], 'on_target': c['on_target']}
+            {
+                't_s': c['start_s'],
+                'side': run.side_map[c['team']],
+                'on_target': c['on_target'],
+                'player_id': shot_player(
+                    c.get('track_id'), c['start_s'], tracks, assigned, sides, run.side_map[c['team']]
+                ),
+                'xy': point(c.get('start_xy')),
+            }
             for c in events.get('candidates', [])
             if c['team'] in run.side_map
         ],
@@ -324,5 +369,5 @@ def run_moments(db, run):
             for e in events.get('interceptions', [])
             if e['team'] in run.side_map
         ],
-        'on_screen': _on_screen(db, run),
+        'on_screen': _on_screen(run, assigned),
     }

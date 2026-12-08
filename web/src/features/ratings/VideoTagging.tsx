@@ -53,6 +53,8 @@ const videoClock = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 const newId = () => crypto.randomUUID();
+// Удар-подсказка обработчика считается тем же ударом, что отметка, в пределах стольких секунд (как «отмечено»).
+const HINT_S = 4;
 
 // Разметка ударов и защиты по видео: запись открывается с компьютера (на сервер не уходит), отметка ставится
 // кнопкой или клавишей в текущий момент записи. Закладки — голы по табло, повторы трансляции и удары,
@@ -145,6 +147,13 @@ function TaggingForm({
   const team = (side: Side) => (side === 'home' ? match.home.team.name : match.away.team.name);
   const pitch = value.pitch as { length_m: number; width_m: number } | null;
   const tag = tags.find((t) => t.id === selected) ?? null;
+  // Удар-подсказка у отметки удара: та же команда, ближайшая в пределах HINT_S. В ней — размеченный игрок трека, у
+  // которого мяч в момент удара, и точка удара; отметка удара рядом с подсказкой получает их сразу.
+  const shotHint = (side: Side, ms: number) =>
+    moments.shots
+      .filter((s) => s.side === side && Math.abs(s.t_s * 1000 - ms) <= HINT_S * 1000)
+      .sort((a, b) => Math.abs(a.t_s * 1000 - ms) - Math.abs(b.t_s * 1000 - ms))[0] ?? null;
+  const hint = tag && SHOT_TAGS.has(tag.kind) ? shotHint(tag.side, tag.ms) : null;
   const onScreen = new Map((moments.on_screen ?? []).map((p) => [p.player_id, p.intervals]));
   // Отметки, которые без игрока не войдут в оценки игроков: «Следующая» выбирает ближайшую после выбранной.
   const unattributed = tags.filter((t) => missingRole(t));
@@ -177,10 +186,19 @@ function TaggingForm({
     const v = video.current;
     if (!url || !v || locked) return;
     const ms = Math.round(v.currentTime * 1000);
-    const t: Tag = { id: newId(), kind, side, ms, playerId: null, opponentId: null, xy: null };
+    const near = SHOT_TAGS.has(kind) ? shotHint(side, ms) : null;
+    const t: Tag = {
+      id: newId(),
+      kind,
+      side,
+      ms,
+      playerId: near?.player_id ?? null,
+      opponentId: null,
+      xy: near?.xy ?? null,
+    };
     setTags([...tags, t]);
     setSelected(t.id);
-    setPlacing(SHOT_TAGS.has(kind) && !!pitch);
+    setPlacing(SHOT_TAGS.has(kind) && !!pitch && !t.xy);
   }
   function remove(id: string) {
     setTags(tags.filter((t) => t.id !== id));
@@ -250,7 +268,7 @@ function TaggingForm({
       key: `shot:${i}`,
       at: s.t_s,
       seek: s.t_s - 4,
-      label: `Удар? по видео${s.on_target ? ', в створ' : ''} · ${team(s.side)}`,
+      label: `Удар? по видео${s.on_target ? ', в створ' : ''} · ${team(s.side)}${s.player_id ? ` · ${name(s.player_id)}` : ''}`,
       side: s.side,
       done: near(s.t_s - 4, s.t_s + 4, (k) => SHOT_TAGS.has(k)),
     })),
@@ -425,6 +443,7 @@ function TaggingForm({
               lineup={lineup}
               team={team}
               onScreen={onScreen}
+              suggested={hint?.player_id ?? null}
               locked={locked}
               onChange={(patch) => change(tag.id, patch)}
             />
