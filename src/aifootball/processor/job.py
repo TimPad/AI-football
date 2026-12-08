@@ -337,11 +337,13 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None, *, track
 
 
 def appearance(video_path, tracks, venue, artifacts, track_ids, frame_size, models=None):
-    """Признаки фрагментов для разметки в кабинете: {трек: (цвет base64, SigLIP 2 base64 или None)} и предупреждение.
+    """Признаки фрагментов для разметки в кабинете: (looks, frames, предупреждение).
 
-    Цвет упорядочивает подсказки похожих фрагментов; SigLIP 2 нужен модели матча кабинета. Сборка людей по
-    внешности без человека проверку не проходит (docs/2026-11-23-people-clustering.md) — решает человек.
+    looks — {трек: (цвет base64, SigLIP 2 base64 или None)}: цвет упорядочивает подсказки похожих фрагментов, среднее
+    SigLIP 2 нужно модели матча кабинета. frames — {трек: векторы SigLIP 2 по кадрам (k, 768) float32}, пусто без
+    весов: по ним обработчик собирает группы похожих фрагментов (analytics/track_clusters), а человек их называет.
     """
+    import numpy as np
     import polars as pl
 
     from aifootball.analytics.people import mean_feature
@@ -356,17 +358,32 @@ def appearance(video_path, tracks, venue, artifacts, track_ids, frame_size, mode
         tracks.filter(pl.col('track_id').is_in(sorted(track_ids))), frame_size, usable, venue.overlay
     )
     embed = features.siglip_embedder(models)
-    out = {}
+    looks, frames = {}, {}
     for tid, images in person_crops.extract_crops(Path(video_path), picks).items():
         colour = mean_feature([features.color_feature(i) for i in images])
         if colour is None:
             continue
-        vector = mean_feature(embed(images)) if embed else None
-        out[tid] = (features.encode(colour), features.encode_embedding(vector) if vector is not None else None)
+        vectors = np.stack(embed(images)).astype(np.float32) if embed else None
+        vector = mean_feature(list(vectors)) if vectors is not None else None
+        looks[tid] = (features.encode(colour), features.encode_embedding(vector) if vector is not None else None)
+        if vectors is not None:
+            frames[tid] = vectors
     warning = None
-    if models is not None and embed is None and out:
+    if models is not None and embed is None and looks:
         warning = 'Признак SigLIP фрагментов не рассчитан: нет весов в models/hf — модель матча в кабинете недоступна'
-    return out, warning
+    return looks, frames, warning
+
+
+def save_appearance_frames(path: Path, frames: dict) -> None:
+    """Векторы SigLIP 2 по кадрам для второго этапа групп: track_id (int32) по строке и emb (float16, N×768)."""
+    import numpy as np
+
+    ids = sorted(frames)
+    np.savez_compressed(
+        path,
+        track_id=np.concatenate([np.full(len(frames[tid]), tid, np.int32) for tid in ids]),
+        emb=np.concatenate([frames[tid] for tid in ids]).astype(np.float16),
+    )
 
 
 def chain_settings(venue) -> dict:
@@ -400,6 +417,7 @@ def package_result(
     from aifootball.analytics.checks import phase1_checks
     from aifootball.analytics.periods import find_halves, in_period, parse_halves
     from aifootball.analytics.report_data import assign_goalkeeper_teams, build_report, heatmap_seconds, thumb_request
+    from aifootball.analytics.track_clusters import cluster_fragments
     from aifootball.geometry.camera_drift import alignment_messages, apply_alignment
     from aifootball.geometry.registration import registration_messages
     from aifootball.report.frames import grab_images
@@ -510,7 +528,7 @@ def package_result(
         period['fragments'] = [
             {**f, 'team': team_of[f['track_id']]} for f in period.get('fragments', []) if f['track_id'] in playable
         ]
-    looks, look_warning = appearance(
+    looks, frames, look_warning = appearance(
         video_path, tracks, venue, artifacts, playable, (source['width'], source['height']), models
     )
     for track in indexed:
@@ -519,6 +537,13 @@ def package_result(
             track['appearance'] = colour
             if embedding:
                 track['embedding'] = embedding
+    # Группы похожих фрагментов игроков и вратарей: человек называет группу, а не каждый фрагмент.
+    clusters = cluster_fragments([t for t in indexed if t['track_id'] in playable], frames)
+    for track in indexed:
+        if track['track_id'] in clusters:
+            track['cluster'], track['cluster_fit'] = clusters[track['track_id']]
+    if frames:
+        save_appearance_frames(artifacts / 'appearance-frames.npz', frames)
     files = {}
     for track in indexed:
         image = images.get(str(track['track_id']))

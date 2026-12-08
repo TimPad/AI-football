@@ -187,6 +187,10 @@ class TrackView(BaseModel):
     appearance: str | None = None
     # Признак SigLIP 2 для модели матча (base64, analytics.exchange.EMBEDDING_BYTES байт); у старых пакетов — нет.
     embedding: str | None = None
+    # Группа похожих фрагментов обработчика (analytics.track_clusters) и сходство с ней; у старых пакетов и частей
+    # разреза — нет.
+    cluster: int | None = None
+    cluster_fit: float | None = None
     split_from: int | None = None
 
 

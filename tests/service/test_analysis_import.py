@@ -350,3 +350,18 @@ def test_run_view_carries_fragment_appearance(admin_client, analytics_match):
         'tracks'
     ]
     assert tracks[0]['appearance'] == look and all(t['appearance'] is None for t in tracks[1:])
+
+
+def test_run_view_carries_fragment_group(admin_client, analytics_match):
+    def mutate(m, r, t, c):
+        t['tracks'][1].update(cluster=2, cluster_fit=0.81)
+
+    job = new_job(admin_client, analytics_match)
+    run = upload(admin_client, analytics_match, result_zip(job, mutate=mutate))
+    assert run.status_code == 200, run.text
+    tracks = admin_client.get(f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run.json()["id"]}').json()[
+        'tracks'
+    ]
+    by_id = {t['track_id']: t for t in tracks}
+    assert (by_id[2]['cluster'], by_id[2]['cluster_fit']) == (2, 0.81)
+    assert all(t['cluster'] is None and t['cluster_fit'] is None for t in tracks if t['track_id'] != 2)

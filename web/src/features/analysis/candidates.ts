@@ -33,6 +33,14 @@ export function baseGroups(run: AnalysisRun): number[][] {
   return [...groups, ...[...known].filter((id) => !grouped.has(id)).map((id) => [id])];
 }
 
+// Плитки «Сетки»: цепочка, фрагменты которой получили разные решения (например, в «Группах», где решение — на
+// фрагмент), распадается на одиночные фрагменты, чтобы неразобранные оставались среди неназначенных.
+export function gridGroups(run: AnalysisRun, assignments: AnalysisAssignment[]): number[][] {
+  return baseGroups(run).flatMap((ids) =>
+    ids.length > 1 && decisionOf(assignments, ids).kind === 'mixed' ? ids.map((id) => [id]) : [ids],
+  );
+}
+
 export function candidatesOf(run: AnalysisRun, groups: number[][]): Candidate[] {
   const byId = new Map(run.tracks.map((t) => [t.track_id, t]));
   return groups

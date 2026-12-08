@@ -10222,6 +10222,10 @@ export interface components {
             appearance?: string | null;
             /** Embedding */
             embedding?: string | null;
+            /** Cluster */
+            cluster?: number | null;
+            /** Cluster Fit */
+            cluster_fit?: number | null;
             /** Split From */
             split_from?: number | null;
         };

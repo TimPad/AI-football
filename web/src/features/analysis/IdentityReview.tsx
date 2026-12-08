@@ -4,7 +4,9 @@ import { downloadJson, ErrorBox } from '../../components/ui';
 import { useDraft } from '../protocol/drafts';
 import { ConflictsPanel } from './ConflictsPanel';
 import { clock, dropConflicts, identityConflicts, overlaps, rejectedAssignments } from './candidates';
+import { hasClusters } from './clusters';
 import { FocusedIdentityQueue } from './FocusedIdentityQueue';
+import { IdentityClusters } from './IdentityClusters';
 import { IdentityGrid } from './IdentityGrid';
 import { IdentityQueue } from './IdentityQueue';
 import { identityFingerprint } from './identityBase';
@@ -48,7 +50,7 @@ function valid(v: unknown): v is Review {
   );
 }
 type View = { filter?: TrackFilter; page: number; item: number | null };
-type ReviewMode = 'focused' | 'queue' | 'grid' | 'players' | 'tracks' | 'conflicts' | 'suspects';
+type ReviewMode = 'clusters' | 'focused' | 'queue' | 'grid' | 'players' | 'tracks' | 'conflicts' | 'suspects';
 /** Раскраска кадров, открытая из сетки или «По фрагментам»: треки (цепочка склейки) и их команда. */
 type Painting = { trackIds: number[]; team: 'A' | 'B' };
 const PAGE = 20;
@@ -127,8 +129,10 @@ export function IdentityReview({
   const advancedId = useId();
   const hasTrackLink = view.item != null || external?.filter !== undefined || view.page > 1;
   const gridKey = `aifootball:identity-grid:v1:${actorId}:${run.id}`;
-  // По умолчанию — сетка (правка пользователя 1.12: ею и размечают); ссылка на трек открывает «По фрагментам».
-  const [mode, setMode] = useState<ReviewMode>(() => (hasTrackLink ? 'tracks' : 'grid'));
+  // По умолчанию — «Группы», если обработчик их собрал, иначе сетка (правка пользователя 1.12: ею и размечают);
+  // ссылка на трек открывает «По фрагментам».
+  const clustered = hasClusters(run);
+  const [mode, setMode] = useState<ReviewMode>(() => (hasTrackLink ? 'tracks' : clustered ? 'clusters' : 'grid'));
   const [advanced, setAdvanced] = useState(mode !== 'focused');
   const linkedItem = external?.item;
   useEffect(() => {
@@ -472,6 +476,11 @@ export function IdentityReview({
             ))}
           </div>
           <div className="segmented review-mode" role="group" aria-label="Сопоставлять">
+            {clustered && (
+              <button type="button" aria-pressed={mode === 'clusters'} onClick={() => openMode('clusters')}>
+                Группы
+              </button>
+            )}
             <button type="button" aria-pressed={mode === 'focused'} onClick={() => openMode('focused')}>
               Выборочная проверка
             </button>
@@ -661,6 +670,17 @@ export function IdentityReview({
             disabled={disabled || splitting}
             inspecting={splitting}
             onInspect={splitEnabled ? inspect : undefined}
+            onChange={setAssignments}
+          />
+        ) : mode === 'clusters' && clustered ? (
+          <IdentityClusters
+            run={run}
+            assignments={assignments}
+            sideMap={draft.value.side_map}
+            absent={absent}
+            disabled={disabled || splitting || !!painting}
+            onInspect={splitEnabled ? inspect : undefined}
+            onPaint={paintEnabled ? (c) => openPainting(c.trackIds, c.team) : undefined}
             onChange={setAssignments}
           />
         ) : mode === 'grid' ? (

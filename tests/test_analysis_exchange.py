@@ -433,6 +433,51 @@ def test_fragment_embedding_is_768_bytes_of_base64(tmp_path, value, ok):
             validate_result(path)
 
 
+def _extra(track_id, team, role):
+    return {
+        'track_id': track_id,
+        'team': team,
+        'role': role,
+        'intervals': [[0, 10]],
+        'thumb': None,
+        'has_metrics': False,
+    }
+
+
+@pytest.mark.parametrize(
+    'fields,extra,error',
+    [
+        ({'cluster': 0, 'cluster_fit': 0.5}, None, None),
+        ({'cluster': 2147483647, 'cluster_fit': -1}, None, None),
+        ({}, None, None),
+        ({}, {**_extra(50, 'A', 'referee'), 'cluster': 0, 'cluster_fit': 1.0}, 'Неверная группа фрагмента'),
+        ({}, {**_extra(51, None, 'player'), 'cluster': 0, 'cluster_fit': 1.0}, 'Неверная группа фрагмента'),
+        ({'cluster_fit': 0.5}, None, 'Неверная группа фрагмента'),
+        ({'cluster': 0}, None, 'Неверная группа фрагмента'),
+        ({'cluster': -1, 'cluster_fit': 0.5}, None, 'Неверная группа фрагмента'),
+        ({'cluster': True, 'cluster_fit': 0.5}, None, 'Неверная группа фрагмента'),
+        ({'cluster': 1.0, 'cluster_fit': 0.5}, None, 'Неверная группа фрагмента'),
+        ({'cluster': 0, 'cluster_fit': 1.5}, None, 'Сходство фрагмента с группой'),
+        ({'cluster': 0, 'cluster_fit': float('nan')}, None, 'NaN/Infinity'),
+    ],
+)
+def test_fragment_group_is_only_for_team_players(tmp_path, fields, extra, error):
+    from aifootball.analytics.exchange import ExchangeError, validate_result
+
+    def mutate(m, r, t, c):
+        t['tracks'][0].update(fields)
+        if extra:
+            t['tracks'].append(extra)
+
+    path = tmp_path / 'result.zip'
+    path.write_bytes(result_zip(mutate=mutate))
+    if error is None:
+        assert validate_result(path).tracks['tracks'][0].get('cluster') == fields.get('cluster')
+    else:
+        with pytest.raises(ExchangeError, match=error):
+            validate_result(path)
+
+
 def test_embedding_size_matches_the_feature():
     from aifootball.analytics.exchange import EMBEDDING_BYTES
     from aifootball.perception.appearance import EMBEDDING_DIMS

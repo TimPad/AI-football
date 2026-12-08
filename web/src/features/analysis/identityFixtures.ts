@@ -74,3 +74,26 @@ export function openFocused() {
   openTools();
   fireEvent.click(screen.getByRole('button', { name: 'Выборочная проверка' }));
 }
+
+// Группы обработчика (cluster, cluster_fit). A: 0 — 1 (0,9), 2 (0,4), 8 (0,7), всего 120 с; 1 — 4 (0,95), 5 (0,6),
+// 90 с; 2 — 6, 5 с (короче 20 с, не показывается); 3 — 3, 30 с, виден вместе с 1. B: 4 — 7.
+// Порядок кнопок игроков (по номеру): p3 (№3), p1 (№7), p2; заглушки хозяев по номеру: p1, p2, p3.
+const clusterOf: Record<number, [number, number]> = {
+  1: [0, 0.9],
+  2: [0, 0.4],
+  8: [0, 0.7],
+  4: [1, 0.95],
+  5: [1, 0.6],
+  6: [2, 1],
+  3: [3, 1],
+  7: [4, 1],
+};
+export const clusterRun = {
+  ...smallRun,
+  context: { teams, rosters: [p1, p2, p3, p9] },
+  tracks: [...tracks, track(8, 'A', 300, 340, RED)].map((t) => ({
+    ...t,
+    cluster: clusterOf[t.track_id][0],
+    cluster_fit: clusterOf[t.track_id][1],
+  })),
+} as unknown as AnalysisRun;

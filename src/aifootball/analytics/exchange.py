@@ -454,6 +454,18 @@ def validate_result(source, limits=Limits()):
             )
             ensure(appearance_ok(track.get('appearance')), 'Неверный признак внешности фрагмента')
             ensure(embedding_ok(track.get('embedding')), 'Неверный признак SigLIP фрагмента')
+            # Группа похожих фрагментов (analytics/track_clusters): номер и сходство — вместе и только у игроков команды.
+            if 'cluster' in track or 'cluster_fit' in track:
+                cluster = track.get('cluster')
+                ensure(
+                    type(cluster) is int
+                    and 0 <= cluster <= 2147483647
+                    and track.get('cluster_fit') is not None
+                    and track['team'] in ('A', 'B')
+                    and track['role'] in ('player', 'goalkeeper'),
+                    'Неверная группа фрагмента',
+                )
+                numeric(track['cluster_fit'], 'Сходство фрагмента с группой', minimum=-1, maximum=1)
             if track.get('review_join_s') is not None:
                 at = numeric(track['review_join_s'], 'Время стыка трека', maximum=duration)
                 ensure(

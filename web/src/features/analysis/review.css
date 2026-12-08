@@ -967,3 +967,80 @@
     position: static;
   }
 }
+
+/* «Группы»: список групп слева (снимок порядка), открытая группа справа — плитки как в «Сетке». */
+.identity-clusters {
+  display: grid;
+  gap: 12px;
+}
+.clusters-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.cluster-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 72vh;
+  overflow: auto;
+}
+.cluster-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.cluster-row[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.cluster-thumbs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.track-thumb.cluster-thumb,
+.thumb-missing.cluster-thumb {
+  width: 100%;
+  height: 96px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.thumb-missing.cluster-thumb {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.cluster-status {
+  font-weight: 500;
+}
+.cluster-detail {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+/* «Не он»: фрагмент останется без решения группы и уйдёт в «Сетку». */
+.grid-tile.marked {
+  border-style: dashed;
+  border-color: var(--text-muted);
+  background: var(--surface-2);
+  opacity: 0.6;
+}
+@media (max-width: 1023px) {
+  .clusters-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cluster-list {
+    max-height: none;
+  }
+}
