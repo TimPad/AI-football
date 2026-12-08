@@ -339,6 +339,9 @@ class MomentAction(BaseModel):
 
 class MomentShot(MomentAction):
     on_target: bool | None
+    # Подсказка разметке: размеченный игрок трека бьющего (его команды) и точка удара на поле, метры.
+    player_id: UUID | None = None
+    xy: list[float] | None = None
 
 
 class MomentPresence(BaseModel):

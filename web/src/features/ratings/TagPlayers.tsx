@@ -9,6 +9,7 @@ export function TagPlayers({
   lineup,
   team,
   onScreen,
+  suggested = null,
   locked,
   onChange,
 }: {
@@ -17,6 +18,8 @@ export function TagPlayers({
   lineup: Person[];
   team: (side: Side) => string;
   onScreen: Map<string, number[][]>;
+  /** Игрок, подставленный по видео: у его трека мяч в момент удара-подсказки обработчика. */
+  suggested?: string | null;
   locked: boolean;
   onChange: (patch: Partial<Tag>) => void;
 }) {
@@ -52,6 +55,9 @@ export function TagPlayers({
         {near.size
           ? 'Первыми — игроки, которые в этот момент в кадре (по разметке видео).'
           : 'Кто в этот момент в кадре, неизвестно: фрагменты рядом не размечены.'}
+        {suggested &&
+          tag.playerId === suggested &&
+          ' Бьющий подставлен по видео: у его трека мяч в момент удара — проверьте.'}
         {tag.kind === 'goal' && ' Если гол есть в протоколе, автор берётся из протокола.'}
         {tag.kind === 'on_target' && ' Сейв засчитывается вратарю; не указан — вратарю на площадке по участию.'}
       </p>

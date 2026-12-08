@@ -15,10 +15,12 @@ BOARD = {
     'goals': [{'t_s': 75.0, 'side': 'left', 'period': 1, 'elapsed_s': 75.0}],
 }
 SHOT = {'kind': 'shot', 'team': 'A', 'start_s': 40.0, 'on_target': True, 'confidence': 0.6}
+# Трек бьющего (у кого мяч в момент удара) и точка удара — как в пакете обработчика.
+SHOT_BY = {**SHOT, 'track_id': 1, 'start_xy': [30.54, 8.26]}
 
 
-def _run(client, match, publish=True):
-    """Видеоанализ с табло, повтором и ударом-кандидатом; треки 1–2 — хозяева, 3 — гость."""
+def _run(client, match, publish=True, candidates=(SHOT,)):
+    """Видеоанализ с табло, повтором и ударами-кандидатами; треки 1–2 — хозяева, 3 — гость."""
     from test_analysis_exchange import events_doc, result_zip
 
     def mutate(m, r, t, c):
@@ -27,7 +29,7 @@ def _run(client, match, publish=True):
         c['camera_registration'] = {'share': {'ok': 0.9}, 'replays': [[80.0, 90.0]], 'keyframes': 10}
 
     events = json.loads(events_doc())
-    events['candidates'] = [SHOT]
+    events['candidates'] = list(candidates)
     job = new_job(client, match)
     run = upload(client, match, result_zip(job, mutate=mutate, extras={'events.json': json.dumps(events).encode()}))
     assert run.status_code == 200, run.text
@@ -52,7 +54,14 @@ def _run(client, match, publish=True):
 
 
 def test_moments_give_halves_board_goals_replays_and_shot_candidates(admin_client, analytics_match):
-    run, home, away = _run(admin_client, analytics_match, publish=False)
+    # Удар гостей с трека 3 — его игрок; удар хозяев с того же трека — игрок другой команды, не подсказка; трек 2
+    # не размечен.
+    away_shot = {**SHOT, 'team': 'B', 'start_s': 150.0, 'track_id': 3, 'start_xy': [12.0, 4.0]}
+    stray = {**SHOT, 'start_s': 160.0, 'on_target': False, 'track_id': 3}
+    unlabelled = {**SHOT, 'start_s': 170.0, 'on_target': None, 'track_id': 2}
+    run, home, away = _run(
+        admin_client, analytics_match, publish=False, candidates=(SHOT_BY, away_shot, stray, unlabelled)
+    )
     moments = admin_client.get(f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}/moments')
     assert moments.status_code == 200, moments.text
     body = moments.json()
@@ -68,9 +77,34 @@ def test_moments_give_halves_board_goals_replays_and_shot_candidates(admin_clien
         'board_final': {'left': 1, 'right': 0},
         'board_goals': [{'t_s': 75.0, 'plate': 'left'}],
         'replays': [[80.0, 90.0]],
-        'shots': [{'t_s': 40.0, 'side': 'home', 'on_target': True}],
+        'shots': [
+            {'t_s': 40.0, 'side': 'home', 'on_target': True, 'player_id': home[0], 'xy': [30.5, 8.3]},
+            {'t_s': 150.0, 'side': 'away', 'on_target': True, 'player_id': away[0], 'xy': [12.0, 4.0]},
+            {'t_s': 160.0, 'side': 'home', 'on_target': False, 'player_id': None, 'xy': None},
+            {'t_s': 170.0, 'side': 'home', 'on_target': None, 'player_id': None, 'xy': None},
+        ],
         'interceptions': [],
     }
+
+
+def test_shot_player_follows_the_part_of_a_split_track_at_the_shot():
+    from aifootball.service.analysis.queries import shot_player
+
+    # Трек 5 пользователь разрезал: до 10 с — хозяин, после — гость (перескок трекера на соперника).
+    tracks = [
+        {'track_id': 10, 'split_from': 5, 'intervals': [[0.0, 10.0]]},
+        {'track_id': 11, 'split_from': 5, 'intervals': [[10.0, 20.0]]},
+        {'track_id': 6, 'intervals': [[0.0, 30.0]]},
+    ]
+    assigned = {10: 'h', 11: 'a', 6: 'h2'}
+    sides = {'h': 'home', 'a': 'away', 'h2': 'home'}
+
+    assert shot_player(5, 4.0, tracks, assigned, sides, 'home') == 'h'
+    assert shot_player(5, 12.0, tracks, assigned, sides, 'away') == 'a'
+    assert shot_player(5, 20.03, tracks, assigned, sides, 'away') == 'a'  # рамка на конце отрезка
+    assert shot_player(5, 12.0, tracks, assigned, sides, 'home') is None  # часть — игрок соперника
+    assert shot_player(5, 25.0, tracks, assigned, sides, 'home') is None
+    assert shot_player(None, 4.0, tracks, assigned, sides, 'home') is None
 
 
 def _tags(home, away, goal_id=None, blocker=None, keeper=None):
