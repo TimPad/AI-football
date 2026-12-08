@@ -220,6 +220,55 @@ def test_package_preserves_missing_metrics_with_reasons(venue, tmp_path, mode):
         assert primary['teams']['B']['metric_notes']['distance_m']
 
 
+def _groups_package(monkeypatch, venue, tmp_path, frames, warning=None):
+    """Пакет синтетического матча, где трек 1 — судья, а признаки внешности подменены: кадры отдаются всем трекам."""
+    from aifootball.analytics.exchange import validate_result
+    from aifootball.processor.job import package_result
+
+    path, _ = job_package(venue, tmp_path)
+    video = write_video(tmp_path / 'clip.mp4', n_frames=140, fps=2, size=(400, 200))
+    state, tracks = synthetic_match(seconds=65, sprint=False)
+    referee = pl.when(pl.col('track_id') == 1).then(pl.lit('referee')).otherwise(pl.col('role'))
+    state, tracks = state.with_columns(role=referee), tracks.with_columns(role=referee)
+    work = tmp_path / 'artifacts'
+    schemas.write(state, work / 'state.parquet', 'state')
+    schemas.write(tracks, work / 'tracks.parquet', 'tracks')
+    monkeypatch.setattr('aifootball.processor.job.appearance', lambda *a, **k: ({}, frames, warning))
+    result = validate_result(package_result(path, video, work, tmp_path / 'result.zip'))
+    return result, work, {t['track_id']: t for t in result.tracks['tracks']}
+
+
+def test_package_groups_similar_fragments_of_players(monkeypatch, venue, tmp_path):
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    # У трека 14 годных кадров нет; судья 1 кадры получил, но в сборку не входит.
+    frames = {tid: rng.normal(size=(3, 768)).astype(np.float32) for tid in (1, 2, 3, 4, 9, 11, 12, 13, 19)}
+    result, work, by_id = _groups_package(monkeypatch, venue, tmp_path, frames)
+    assert by_id[1]['role'] == 'referee' and 'cluster' not in by_id[1] and 'cluster_fit' not in by_id[1]
+    assert 'cluster' not in by_id[14]
+    grouped = {tid: t for tid, t in by_id.items() if 'cluster' in t}
+    assert set(grouped) == {2, 3, 4, 9, 11, 12, 13, 19}
+    assert all(type(t['cluster']) is int and -1 <= t['cluster_fit'] <= 1 for t in grouped.values())
+    # Все игроки синтетического матча видны всё время — каждый в своей группе, номера подряд: сначала A, затем B.
+    numbers = {tid: t['cluster'] for tid, t in grouped.items()}
+    assert sorted(numbers.values()) == list(range(8))
+    assert max(numbers[t] for t in (11, 12, 13, 19)) < min(numbers[t] for t in (2, 3, 4, 9))
+    saved = np.load(work / 'appearance-frames.npz')
+    assert saved['emb'].dtype == np.float16 and saved['emb'].shape == (27, 768)
+    assert saved['track_id'].dtype == np.int32 and sorted(set(saved['track_id'].tolist())) == sorted(frames)
+    assert np.allclose(saved['emb'][saved['track_id'] == 2], frames[2], atol=1e-2)
+    assert not any(name.endswith('.npz') for name in result.files)
+
+
+def test_package_without_siglip_has_no_groups(monkeypatch, venue, tmp_path):
+    warning = 'Признак SigLIP фрагментов не рассчитан: нет весов в models/hf — модель матча в кабинете недоступна'
+    result, work, by_id = _groups_package(monkeypatch, venue, tmp_path, {}, warning)
+    assert not any('cluster' in t or 'cluster_fit' in t for t in by_id.values())
+    assert not (work / 'appearance-frames.npz').exists()
+    assert [w for w in result.checks['warnings'] if 'SigLIP' in w or 'групп' in w] == [warning]
+
+
 def _fake_crops(monkeypatch):
     import numpy as np
 
@@ -242,7 +291,7 @@ def test_fragment_gets_a_siglip_embedding_when_weights_exist(monkeypatch, tmp_pa
     monkeypatch.setattr(
         'aifootball.perception.appearance.siglip_embedder', lambda models: lambda images: [unit for _ in images]
     )
-    looks, warning = appearance(
+    looks, frames, warning = appearance(
         tmp_path / 'v.mp4',
         pl.DataFrame({'track_id': [1]}),
         SimpleNamespace(overlay=None),
@@ -254,6 +303,8 @@ def test_fragment_gets_a_siglip_embedding_when_weights_exist(monkeypatch, tmp_pa
     assert warning is None
     colour, embedding = looks[1]
     assert colour and decode_embedding(embedding)[0] > 0.999
+    # Векторы по кадрам — для групп похожих фрагментов: по строке на вырезку.
+    assert frames[1].shape == (2, EMBEDDING_DIMS) and frames[1].dtype == np.float32
 
 
 def test_without_weights_the_package_says_so_and_has_no_embedding(monkeypatch, tmp_path):
@@ -262,7 +313,7 @@ def test_without_weights_the_package_says_so_and_has_no_embedding(monkeypatch, t
     from aifootball.processor.job import appearance
 
     _fake_crops(monkeypatch)
-    looks, warning = appearance(
+    looks, frames, warning = appearance(
         tmp_path / 'v.mp4',
         pl.DataFrame({'track_id': [1]}),
         SimpleNamespace(overlay=None),
@@ -271,5 +322,5 @@ def test_without_weights_the_package_says_so_and_has_no_embedding(monkeypatch, t
         (100, 100),
         models=tmp_path,
     )
-    assert looks[1][1] is None
+    assert looks[1][1] is None and frames == {}
     assert 'SigLIP' in warning

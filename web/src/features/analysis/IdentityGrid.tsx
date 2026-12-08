@@ -3,7 +3,7 @@ import { errorText } from '../../api/client';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { GlimpseDialog } from './CandidateGlimpse';
 import { CandidateThumb } from './CandidateThumb';
-import { baseGroups, type Candidate, candidatesOf, clock, decisionOf, trackTopology } from './candidates';
+import { type Candidate, candidatesOf, clock, decisionOf, gridGroups, trackTopology } from './candidates';
 import { applyClass, gridOrder, PAGE_TILES, rangeKeys } from './grid';
 import type { PaintedTrack } from './paint';
 import { queuePlayers } from './queue';
@@ -69,7 +69,7 @@ export function IdentityGrid({
   onChange: (next: AnalysisAssignment[]) => void;
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
-  const candidates = useMemo(() => candidatesOf(run, baseGroups(run)), [run]);
+  const candidates = useMemo(() => candidatesOf(run, gridGroups(run, assignments)), [run, assignments]);
   const byKey = useMemo(() => new Map(candidates.map((c) => [c.key, c])), [candidates]);
   const names = useMemo(
     () =>

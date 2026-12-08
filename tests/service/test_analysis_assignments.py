@@ -625,3 +625,24 @@ def test_split_part_without_player_takes_the_team_of_its_kit(admin_client, analy
         'A',
         'B',
     ]
+
+
+def test_split_parts_lose_the_fragment_group(admin_client, analytics_match):
+    run = import_run(
+        admin_client, analytics_match, mutate=lambda m, r, t, c: t['tracks'][0].update(cluster=0, cluster_fit=0.9)
+    )
+    assert run['tracks'][0]['cluster'] == 0
+    body = {
+        'request_id': str(uuid4()),
+        'expected_revision': run['revision'],
+        'side_map': run['side_map'],
+        'assignments': [],
+        'track_id': 1,
+        'at_s': 20,
+    }
+    result = admin_client.post(
+        f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}/track-split', json=body
+    )
+    assert result.status_code == 200, result.text
+    parts = [t for t in result.json()['tracks'] if t['split_from'] == 1]
+    assert len(parts) == 2 and all(t['cluster'] is None and t['cluster_fit'] is None for t in parts)

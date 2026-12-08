@@ -87,6 +87,8 @@ def split_track(run, track_id, at_s):
         'review_join_s': None,
         'appearance': None,
         'embedding': None,
+        'cluster': None,
+        'cluster_fit': None,
         'has_metrics': False,
     }
     parts = [

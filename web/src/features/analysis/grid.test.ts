@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { baseGroups, candidatesOf } from './candidates';
+import type { AnalysisRun } from '../../api/domain';
+import { baseGroups, candidatesOf, gridGroups } from './candidates';
 import { applyClass, gridOrder, rangeKeys } from './grid';
 import { base, wideRun as run } from './identityFixtures';
 import type { MatchModel } from './matchModel';
@@ -72,4 +73,25 @@ it('orders by the model probability of the chosen player', () => {
   // Похожие на p1 по модели: 2, 9, 10 (признак «первый»), затем остальные по времени; 6 без признака — в конце.
   expect(gridOrder(index, candidates, 'A', base, 'open', 'p1', model).slice(0, 3)).toEqual(['2', '9', '10']);
   expect(gridOrder(index, candidates, 'A', base, 'open', 'p1', model).slice(-1)).toEqual(['6']);
+});
+
+describe('chains in the grid', () => {
+  // Цепочка склейки 2 → 8 → 9 (все A). «Группы» назначают по фрагменту, поэтому цепочка может стать смешанной.
+  const chained = { ...run, groups: [[2, 8, 9]] } as AnalysisRun;
+
+  it('keeps a chain with one decision or none as one tile', () => {
+    expect(gridGroups(chained, base)).toContainEqual([2, 8, 9]);
+    const named = [...base, ...[2, 8, 9].map((track_id) => ({ track_id, player_id: 'p1' }))];
+    expect(gridGroups(chained, named)).toContainEqual([2, 8, 9]);
+  });
+
+  it('splits a chain whose fragments got different decisions so open ones stay among unassigned', () => {
+    const mixed = [...base, { track_id: 8, player_id: 'p1' }];
+    const groups = gridGroups(chained, mixed);
+    expect(groups).not.toContainEqual([2, 8, 9]);
+    expect(groups).toEqual(expect.arrayContaining([[2], [8], [9]]));
+    const tiles = candidatesOf(chained, groups);
+    expect(gridOrder(lookIndex(chained), tiles, 'A', mixed, 'open', null)).toEqual(['3', '2', '6', '5', '9', '10']);
+    expect(gridOrder(lookIndex(chained), tiles, 'A', mixed, 'p1', null)).toEqual(['1', '8']);
+  });
 });

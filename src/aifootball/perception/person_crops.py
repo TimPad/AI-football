@@ -3,8 +3,9 @@
 Годная рамка: игрок или вратарь на площадке, высота не меньше MIN_H_PX, не ближе EDGE_PX к краю кадра, чужие рамки
 того же кадра закрывают меньше MAX_COVER её площади, кадр привязан к полю (у поворотной камеры) и центр рамки не на
 графике трансляции. Из годных берутся CANDIDATES самых крупных с шагом не меньше MIN_GAP_S; после вырезки остаются
-KEEP самых резких (дисперсия лапласиана не ниже медианы фрагмента). Рамки tracks — в пикселях своего кадра и у
-поворотной камеры тоже, кадр ищется по метке времени (FrameReader).
+KEEP самых резких (дисперсия лапласиана не ниже медианы фрагмента). 12 кадров — условие замера групп похожих
+фрагментов (openspec/changes/add-track-clusters): с 4–5 кадрами решений в 1,5–2 раза больше. Рамки tracks — в
+пикселях своего кадра и у поворотной камеры тоже, кадр ищется по метке времени (FrameReader).
 """
 
 from collections import defaultdict
@@ -18,8 +19,8 @@ MIN_H_PX = 60
 EDGE_PX = 8
 MAX_COVER = 0.1
 MIN_GAP_S = 1.0
-CANDIDATES = 8
-KEEP = 5
+CANDIDATES = 24
+KEEP = 12
 
 
 def _covered(tracks: pl.DataFrame) -> pl.DataFrame:
@@ -72,6 +73,16 @@ def sharpness(image: np.ndarray) -> float:
     return float(cv2.Laplacian(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
 
 
+def keep_sharpest(images: list[np.ndarray]) -> list[np.ndarray]:
+    """KEEP самых резких вырезок не ниже медианной резкости, по убыванию резкости (при равенстве — по порядку)."""
+    if not images:
+        return []
+    values = [sharpness(c) for c in images]
+    middle = float(np.median(values))
+    ranked = sorted(zip(values, range(len(images))), key=lambda x: (-x[0], x[1]))
+    return [images[i] for v, i in ranked if v >= middle][:KEEP]
+
+
 def extract_crops(video: Path, picks: dict[int, list[dict]]) -> dict[int, list[np.ndarray]]:
     """Вырезки рамок по метке времени; у трека остаются KEEP самых резких не ниже его медианы."""
     from aifootball.perception.frames import FrameReader
@@ -86,10 +97,4 @@ def extract_crops(video: Path, picks: dict[int, list[dict]]) -> dict[int, list[n
             crop = frame[int(y1) : int(y2), int(x1) : int(x2)]
             if crop.size:
                 crops[tid].append(crop.copy())
-    out = {}
-    for tid, images in crops.items():
-        values = [sharpness(c) for c in images]
-        middle = float(np.median(values))
-        ranked = sorted(zip(values, range(len(images))), key=lambda x: (-x[0], x[1]))
-        out[tid] = [images[i] for v, i in ranked if v >= middle][:KEEP]
-    return out
+    return {tid: keep_sharpest(images) for tid, images in crops.items()}
