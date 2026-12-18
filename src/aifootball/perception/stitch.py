@@ -1,5 +1,7 @@
 """L1: сшивка оборванных треков на основе цвета и кинематической близости."""
 
+from collections import defaultdict
+
 import numpy as np
 import polars as pl
 
@@ -104,6 +106,30 @@ def _torso_covered(df: pl.DataFrame) -> np.ndarray:
     return covered
 
 
+# 2 единицы стоимости соответствуют 20 пикселям или одной секунде разрыва.
+STITCH_MARGIN = 2.0
+TIP_FRAMES = 5
+
+
+def _mutual_links(candidates: list[tuple[float, int, int]]) -> dict[int, int]:
+    """Accept only a unique best match in both directions. Never reassign a losing candidate."""
+    outgoing = defaultdict(list)
+    incoming = defaultdict(list)
+    for cost, a, b in candidates:
+        outgoing[a].append(cost)
+        incoming[b].append(cost)
+
+    def unique_best(values):
+        ordered = sorted(values)
+        if len(ordered) > 1 and ordered[1] - ordered[0] < STITCH_MARGIN:
+            return None
+        return ordered[0]
+
+    left = {a: unique_best(costs) for a, costs in outgoing.items()}
+    right = {b: unique_best(costs) for b, costs in incoming.items()}
+    return {b: a for cost, a, b in candidates if left[a] == cost == right[b]}
+
+
 def stitch_tracks(
     tracks: pl.DataFrame,
     max_gap_s: float = 5.0,
@@ -120,94 +146,91 @@ def stitch_tracks(
     if tracks.is_empty():
         return tracks
 
-    # Собираем метаданные по каждому треку
-    valid = tracks.filter(pl.col('in_pitch') & pl.col('torso_a').is_not_nan())
+    # Цвет оцениваем на поле. Для одновременности важны все наблюдения, включая скрытый торс.
+    valid = tracks.filter(pl.col('in_pitch') & pl.col('torso_a').is_finite() & pl.col('torso_b').is_finite())
     if valid.is_empty():
         return tracks
 
+    space = colors or TeamColors(np.zeros((2, 3)))
     stats = valid.group_by('track_id').agg(
         l=pl.col('torso_l').median(),
+        start_ts=pl.col('ts').min(),
+        end_ts=pl.col('ts').max(),
         a=pl.col('torso_a').median(),
         b=pl.col('torso_b').median(),
     )
-
     if len(stats) < 2:
         return tracks
 
-    # Находим точки начала и конца каждого трека из исходного tracks
-    start_pos = (
+    # Сравниваем внешность у стыка отдельно от медианы по всему фрагменту.
+    bounds = (
         tracks.sort('ts')
-        .group_by('track_id', maintain_order=True)
+        .group_by('track_id')
         .agg(
-            start_ts=pl.col('ts').first(),
+            first_ts=pl.col('ts').first(),
+            last_ts=pl.col('ts').last(),
             start_x=pl.col('foot_x').first(),
             start_y=pl.col('foot_y').first(),
-        )
-    )
-    end_pos = (
-        tracks.sort('ts')
-        .group_by('track_id', maintain_order=True)
-        .agg(
-            end_ts=pl.col('ts').last(),
             end_x=pl.col('foot_x').last(),
             end_y=pl.col('foot_y').last(),
+            start_l=pl.col('torso_l').head(TIP_FRAMES).median(),
+            start_a=pl.col('torso_a').head(TIP_FRAMES).median(),
+            start_b=pl.col('torso_b').head(TIP_FRAMES).median(),
+            end_l=pl.col('torso_l').tail(TIP_FRAMES).median(),
+            end_a=pl.col('torso_a').tail(TIP_FRAMES).median(),
+            end_b=pl.col('torso_b').tail(TIP_FRAMES).median(),
         )
     )
+    meta = stats.join(bounds, on='track_id').sort('start_ts', 'track_id').to_dicts()
 
-    space = colors or TeamColors(np.zeros((2, 3)))
-    meta = stats.join(start_pos, on='track_id').join(end_pos, on='track_id').sort('start_ts', 'track_id').to_dicts()
+    def color_distance(left, right, prefix='', suffix=''):
+        a = space.features(*(left[prefix + channel] for channel in 'lab'))
+        b = space.features(*(right[suffix + channel] for channel in 'lab'))
+        return float(np.linalg.norm(a - b))
 
     # Составляем список кандидатов на сшивку (T_A -> T_B)
     candidates = []
+    veto = set()
     for i in range(len(meta)):
         ta = meta[i]
         for j in range(i + 1, len(meta)):
             tb = meta[j]
             dt = tb['start_ts'] - ta['end_ts']
-            if dt <= 0:
+            if not np.isfinite(dt) or dt <= 0:
                 continue
             if dt > max_gap_s:
                 break  # meta отсортирован по start_ts
 
-            color_dist = float(
-                np.linalg.norm(space.features(ta['l'], ta['a'], ta['b']) - space.features(tb['l'], tb['a'], tb['b']))
-            )
-            if color_dist > max_color_dist:
+            color_dist = color_distance(ta, tb)
+            if not np.isfinite(color_dist) or color_dist > max_color_dist:
                 continue
 
             spatial_dist = float(np.hypot(tb['start_x'] - ta['end_x'], tb['start_y'] - ta['end_y']))
-            if spatial_dist > max_spatial_dist_px:
+            if not np.isfinite(spatial_dist) or spatial_dist > max_spatial_dist_px:
                 continue
 
             cost = color_dist + 0.1 * spatial_dist + 2.0 * dt
             candidates.append((cost, ta['track_id'], tb['track_id']))
+            if ta['last_ts'] >= tb['first_ts']:
+                veto.add((ta['track_id'], tb['track_id']))
+            elif spatial_dist > max_spatial_dist_px / 2:
+                delta = color_distance(ta, tb, 'end_', 'start_')
+                if not np.isfinite(delta) or delta > max_color_dist:
+                    veto.add((ta['track_id'], tb['track_id']))
 
     if not candidates:
         return tracks
 
-    # Жадный выбор пар с наименьшей стоимостью (Union-Find)
-    candidates.sort(key=lambda x: x[0])
-    parent = {}
-
-    def find(i: int) -> int:
-        if parent.setdefault(i, i) == i:
-            return i
-        parent[i] = find(parent[i])
-        return parent[i]
-
-    used_left = set()
-    used_right = set()
-
-    for cost, tid_a, tid_b in candidates:
-        root_a = find(tid_a)
-        root_b = find(tid_b)
-        if root_a != root_b and tid_a not in used_left and tid_b not in used_right:
-            parent[root_b] = root_a
-            used_left.add(tid_a)
-            used_right.add(tid_b)
-
-    # Применяем маппинг старых track_id на новые
-    mapping = {tid: find(tid) for tid in parent}
+    # Строгое возрастание времени позволяет развернуть цепочки без рекурсии.
+    parents = _mutual_links(candidates)
+    mapping = {}
+    for track in meta:
+        tid = track['track_id']
+        if tid in parents:
+            prev = parents[tid]
+            # Отказ после ранжирования не выводит на первое место запасной вариант.
+            if (prev, tid) not in veto:
+                mapping[tid] = mapping.get(prev, prev)
     if not mapping:
         return tracks
 

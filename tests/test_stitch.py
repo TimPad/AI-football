@@ -178,3 +178,89 @@ def test_does_not_stitch_dark_to_white_when_lightness_separates_teams():
 
     assert stitch_tracks(df, max_gap_s=2.0, colors=LIGHTNESS_CENTERS)['track_id'].n_unique() == 2
     assert stitch_tracks(df, max_gap_s=2.0)['track_id'].n_unique() == 1  # без цветов команд яркость не учитывается
+
+
+def test_overlapping_tails_stay_separate_even_without_valid_colour():
+    first = _track(1, 0, 3)
+    second = _track(2, 2, 2)
+    for row in first[18:]:
+        row['in_pitch'] = False
+    for row in second[:2]:
+        row['torso_a'] = float('nan')
+    out = stitch_tracks(pl.DataFrame(first + second, schema=schemas.TRACKS))
+    assert out.select('frame_id', 'track_id').unique().height == out.height
+    assert out['track_id'].n_unique() == 2
+
+
+def test_equal_cost_continuations_do_not_depend_on_numbering():
+    for left, right in ((2, 3), (3, 2)):
+        rows = _track(1, 0) + _track(left, 2.1, foot_x=104.5) + _track(right, 2.1, foot_x=114.5)
+        out = stitch_tracks(pl.DataFrame(rows, schema=schemas.TRACKS))
+        assert out['track_id'].n_unique() == 3
+
+
+def test_equal_cost_predecessors_remain_separate():
+    rows = _track(1, 0, foot_x=95) + _track(2, 0, foot_x=105) + _track(3, 2.1, foot_x=109.5)
+    assert stitch_tracks(pl.DataFrame(rows, schema=schemas.TRACKS))['track_id'].n_unique() == 3
+
+
+def test_missing_colour_cannot_win_a_link():
+    rows = _track(1, 0) + _track(2, 2.1, b=float('nan'))
+    assert stitch_tracks(pl.DataFrame(rows, schema=schemas.TRACKS))['track_id'].n_unique() == 2
+
+
+def test_an_available_second_choice_cannot_extend_a_chain():
+    rows = (
+        _track(1, 0, foot_x=90.5) + _track(2, 0, foot_x=130.5) + _track(3, 2.1, foot_x=101) + _track(4, 2.1, foot_x=185)
+    )
+    out = stitch_tracks(pl.DataFrame(rows, schema=schemas.TRACKS))
+    assert sorted(out['track_id'].unique().to_list()) == [1, 2, 4]
+
+
+def test_unobserved_colour_cannot_shorten_the_gap_for_identity():
+    first = _track(1, 0, 3)
+    second = _track(2, 3.2, 2)
+    for row in first[10:]:
+        row['in_pitch'] = False
+    out = stitch_tracks(pl.DataFrame(first + second, schema=schemas.TRACKS), max_gap_s=1.0)
+    assert out['track_id'].n_unique() == 2
+
+
+def test_rejected_visible_overlap_does_not_promote_a_backup_match():
+    first = _track(1, 0, 3)
+    for row in first[18:]:
+        row['in_pitch'] = False
+    early = _track(2, 2, 2)
+    late = _track(3, 3.2, 2, foot_x=130)
+    out = stitch_tracks(pl.DataFrame(first + early + late, schema=schemas.TRACKS))
+    assert out['track_id'].n_unique() == 3
+
+
+def test_near_tie_is_not_resolved_by_a_small_position_difference():
+    rows = _track(1, 0) + _track(2, 2.1, foot_x=105) + _track(3, 2.1, foot_x=115)
+    assert stitch_tracks(pl.DataFrame(rows, schema=schemas.TRACKS))['track_id'].n_unique() == 3
+
+
+def test_displaced_match_needs_consistent_colour_near_join():
+    first = _track(1, 0, 2, a=100)
+    second = _recolor(_track(2, 2.1, 2, a=100, foot_x=210), 0, 146, end=5)
+    assert stitch_tracks(pl.DataFrame(first + second, schema=schemas.TRACKS))['track_id'].n_unique() == 2
+    # An unambiguous continuation of the same colour at the same displacement is still possible.
+    clean = _track(2, 2.1, 2, a=100, foot_x=210)
+    assert stitch_tracks(pl.DataFrame(first + clean, schema=schemas.TRACKS))['track_id'].n_unique() == 1
+
+
+def test_chain_uses_earliest_track_even_for_shuffled_data():
+    rows = _track(42, 0) + _track(7, 2.1) + _track(12, 4.2)
+    src = pl.DataFrame(rows, schema=schemas.TRACKS).reverse()
+    result = stitch_tracks(src, max_gap_s=1.0)
+    assert result.height == src.height
+    assert result['track_id'].unique().to_list() == [42]
+
+
+def test_displaced_join_respects_team_lightness_in_last_frames():
+    first = _track(1, 0)
+    second = _relight(_track(2, 2.1, foot_x=210), 0, 20.0, end=5)
+    df = pl.DataFrame(first + second, schema=schemas.TRACKS)
+    assert stitch_tracks(df, colors=LIGHTNESS_CENTERS)['track_id'].n_unique() == 2
+    assert stitch_tracks(df)['track_id'].n_unique() == 1
