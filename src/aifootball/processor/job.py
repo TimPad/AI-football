@@ -238,6 +238,7 @@ def ball_events(
     from aifootball import schemas
     from aifootball.analytics.events import extract_events, stoppages
     from aifootball.analytics.interceptions import interception_candidates
+    from aifootball.analytics.pass_review import review_passes
     from aifootball.analytics.periods import in_period
     from aifootball.analytics.pressure import possession_audit, reconcile
     from aifootball.cli import read_registration
@@ -299,8 +300,16 @@ def ball_events(
                 span_ball, part, venue.length_m, venue.width_m, attack, owners=initial, stops=stops
             )
             span_events = reconcile(original, span_events, changes)
+        pass_changes = []
+        if possession_video is not None and tracks is not None:
+            span_events, owners, pass_changes = review_passes(
+                possession_video, span_ball, part, owners, tracks, registration, venue, span_events, [*stops, *replays]
+            )
         if ownership_log is not None:
-            ownership_log.append(possession_audit(span, span_ball, owners, changes, span_events, [*stops, *replays]))
+            audit = possession_audit(span, span_ball, owners, changes, span_events, [*stops, *replays])
+            if possession_video is not None:
+                audit['pass_changes'] = pass_changes
+            ownership_log.append(audit)
         if tracks is not None:
             interceptions.extend(
                 e
@@ -589,7 +598,7 @@ def package_result(
     )
     if ownership_log:
         report['possession_review'] = {
-            'method': 'pressure-v1',
+            'method': 'pressure-v2',
             'periods': ownership_log,
             'caveat': 'Владение оценено по времени игры с известной командой мяча. Выигранные единоборства требуют видеопроверки.',
         }

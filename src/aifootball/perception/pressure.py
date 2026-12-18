@@ -12,7 +12,13 @@ MIN_SPAN = MIN_RUN_S - 1e-6
 MIN_OBS = 5
 
 
-def _tiles(video, times, centers):
+def _local_motion(delta):
+    """Require structure in the ball neighbourhood, not just small codec differences."""
+    core = delta[24:72, 24:72]
+    return delta.mean() >= 1 and core.mean() >= 1 and np.count_nonzero(core >= 12) >= 24
+
+
+def _tiles(video, times, centers, local_motion=False):
     """Native luma by presentation time. Missing or misaligned frames give no evidence."""
     import av
 
@@ -25,7 +31,7 @@ def _tiles(video, times, centers):
         unit = float(stream.time_base)
         # One seek per neighbourhood, not one per frame.
         for group in np.split(np.arange(len(times)), np.flatnonzero(np.diff(times) > 2) + 1):
-            prior = None
+            prior = previous_frame = None
             i, last = group[0], group[-1]
             src.seek(int(max(0, times[i] - 0.25) / unit) + origin, stream=stream)
             for frame in src.decode(stream):
@@ -51,10 +57,86 @@ def _tiles(video, times, centers):
                     fresh[i] = prior is None or np.mean(abs(prior - overview)) >= 1
                     prior = overview
                     tiles[i] = gray[y : y + 96, x : x + 96]
+                    if local_motion:
+                        # Compare the same screen coordinates. Following the projected
+                        # ball between crops would turn a frozen image into motion.
+                        if not fresh[i] and previous_frame is not None:
+                            before = previous_frame[y : y + 96, x : x + 96].astype(np.int16)
+                            fresh[i] = _local_motion(np.abs(before - tiles[i]))
+                        previous_frame = gray.copy()
                 i += 1
                 if i > last:
                     break
     return tiles, fresh
+
+
+def _fit_rims(video, ts, uv, radius, ix, *, local_motion=False):
+    """Refine the selected pixel centres in place, keeping the native and half-scale tests identical."""
+    tiles, fresh = _tiles(video, ts[ix], uv[ix], local_motion)
+    fit = np.zeros(len(ts))
+    rim = np.zeros(len(ts), bool)
+    polarity = np.zeros(len(ts), np.int8)
+    for factor in (1, 2):
+        crop = np.flatnonzero((radius[ix] > 11) == (factor == 2))
+        for k in range(0, len(crop), 256):
+            at = crop[k : k + 256]
+            j = ix[at]
+            if factor == 1:
+                images = tiles[at, 24:72, 24:72]
+                local = uv[j] - uv[j].round() + 24
+            else:
+                images = np.stack([cv2.resize(tile, (48, 48), interpolation=cv2.INTER_AREA) for tile in tiles[at]])
+                local = (uv[j] - uv[j].round() + 47.5) / 2
+            center, size, _, _, rim[j], polarity[j] = ring(
+                images, local, radius[j] / factor, fixed=False, with_polarity=True
+            )
+            fit[j] = size * factor
+            uv[j] += (center - local) * factor
+    rim[ix[~fresh]] = False
+    return fit, rim, fresh, polarity
+
+
+def flight_evidence(video, sample, registration, venue):
+    """Look for the ball where a rolling trajectory projects into the source frame.
+
+    An interpolated position proposes only a search centre. It has no detection box
+    and cannot be counted without a distinct exposure and a measured rim.
+    A positive sign denotes a lighter disk, a negative sign a darker disk.
+    """
+    columns = [f'h{i}' for i in range(9)]
+    valid = registration.filter(pl.col('status') == 'ok').select('frame_id', pl.col('ts').alias('pts'), *columns)
+    rows = sample.join(valid, on='frame_id').filter((pl.col('pts') - pl.col('ts')).abs() <= 0.001).sort('ts')
+    if rows.is_empty():
+        return set(), {}
+    H = venue.H @ rows.select(columns).to_numpy().reshape(-1, 3, 3)
+    xy = rows.select('x_m', 'y_m').to_numpy()
+    if not np.isfinite(H).all() or np.any(np.linalg.matrix_rank(H) != 3):
+        return set(), {}
+
+    def project(matrix, points):
+        q = (matrix @ np.column_stack((points, np.ones(len(points))))[:, :, None])[:, :, 0]
+        return q[:, :2] / q[:, 2:]
+
+    with np.errstate(divide='ignore', invalid='ignore'):
+        uv = project(np.linalg.inv(H), xy)
+        try:
+            _, ok, _, ht, d = geometry(H, uv)
+        except np.linalg.LinAlgError:
+            return set(), {}
+    radius = d / 2
+    uv[:, 1] -= radius
+    ix = np.flatnonzero(ok & (ht > R) & (radius >= 3) & (radius <= 22) & np.isfinite(uv).all(axis=1))
+    if not len(ix):
+        return set(), {}
+    size, rim, fresh, polarity = _fit_rims(video, rows['pts'].to_numpy(), uv, radius, ix, local_motion=True)
+    uv[:, 1] += size
+    with np.errstate(divide='ignore', invalid='ignore'):
+        error = np.linalg.norm(project(H, uv) - xy, axis=1)
+    ids = rows['frame_id']
+    good = np.flatnonzero(rim & (error <= 2 * R))
+    return set(ids.gather(ix[fresh]).to_list()), dict(
+        zip(ids.gather(good).to_list(), polarity[good].tolist(), strict=True)
+    )
 
 
 def _measure(video, sample, raw, registration, venue):
@@ -90,28 +172,11 @@ def _measure(video, sample, raw, registration, venue):
     ix = np.flatnonzero(valid & (radius >= 3) & (radius <= 22) & (scale >= 0.5) & (scale <= 2.25))
     if len(ix) < 2:
         return {}, set()
-    tiles, fresh = _tiles(video, ts[ix], uv[ix])
-    fit = np.zeros(len(rows))
-    rim = np.zeros(len(rows), bool)
-    for factor in (1, 2):
-        crop = np.flatnonzero((radius[ix] > 11) == (factor == 2))
-        for k in range(0, len(crop), 256):
-            at = crop[k : k + 256]
-            j = ix[at]
-            if factor == 1:
-                images = tiles[at, 24:72, 24:72]
-                local = uv[j] - uv[j].round() + 24
-            else:
-                images = np.stack([cv2.resize(tile, (48, 48), interpolation=cv2.INTER_AREA) for tile in tiles[at]])
-                local = (uv[j] - uv[j].round() + 47.5) / 2
-            center, size, _, _, rim[j] = ring(images, local, radius[j] / factor, fixed=False)
-            fit[j] = size * factor
-            uv[j] += (center - local) * factor
+    fit, rim, fresh, _ = _fit_rims(video, ts, uv, radius, ix)
     xy, ok, *_ = geometry(H, uv)
     ids = rows['frame_id'].to_list()
     # Do not let a repeated exposure confirm either a contact or a rolling ball.
     rejected = set(rows['frame_id'].gather(ix[~fresh]).to_list())
-    rim[ix[~fresh]] = False
     valid_rim = ok & rim & np.isfinite(xy).all(axis=1)
     native = np.flatnonzero(~np.isin(ids, list(rejected)))
     rolling = np.zeros(len(rows), bool)

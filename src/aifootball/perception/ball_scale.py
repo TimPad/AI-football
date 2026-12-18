@@ -51,7 +51,7 @@ T = np.arange(24) * np.pi / 12
 NORMAL = np.array([np.cos(T), np.sin(T)], np.float32)
 
 
-def ring(pics, center, radius, *, fixed=True):
+def ring(pics, center, radius, *, fixed=True, with_polarity=False):
     # At a known court scale, test the physical radius only. The optional
     # comparison mode also allows disks 20% smaller or larger.
     radii = [1] if fixed else [0.8, 1, 1.2]
@@ -92,7 +92,8 @@ def ring(pics, center, radius, *, fixed=True):
     good = (quality >= 0.4) & (cnt >= 6) & (radius >= 3) & (radius <= 11)
     # A truncated disk can look like a small shifted one at the search boundary.
     truncated = (grid[2, k] < 1) & (np.abs(grid[:2, k]).max(axis=0) >= 0.5)
-    return out, fit, quality, cnt, good & ~truncated
+    result = out, fit, quality, cnt, good & ~truncated
+    return (*result, sign[j, k, 0]) if with_polarity else result
 
 
 def edge_speeds(ts, xy):
