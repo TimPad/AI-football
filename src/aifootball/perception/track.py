@@ -96,10 +96,11 @@ def track_match(
 ) -> tuple[int, pl.DataFrame, dict[int, float]]:
     people, original, frames = _tracking_input(detections, venue, registration)
     if people.is_empty():
+        schemas.write_json({'version': 1, 'fragments': []}, work_dir / 'track-sources.json')
         return 0, schemas.empty('tracks'), {}
     if settings.checkpoint is None:
         raw = _observations(people, original, _byte_assign(people, frames, venue), venue)
-        return raw['track_id'].n_unique(), _stitch(raw, venue).drop('row'), {}
+        return raw['track_id'].n_unique(), _finish_tracks(_stitch(raw, venue), work_dir), {}
 
     from aifootball.perception.frames import video_fps
     from aifootball.perception.gta import refine_tracklets, review_join_times
@@ -117,17 +118,27 @@ def track_match(
         if limit is not None:
             refined = split_on_observation_gap(refined, limit)
         joins = review_join_times(stitched, refined, vectors)
-    return raw['track_id'].n_unique(), refined.drop('row'), joins
+    return raw['track_id'].n_unique(), _finish_tracks(refined, work_dir), joins
+
+
+def _finish_tracks(tracks: pl.DataFrame, work_dir: Path) -> pl.DataFrame:
+    # The final ID can change again during GTA refinement. Preserve the lineage per observation.
+    fragments = (
+        tracks.group_by('track_id', 'fragment_id', 'raw_track_id')
+        .agg(first_frame=pl.min('frame_id'), last_frame=pl.max('frame_id'), observations=pl.len())
+        .sort('track_id', 'first_frame', 'fragment_id')
+    )
+    schemas.write_json({'version': 1, 'fragments': fragments.to_dicts()}, work_dir / 'track-sources.json')
+    return tracks.drop('row', 'raw_track_id', 'fragment_id')
 
 
 def _stitch(tracks: pl.DataFrame, venue: Venue) -> pl.DataFrame:
     colors = team_colors(tracks, venue.min_team_observations)
-    tracks = split_on_color_change(tracks, colors)
-    gap = venue.max_gap_s * 5.0
+    tracks = split_on_color_change(tracks.with_columns(raw_track_id=pl.col('track_id')), colors)
     if venue.is_ptz:
-        gap = venue.max_gap_s
-        tracks = split_on_observation_gap(tracks, gap)
-    return stitch_tracks(tracks, max_gap_s=gap, colors=colors)
+        tracks = split_on_observation_gap(tracks, venue.max_gap_s)
+    tracks = tracks.with_columns(fragment_id=pl.col('track_id'))
+    return stitch_tracks(tracks, max_gap_s=venue.max_gap_s, colors=colors)
 
 
 def _tracking_input(detections, venue, registration):
