@@ -210,12 +210,16 @@ def extract_events(
     width_m: float,
     attack_x: dict[str, float] | None = None,
     skip_stoppages: bool = True,
+    *,
+    owners: pl.DataFrame | None = None,
+    stops: list[tuple[float, float]] | None = None,
 ) -> list[dict]:
     """Список событий по времени. attack_x — x атакуемых ворот для команд A/B, если известен.
 
     Вратарям в players уже должна быть назначена команда по воротам (report_data.assign_goalkeeper_teams).
     """
-    owners = ball_owners(ball, players)
+    if owners is None:
+        owners = ball_owners(ball, players)
     runs = owner_runs(owners, players)
     events: list[dict] = []
     near = players.filter(pl.col('team').is_in(TEAMS)).select('frame_id', 'track_id', 'team', 'x_m', 'y_m')
@@ -332,7 +336,7 @@ def extract_events(
             }
         )
     if skip_stoppages:
-        spans = stoppages(players, length_m, width_m, ball)
+        spans = stops if stops is not None else stoppages(players, length_m, width_m, ball)
         stopped = lambda t: t is not None and any(a <= t <= b for a, b in spans)
         # Удар остаётся: по пяти журналам фильтр срезал 4 удара из 9 найденных — классификатор, который смотрит
         # на секунду вперёд, помечает остановкой и сам удар, после которого мяч ушёл за линию или к вратарю.

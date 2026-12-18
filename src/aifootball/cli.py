@@ -411,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
         '--ball-model', help='Модель мяча из --models (например ball_hall/best.pt): включает передачи в пакете'
     )
     job.add_argument(
+        '--experimental-possession',
+        action='store_true',
+        help='Проверить спорное владение по видео и включить разбор по таймам в report.json',
+    )
+    job.add_argument(
         '--scoreboard',
         type=Path,
         help='Шаблон табло трансляции (configs/broadcasts/*.json): голы и минуты по табло в отчёте',
@@ -510,6 +515,7 @@ def main(argv=None) -> int:
                 ball_model=args.ball_model,
                 tracker=args.tracker,
                 scoreboard=args.scoreboard,
+                experimental_possession=args.experimental_possession,
             )
         except ValueError as exc:
             print(str(exc), file=sys.stderr)

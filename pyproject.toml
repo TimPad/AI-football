@@ -5,6 +5,7 @@ description = "Аналитика футзальных матчей по вид�
 requires-python = ">=3.12"
 dependencies = [
     "arcsort==0.1.1",
+    "av>=18",
     "ultralytics>=8.4",
     "trackers>=2.6",
     "supervision>=0.30",

@@ -224,7 +224,9 @@ def ball_model_path(models, name):
     return path
 
 
-def ball_events(artifacts, venue, state, spans, track_ids, models=None, *, tracks=None):
+def ball_events(
+    artifacts, venue, state, spans, track_ids, models=None, *, tracks=None, possession_video=None, ownership_log=None
+):
     """События по мячу для events.json: (содержимое, предупреждение). Без модели мяча — (None, None).
 
     Поворотная камера трансляции без своей модели мяча берёт мяч общего детектора игроков: оператор держит
@@ -234,12 +236,14 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None, *, track
     import polars as pl
 
     from aifootball import schemas
-    from aifootball.analytics.events import extract_events
+    from aifootball.analytics.events import extract_events, stoppages
     from aifootball.analytics.interceptions import interception_candidates
     from aifootball.analytics.periods import in_period
+    from aifootball.analytics.pressure import possession_audit, reconcile
     from aifootball.cli import read_registration
     from aifootball.geometry.registration import detections_to_reference
-    from aifootball.perception.ball import process_ball_trajectory
+    from aifootball.perception.ball import ball_owners, process_ball_trajectory
+    from aifootball.perception.pressure import pressure_owners
     from aifootball.perception.teams import defending_sides
 
     meta_path, det_path = Path(artifacts) / 'meta.json', Path(artifacts) / 'detections.parquet'
@@ -259,6 +263,7 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None, *, track
     detections = schemas.read(det_path, 'detections')
     if tracks is not None:
         detections = detections.with_columns(image_x=(pl.col('x1') + pl.col('x2')) / 2, image_y=pl.col('y2'))
+    raw = detections if possession_video is not None else None
     registration = read_registration(Path(artifacts), venue)
     if registration is not None:
         # Рамки поворотной камеры — в пикселях кадра; мяч, как и игроки, переводится в кадр эталона.
@@ -279,7 +284,23 @@ def ball_events(artifacts, venue, state, spans, track_ids, models=None, *, track
         sides = defending_sides(part)
         attack = {sides[0]: venue.length_m, sides[1]: 0.0} if sides else None
         span_ball = in_period(ball, [span])
-        span_events = extract_events(span_ball, part, venue.length_m, venue.width_m, attack)
+        changes = []
+        stops = None
+        owners = initial = ball_owners(span_ball, part)
+        if possession_video is not None or ownership_log is not None:
+            stops = stoppages(part, venue.length_m, venue.width_m, span_ball)
+        if possession_video is not None and tracks is not None:
+            owners, changes = pressure_owners(
+                possession_video, span_ball, part, owners, tracks, raw, registration, venue, [*stops, *replays]
+            )
+        span_events = extract_events(span_ball, part, venue.length_m, venue.width_m, attack, owners=owners, stops=stops)
+        if changes:
+            original = extract_events(
+                span_ball, part, venue.length_m, venue.width_m, attack, owners=initial, stops=stops
+            )
+            span_events = reconcile(original, span_events, changes)
+        if ownership_log is not None:
+            ownership_log.append(possession_audit(span, span_ball, owners, changes, span_events, [*stops, *replays]))
         if tracks is not None:
             interceptions.extend(
                 e
@@ -408,6 +429,7 @@ def package_result(
     evidence_files=None,
     models=None,
     scoreboard=None,
+    experimental_possession=False,
 ):
     from tempfile import TemporaryDirectory
 
@@ -553,9 +575,24 @@ def package_result(
             track['thumb'] = name
     checked = phase1_checks(state, venue.length_m, venue.width_m)
     partial = partial_recording or report['match']['processed_s'] < source['duration_s'] - max(1, step * 2)
+    ownership_log = [] if experimental_possession else None
     events, events_warning = ball_events(
-        artifacts, venue, normalized, spans, {t['track_id'] for t in indexed}, models, tracks=tracks
+        artifacts,
+        venue,
+        normalized,
+        spans,
+        {t['track_id'] for t in indexed},
+        models,
+        tracks=tracks,
+        possession_video=Path(video_path) if experimental_possession else None,
+        ownership_log=ownership_log,
     )
+    if ownership_log:
+        report['possession_review'] = {
+            'method': 'pressure-v1',
+            'periods': ownership_log,
+            'caveat': 'Владение оценено по времени игры с известной командой мяча. Выигранные единоборства требуют видеопроверки.',
+        }
     camera_warnings, camera_errors = alignment_messages(alignment)
     ptz_warnings, ptz_errors = registration_messages(registration)
     camera_warnings, camera_errors = camera_warnings + ptz_warnings, camera_errors + ptz_errors
@@ -713,6 +750,7 @@ def process_job(
     ball_model=None,
     tracker='bytetrack',
     scoreboard=None,
+    experimental_possession=False,
 ):
     from aifootball.processor.cv import run_cv
     from aifootball.processor.workspace import Workspace
@@ -769,6 +807,7 @@ def process_job(
                 partial_recording=partial_recording,
                 models=models,
                 scoreboard=scoreboard,
+                experimental_possession=experimental_possession,
             )
     work = Path(work_dir) if work_dir is not None else Path(output_path).parent / ('processor-' + uuid4().hex)
     ensure(
@@ -817,6 +856,7 @@ def process_job(
             evidence_files=evidence,
             models=models,
             scoreboard=scoreboard,
+            experimental_possession=experimental_possession,
         )
 
 

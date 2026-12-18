@@ -599,9 +599,10 @@ def detections_to_reference(
     boxes = data.select('x1', 'y1', 'x2', 'y2').to_numpy().astype(np.float64)
     out = np.empty_like(boxes)
     frame_ids = data['frame_id'].to_numpy()
-    for frame_id in np.unique(frame_ids):
-        rows = frame_ids == frame_id
-        out[rows] = boxes_to_reference(boxes[rows], homographies[int(frame_id)])
+    # Long broadcasts have tens of thousands of frames. Group once, preserving detection order.
+    order = np.argsort(frame_ids, kind='stable')
+    for rows in np.split(order, np.flatnonzero(np.diff(frame_ids[order])) + 1):
+        out[rows] = boxes_to_reference(boxes[rows], homographies[int(frame_ids[rows[0]])])
     return data.with_columns(
         x1=pl.Series(out[:, 0], dtype=pl.Float32),
         y1=pl.Series(out[:, 1], dtype=pl.Float32),

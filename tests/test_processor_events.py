@@ -198,7 +198,8 @@ def test_ball_model_name_stays_inside_the_models_folder(tmp_path):
             ball_model_path(tmp_path, name)
 
 
-def test_package_with_ball_is_contract_3(venue, tmp_path):
+@pytest.mark.parametrize('experiment', [False, True])
+def test_package_with_ball_is_contract_3(venue, tmp_path, experiment):
     from aifootball.analytics.exchange import validate_result
     from aifootball.processor.job import package_result
 
@@ -236,7 +237,13 @@ def test_package_with_ball_is_contract_3(venue, tmp_path):
     (work / 'meta.json').write_text(
         json.dumps({'ball_model': 'ball/best.pt', 'ball_model_sha256': 'c' * 64, 'target_fps': 15})
     )
-    result = validate_result(package_result(path, video, work, tmp_path / 'result.zip'))
+    result = validate_result(
+        package_result(path, video, work, tmp_path / 'result.zip', experimental_possession=experiment)
+    )
+    assert ('possession_review' in result.report) == experiment
+    if experiment:
+        [review] = result.report['possession_review']['periods']
+        assert review['changes'] == [] and review['positions'] > 0
     assert result.manifest['contract_version'] == '3' and result.manifest['processor']['ball_model'] == 'ball/best.pt'
     assert result.events['kinds'] == ['pass'] and result.events['events'] == []
     assert result.understanding is None
