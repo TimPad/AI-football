@@ -1,0 +1,14 @@
+{
+  "model_version": "match-points-v2",
+  "base_model": "match-points-v1",
+  "label": "Контекст действий в матче, эксперимент",
+  "accuracy_power": 2,
+  "loss": {"own": -0.12, "middle": -0.06, "attack": -0.03, "shot": -0.18},
+  "defence_adjustment": {"own": 0.05, "middle": 0.0, "attack": -0.03},
+  "shot_window_ms": 6000,
+  "chance": {
+    "close": {"distance_m": 7, "offset_m": 4, "points": 0.15},
+    "medium": {"distance_m": 12, "offset_m": 6, "points": 0.10},
+    "other": {"points": 0.05}
+  }
+}
