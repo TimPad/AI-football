@@ -538,6 +538,7 @@ def package_result(
     goal_ball_model=None,
     experimental_possession=False,
     opponent_request=None,
+    pass_author_request=None,
 ):
     from tempfile import TemporaryDirectory
 
@@ -840,13 +841,23 @@ def package_result(
             for name, raw in sorted(files.items()):
                 archive.writestr(name, raw)
         validate_result(staging)
-        if opponent_request is not None:
-            opponent_request.save(package=staging, video=video_path, artifacts=artifacts)
+        created = []
         try:
-            staging.replace(output_path)
-        except OSError:
             if opponent_request is not None:
-                opponent_request.output.unlink(missing_ok=True)
+                opponent_request.save(package=staging, video=video_path, artifacts=artifacts)
+                created.append(opponent_request.output)
+            if pass_author_request is not None:
+                pass_author_request.save(
+                    package=staging,
+                    video=video_path,
+                    artifacts=artifacts,
+                    opponents=opponent_request.output if opponent_request is not None else None,
+                )
+                created.append(pass_author_request.output)
+            staging.replace(output_path)
+        except BaseException:
+            for path in created:
+                path.unlink(missing_ok=True)
             raise
     finally:
         staging.unlink(missing_ok=True)
@@ -897,6 +908,8 @@ def process_job(
     experimental_possession=False,
     opponent_config=None,
     opponent_output=None,
+    pass_author_config=None,
+    pass_author_output=None,
 ):
     from aifootball.processor.cv import run_cv
     from aifootball.processor.workspace import Workspace
@@ -956,6 +969,27 @@ def process_job(
             artifact_context_hash=origin,
         )
         experimental_possession = True
+    ensure(
+        pass_author_output is None or pass_author_config is not None,
+        '--pass-author-output требует --pass-author-config',
+    )
+    pass_author_request = None
+    if pass_author_config is not None:
+        from aifootball.processor.pass_authors import PassAuthorRequest
+
+        pass_author_request = PassAuthorRequest.load(
+            pass_author_config,
+            pass_author_output
+            if pass_author_output is not None
+            else Path(output_path).with_suffix('.pass-authors.json'),
+            package=output_path,
+            artifact_context_hash=origin,
+        )
+        ensure(
+            opponent_request is None or pass_author_request.output != opponent_request.output,
+            'Выберите разные файлы отчётов',
+        )
+        experimental_possession = True
     if artifacts is not None and not understand:
         return package_result(
             job_path,
@@ -969,6 +1003,7 @@ def process_job(
             goal_ball_model=goal_ball_model,
             experimental_possession=experimental_possession,
             opponent_request=opponent_request,
+            pass_author_request=pass_author_request,
         )
     work = Path(work_dir) if work_dir is not None else Path(output_path).parent / ('processor-' + uuid4().hex)
     ensure(
@@ -1020,6 +1055,7 @@ def process_job(
             goal_ball_model=goal_ball_model,
             experimental_possession=experimental_possession,
             opponent_request=opponent_request,
+            pass_author_request=pass_author_request,
         )
 
 

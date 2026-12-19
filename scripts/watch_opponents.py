@@ -96,7 +96,9 @@ def add_opponent_positions(stats, analysis, aliases):
         stats['positions'].extend(positions)
 
 
-def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, data, *, artifacts=None, analysis=None):
+def replay_opponents(
+    package, snapshot, frozen_bytes, players_on_pitch, side, data, *, artifacts=None, analysis=None, pass_decisions=()
+):
     run = package.manifest['run_id']
     if (
         side not in ('home', 'away')
@@ -123,6 +125,20 @@ def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, da
         movement = _replay_movement(package, analysis, data, artifacts)
         for pid, alias in active.items():
             alias.update(movement.get(pid, {}))
+    if pass_decisions:
+        # Keep the original public cohort even if its only action was rejected.
+        current = opponent_stats(
+            package,
+            snapshot,
+            evidence['bindings'],
+            side=side,
+            players_on_pitch=players_on_pitch,
+            aliases=aliases,
+            pass_decisions=pass_decisions,
+        )
+        for row in current['rows']:
+            if row['identity'] == 'reviewed_pass' and row['side'] == side and row['player_id'] not in active:
+                raise ValueError('Pass review cannot introduce an unpublished opponent')
     return current, active
 
 

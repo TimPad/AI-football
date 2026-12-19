@@ -15,6 +15,7 @@ from scripts.watch_opponents import add_opponent_positions, extend_rating, repla
 from scripts.watch_portraits import export_portraits, portrait_paths
 
 from aifootball.analytics.exchange import validate_result
+from aifootball.analytics.ledger_pass_review import read_review
 from aifootball.service.analysis.aggregation import player_halves
 from aifootball.service.analysis.schemas import PeriodMetrics, PublicMetrics
 from aifootball.service.ratings.schemas import MatchPointsView, TeamActionStats
@@ -75,7 +76,7 @@ def view(summary, events, match_id):
                     start_xy=e['start_xy'],
                     end_xy=e['end_xy'],
                     attacking_direction=e['direction'],
-                    review='auto',
+                    review='checked' if e.get('identity') == 'reviewed_pass' else 'auto',
                 )
             )
         elif e['kind'] == 'shot' and e['start_xy']:
@@ -264,6 +265,8 @@ def project(
     opponents=None,
     opponent_artifacts=None,
     portraits=None,
+    pass_review=None,
+    pass_artifacts=None,
 ):
     def read(path):
         return json.loads((root / static_file(path).lstrip('/')).read_bytes())
@@ -294,7 +297,18 @@ def project(
     if facts(snapshot['protocol']) != facts(protocol['protocol']['events']):
         raise ValueError('Frozen goals or cards differ from published protocol')
     result = validate_result(package)
-    auto = replay(validate_result(source), result, snapshot, players_on_pitch).model_dump(mode='json')
+    opponent_bytes = opponents[1].read_bytes() if opponents else None
+    decisions = (
+        read_review(pass_review, result, frozen_bytes, opponent_bytes, players_on_pitch, artifacts=pass_artifacts)
+        if pass_review
+        else []
+    )
+    # Match-local IDs are validated and scored in the joint replay below.
+    named = {p['player_id'] for p in snapshot['lineup']}
+    base = [d for d in decisions if not opponents or d['action'] == 'reject' or d['player_id'] in named]
+    auto = replay(validate_result(source), result, snapshot, players_on_pitch, pass_decisions=base).model_dump(
+        mode='json'
+    )
     scoring = _rating(auto, original, allowed, protocol, video_preview_sides)
     events = [e for e in auto['rows'] if not e['skip']]
     for e in events:
@@ -312,8 +326,8 @@ def project(
     finish_sides = set(video_preview_sides or ())
     bindings = []
     if opponents is not None:
-        side, report = opponents
-        private = json.loads(report.read_bytes())
+        side, _ = opponents
+        private = json.loads(opponent_bytes)
         current, active = replay_opponents(
             result,
             snapshot,
@@ -323,6 +337,7 @@ def project(
             private,
             artifacts=opponent_artifacts,
             analysis=analysis,
+            pass_decisions=decisions,
         )
         if active.keys() & (allowed.keys() | {p['player_id'] for p in protocol['lineup']}):
             raise ValueError('Video alias collides with published player')
@@ -333,6 +348,13 @@ def project(
             finish_sides.add(side)
         allowed.update(active)
         bindings = private['evidence']['bindings']
+    if decisions:
+        exported = {e['id']: e['player_id'] for e in events if e['kind'] == 'pass'}
+        for d in decisions:
+            if (d['action'] == 'reject' and d['id'] in exported) or (
+                d['action'] == 'assign' and exported.get(d['id']) != d['player_id']
+            ):
+                raise ValueError('Divergent pass review projection')
     images = {}
     if portraits is not None:
         spans = next(p['spans'] for p in analysis['periods'] if p['key'] == analysis['primary_period_key'])
@@ -564,6 +586,20 @@ def add_video_results(out: Path, manifest: Path):
                 opponent_artifacts = (manifest.parent / option['artifacts']).resolve()
                 if opponent_artifacts.is_relative_to(out.resolve()):
                     raise ValueError('Keep opponent observations outside the public export')
+        pass_review = pass_artifacts = None
+        if 'video_pass_review' in record:
+            option = record['video_pass_review']
+            if (
+                not isinstance(option, dict)
+                or set(option) - {'artifacts'} != {'file'}
+                or not all(isinstance(v, str) and v for v in option.values())
+            ):
+                raise ValueError('Invalid video_pass_review option')
+            pass_review = (manifest.parent / option['file']).resolve()
+            if 'artifacts' in option:
+                pass_artifacts = (manifest.parent / option['artifacts']).resolve()
+            if any(path and path.is_relative_to(out.resolve()) for path in (pass_review, pass_artifacts)):
+                raise ValueError('Keep the private pass review outside the public export')
         portraits = None
         if 'video_portraits' in record:
             portraits = portrait_paths(record['video_portraits'], manifest.parent, out)
@@ -576,6 +612,8 @@ def add_video_results(out: Path, manifest: Path):
                 opponents=opponents,
                 opponent_artifacts=opponent_artifacts,
                 portraits=portraits,
+                pass_review=pass_review,
+                pass_artifacts=pass_artifacts,
             )
         )
     if not ids:

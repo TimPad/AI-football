@@ -280,7 +280,12 @@ def private_path(out):
     out = Path(out)
     if out.exists() or out.is_symlink():
         raise FileExistsError(out)
-    out = out.resolve()
+    return private_location(out)
+
+
+def private_location(out):
+    """Also check the parent of an existing private cache."""
+    out = Path(out).resolve()
     for folder in out.parents:
         if (
             folder.name.casefold() in {'public', 'static-site', 'static-api', 'dist', 'dist-static'}

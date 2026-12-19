@@ -31,7 +31,7 @@ def verified_tracks(source, snapshot):
     return original.tracks
 
 
-def replay(source, result, snapshot, players_on_pitch):
+def replay(source, result, snapshot, players_on_pitch, *, pass_decisions=()):
     verified_tracks(source, snapshot)
     if (
         result.manifest['match_id'] != snapshot['match_id']
@@ -59,5 +59,6 @@ def replay(source, result, snapshot, players_on_pitch):
         pitch=result.report['pitch'],
         duration_ms=round(result.manifest['source_video']['duration_s'] * 1000),
         players_on_pitch=players_on_pitch,
+        pass_decisions=pass_decisions,
     )
     return ActionLedgerView.model_validate(view)

@@ -10,6 +10,7 @@ from itertools import pairwise
 from uuid import UUID
 
 from aifootball.analytics.exchange import ValidatedResult
+from aifootball.analytics.ledger_pass_review import apply_pass_review
 from aifootball.ratings.match_points import load_policy
 from aifootball.ratings.match_points_v2 import load_policy_v2
 from aifootball.service.ratings import ledger
@@ -136,7 +137,9 @@ def _counts(rows, finishes):
     return teams, {pid: dict(counts) for pid, counts in players.items()}
 
 
-def opponent_stats(result: ValidatedResult, snapshot, bindings, *, side, players_on_pitch, aliases=()):
+def opponent_stats(
+    result: ValidatedResult, snapshot, bindings, *, side, players_on_pitch, aliases=(), pass_decisions=()
+):
     """Apply approved [start_ms, end_ms) windows on original track IDs to a single match.
 
     Each binding has track_id, player_id (UUID), start_ms and end_ms. Extra
@@ -201,12 +204,13 @@ def opponent_stats(result: ValidatedResult, snapshot, bindings, *, side, players
         if not reason and r['kind'] == 'shot' and (r['side'], r['start_ms'], r['track_id']) in crosses:
             reason = 'assist_contact'
         r['skip'] = reason
-    usable = [r for r in rows if not r['skip']]
 
     # Tiny identity windows establish an action, never goalkeeper or on-court minutes.
     spans = presence(tracks, assigned, sides, duration, players_on_pitch)
     keepers = {pid for pid, role in video_roles(tracks, assigned, spans, sides).items() if role == 'goalkeeper'}
     supported, local = ledger._keeper_zones(recovery.get('zones', ()), tracks, assigned, mapping, sides, spans, keepers)
+    apply_pass_review(rows, pass_decisions, sides, mapping, keepers | supported)
+    usable = [r for r in rows if not r['skip']]
     ledger._recover_saves(usable, recovery.get('saves', ()), resolve, supported, local)
     policy = load_policy_v2()
     ledger._links(usable, policy['shot_window_ms'])

@@ -434,6 +434,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help='Новый приватный JSON вне каталога сайта. По умолчанию <результат>.opponents.json.',
     )
+    job.add_argument(
+        '--pass-author-config',
+        type=Path,
+        help='Восстановление авторов передач по видео и привязкам игроков. Включает журнал действий.',
+    )
+    job.add_argument(
+        '--pass-author-output',
+        type=Path,
+        help='Новый приватный JSON вне сайта. По умолчанию <результат>.pass-authors.json.',
+    )
+    authors = sub.add_parser('pass-authors', help='Восстановление авторов по уже обработанной записи матча')
+    authors.add_argument('--config', type=Path, required=True)
+    authors.add_argument('--out', type=Path, required=True)
     opponents = sub.add_parser('opponent-ids', help='Временные ID и статистика по готовому пакету с журналом действий')
     opponents.add_argument('--config', type=Path, required=True)
     opponents.add_argument('--out', type=Path, required=True)
@@ -508,6 +521,15 @@ COMMANDS = {
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == 'pass-authors':
+        try:
+            from aifootball.processor.pass_authors import PassAuthorRequest
+
+            PassAuthorRequest.load(args.config, args.out).save()
+        except (ValueError, OSError, ImportError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
     if args.command == 'opponent-ids':
         try:
             from aifootball.processor.opponents import OpponentRequest
@@ -545,6 +567,8 @@ def main(argv=None) -> int:
                 experimental_possession=args.experimental_possession,
                 opponent_config=args.opponent_config,
                 opponent_output=args.opponent_output,
+                pass_author_config=args.pass_author_config,
+                pass_author_output=args.pass_author_output,
             )
         except (ValueError, OSError, ImportError) as exc:
             print(str(exc), file=sys.stderr)

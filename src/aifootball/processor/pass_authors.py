@@ -1,0 +1,189 @@
+"""Match-local proposal queue for the processor and saved-result replay.
+
+The tracking ZIP is immutable. No publication, image export or protocol writes.
+"""
+
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from aifootball.analytics.exchange import load_json, validate_result
+from aifootball.analytics.ledger_pass_review import read_review, review_context
+from aifootball.analytics.opponent_stats import opponent_stats
+from aifootball.processor.ledger_replay import replay
+from aifootball.processor.opponents import digest, private_location, private_path, write_private
+
+
+def _cohort(result, snapshot, context, view, opponents):
+    rating = view.get('video_rating_preview') or view['rating']
+    roster = list(rating['items'])
+    rows = view['rows']
+    if opponents is not None:
+        if any(
+            opponents.get(k) != context[k]
+            for k in ('match_id', 'run_id', 'content_hash', 'snapshot_sha256', 'players_on_pitch')
+        ):
+            raise ValueError('Different opponent report or identity snapshot')
+        side = opponents['side']
+        evidence = opponents['evidence']
+        joint = opponent_stats(
+            result,
+            snapshot,
+            evidence['bindings'],
+            side=side,
+            players_on_pitch=context['players_on_pitch'],
+            aliases=evidence['aliases'],
+        )
+        if joint != opponents['view']:
+            raise ValueError('Opponent report differs from replay')
+        active = {p['player_id'] for p in evidence['aliases']} & joint['players'].keys()
+        rows = [e for e in rows if e['side'] != side] + [e for e in joint['rows'] if e['side'] == side]
+        roster.extend(p for p in joint['rating']['items'] if p['player_id'] in active)
+    if len({r['player_id'] for r in roster}) != len(roster):
+        raise ValueError('Duplicate player in pass author gallery')
+    return rows, roster
+
+
+def propose(config, *, artifact_context_hash=None):
+    from aifootball.analytics.pass_author_proposals import propose_pass_authors
+    from aifootball.venue import load_venue
+
+    result = validate_result(config['result'])
+    if not result.events or 'ledger' not in result.events:
+        raise ValueError('Pass recovery requires an action ledger')
+    source = validate_result(config['source'])
+    frozen = Path(config['snapshot']).read_bytes()
+    snapshot = load_json(frozen, 'snapshot')
+    artifacts = Path(config['artifacts'])
+    meta = load_json((artifacts / 'meta.json').read_bytes(), 'meta.json')
+    video = Path(config['video'])
+    if (
+        meta.get('context_hash') != (artifact_context_hash or result.manifest['context_hash'])
+        or meta.get('source_sha256') != result.manifest['source_video']['sha256']
+        or meta.get('camera_profile_id') != result.manifest['camera_profile_id']
+        or digest(video) != meta['source_sha256']
+    ):
+        raise ValueError('Mismatched artifacts or raw video')
+    players = config['players_on_pitch']
+    view = replay(source, result, snapshot, players).model_dump(mode='json')
+    raw = Path(config['opponents']).read_bytes() if config.get('opponents') else None
+    opponents = load_json(raw, 'opponent report') if raw is not None else None
+    context = review_context(result, frozen, raw, players)
+    rows, roster = _cohort(result, snapshot, context, view, opponents)
+    if not roster:
+        raise ValueError('Pass recovery requires players with existing video identities')
+    venues = [load_venue(Path(v)) for v in config.get('venues', [])]
+    replay_check = any(v.replay_badge is not None and v.replay_badge_xy for v in venues)
+    proposals = propose_pass_authors(
+        rows,
+        frozen=snapshot,
+        roster=roster,
+        periods=source.report['periods'],
+        pitch=result.report['pitch'],
+        video=video,
+        artifacts=artifacts,
+        opponents=opponents,
+        venues=venues,
+        models=Path(config['hf_cache']) if config.get('hf_cache') else None,
+        cache=Path(config['cache']) if config.get('cache') else None,
+    )
+    # A replay can look identical to a strict pass in every other respect.
+    if not replay_check:
+        for q in proposals:
+            if q['stage'] == 'core':
+                q.update(stage='review', why='Нет образца плашки для проверки повтора')
+    # Only the strict group is eligible for automatic assignment. The signed-off
+    # list for publication remains a separate input, including any rejections.
+    automatic = [
+        dict(id=q['id'], action='assign', player_id=q['player_id'])
+        for q in proposals
+        if q['stage'] == 'core' and not q['replay']
+    ]
+    automatic.extend(dict(id=q['id'], action='reject') for q in proposals if q['replay'])
+    # An explicit review replaces the entire automatic selection. In particular,
+    # an unaccepted proposal must never find its way back into a reviewed replay.
+    reviewed = config.get('review')
+    decisions = (
+        read_review(Path(reviewed), result, frozen, raw, players, artifacts=artifacts)
+        if reviewed
+        else [dict(d, automatic=True) for d in automatic]
+    )
+    if opponents is not None:
+        evidence = opponents['evidence']
+        preview = opponent_stats(
+            result,
+            snapshot,
+            evidence['bindings'],
+            side=opponents['side'],
+            players_on_pitch=players,
+            aliases=evidence['aliases'],
+            pass_decisions=decisions,
+        )
+    else:
+        preview = replay(source, result, snapshot, players, pass_decisions=decisions).model_dump(mode='json')
+    return dict(
+        context=context,
+        proposals=proposals,
+        automatic=automatic,
+        replay_check=replay_check,
+        counts=dict(Counter(q['stage'] for q in proposals)),
+        mode='reviewed' if reviewed else 'automatic',
+        preview=preview,
+    )
+
+
+@dataclass(frozen=True)
+class PassAuthorRequest:
+    config: dict
+    output: Path
+    artifact_context_hash: str | None = None
+
+    @classmethod
+    def load(cls, config_path, output, *, package=None, artifact_context_hash=None):
+        output = private_path(output)
+        config = load_json(Path(config_path).read_bytes(), 'pass-author-config')
+        required = ['source', 'snapshot']
+        if package is None:
+            required += ['result', 'video', 'artifacts']
+        elif 'review' in config:
+            raise ValueError('Решения привязаны к готовому ZIP. Для повторной проверки используйте pass-authors.')
+        elif 'opponents' in config:
+            raise ValueError(
+                'Для нового ZIP передайте --opponent-config. Готовые ID можно использовать с pass-authors.'
+            )
+        if any(not isinstance(config.get(k), str) or not config[k].strip() for k in required):
+            raise ValueError('Проверьте конфигурацию авторов передач: ' + ', '.join(required))
+        if type(config.get('players_on_pitch')) is not int or config['players_on_pitch'] < 1:
+            raise ValueError('Проверьте число игроков на площадке')
+        if not isinstance(config.get('venues', []), list) or not all(
+            isinstance(s, str) and s for s in config.get('venues', [])
+        ):
+            raise ValueError('Нужны каталоги профилей с плашками повторов')
+        reserved = {output, Path(config['source']).resolve(), Path(config['snapshot']).resolve()}
+        for key in ('opponents', 'review', 'hf_cache', 'cache'):
+            if key in config and (not isinstance(config[key], str) or not config[key].strip()):
+                raise ValueError('Invalid private input path: ' + key)
+        for key in ('opponents', 'review'):
+            if config.get(key):
+                reserved.add(Path(config[key]).resolve())
+        if package is not None and Path(package).resolve() in reserved:
+            raise ValueError('Use separate paths for ledger inputs, result and pass report')
+        if config.get('cache'):
+            cache = Path(config['cache'])
+            if (
+                cache.suffix != '.npz'
+                or cache.is_symlink()
+                or cache.resolve() in reserved
+                or (package and cache.resolve() == Path(package).resolve())
+            ):
+                raise ValueError('Invalid pass feature cache path')
+            private_location(cache)
+        return cls(config, output, artifact_context_hash)
+
+    def save(self, *, package=None, video=None, artifacts=None, opponents=None):
+        config = self.config
+        if package is not None:
+            config = config | dict(result=package, video=video, artifacts=artifacts)
+        if opponents is not None:
+            config = config | dict(opponents=opponents)
+        write_private(self.output, propose(config, artifact_context_hash=self.artifact_context_hash))

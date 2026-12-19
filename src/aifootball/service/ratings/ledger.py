@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from uuid import NAMESPACE_URL, uuid5
 
+from aifootball.analytics.ledger_pass_review import apply_pass_review
 from aifootball.ratings.match_points import load_policy
 from aifootball.ratings.match_points_v2 import load_policy_v2, match_points_v2
 from aifootball.service.ratings.auto import _overlap, presence, video_roles
@@ -417,6 +418,7 @@ def auto_ledger(
     players_on_pitch,
     recovery=None,
     scoreboard=None,
+    pass_decisions=(),
 ):
     """Replay with existing identity bindings and protocol facts only. Never read action labels."""
     sides = {p['player_id']: p['side'] for p in lineup}
@@ -449,6 +451,7 @@ def auto_ledger(
     times = {(g['side'], g['t']) for g in goals if g['t'] is not None}
     for r, reason in zip(rows, _classify(rows, times), strict=True):
         r['skip'] = reason
+    apply_pass_review(rows, pass_decisions, sides, side_map, keeper_ids | supported)
     usable = [r for r in rows if not r['skip']]
     if recovery.get('saves'):
         _recover_saves(usable, recovery['saves'], resolve, supported, local)
