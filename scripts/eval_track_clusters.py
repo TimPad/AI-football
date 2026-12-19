@@ -55,6 +55,7 @@ def simulate(frags: list[dict], vectors: np.ndarray, groups: list[list[int]], mi
     truth = [f['player'] for f in frags]
     assigned: dict[int, str] = {}
     decisions = 0
+    mixed = shown = wrong = 0
     for g in sorted(groups, key=lambda g: -sec[g].sum()):
         if sec[g].sum() < min_group_s:
             continue
@@ -62,13 +63,17 @@ def simulate(frags: list[dict], vectors: np.ndarray, groups: list[list[int]], mi
         for i in g:
             counts[truth[i]] += sec[i]
         name = counts.most_common(1)[0][0]
+        shown += len(g)
+        mixed += len(counts) > 1
         decisions += 1
         for i in g:
             if truth[i] == name:
                 assigned[i] = name
             else:
+                wrong += 1
                 decisions += 1
     first = (decisions, sec[list(assigned)].sum() / sec.sum())
+    gallery_wrong = 0
     players = sorted(set(assigned.values()))
     rest = [i for i in range(len(frags)) if i not in assigned]
     if len(players) >= 2 and rest:
@@ -89,8 +94,19 @@ def simulate(frags: list[dict], vectors: np.ndarray, groups: list[list[int]], mi
                 if truth[i] == p:
                     assigned[i] = p
                 else:
+                    gallery_wrong += 1
                     decisions += 1
-    return {'first': first, 'decisions': decisions, 'share': sec[list(assigned)].sum() / sec.sum()}
+    # Для полного покрытия учитываем и остаток, который оператору придётся разобрать по одному.
+    return {
+        'first': first,
+        'shown': shown,
+        'mixed': mixed,
+        'wrong': wrong,
+        'gallery_wrong': gallery_wrong,
+        'decisions': decisions,
+        'remaining': len(frags) - len(assigned),
+        'share': sec[list(assigned)].sum() / sec.sum(),
+    }
 
 
 def purity(frags: list[dict], groups: list[list[int]]) -> float:
@@ -111,11 +127,12 @@ def main() -> None:
     parser.add_argument('--frames', type=int, default=12)
     parser.add_argument('--min-group-s', type=float, default=20.0)
     args = parser.parse_args()
-    base = np.load(args.data / 'emb' / 'base.npz')
-    base_index = {str(k): i for i, k in enumerate(base['keys'])}
+    with np.load(args.data / 'emb' / 'base.npz') as base:
+        base_index = {str(k): i for i, k in enumerate(base['keys'])}
+        embeddings = base['emb']  # NpzFile распаковывает массив заново при каждом доступе.
     for match in MATCHES:
         frags = fragments(args.data, match, base_index, args.frames)
-        frames = {f['track_id']: base['emb'][f['rows']] for f in frags}
+        frames = {f['track_id']: embeddings[f['rows']] for f in frags}
         clusters = cluster_fragments(frags, frames, args.threshold)
         vectors_by_id = fragment_vectors(frames)
         total, lines = 0, []
@@ -135,6 +152,9 @@ def main() -> None:
                 f'{team}: фрагментов {len(sub)}, людей {len({f["player"] for f in sub})}, групп от '
                 f'{args.min_group_s:.0f} с {big}, чистота {purity(sub, groups):.0%} | группы {result["first"][0]} реш '
                 f'→ {result["first"][1]:.0%} | с галереями {result["decisions"]} реш → {result["share"]:.0%}'
+                f' | смешанных групп {result["mixed"]}/{big}, чужих фрагментов {result["wrong"]}/{result["shown"]}'
+                f' | в галереях снято {result["gallery_wrong"]}, остаток {result["remaining"]}, '
+                f'до 100% {result["decisions"] + result["remaining"]} реш'
             )
         print(f'{match}: {total} решений', *lines, sep='\n  ', flush=True)
 

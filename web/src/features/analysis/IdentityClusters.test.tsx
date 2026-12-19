@@ -62,10 +62,26 @@ describe('groups of similar fragments', () => {
     ]);
     expect(row(1).querySelectorAll('.cluster-thumb')).toHaveLength(3);
     expect(screen.getByRole('status', { name: 'Прогресс групп' })).toHaveTextContent(
-      'разобрано 2 из 3 групп · назначено 41% времени команды',
+      'Группы 0/3 · с игроком 41% времени треков',
     );
+    const progress = screen.getByRole('progressbar', { name: 'Разобрано фрагментов команды' });
+    expect(progress).toHaveAttribute('max', '7');
+    expect(progress).toHaveAttribute('value', '2');
+    expect(screen.getByText('−43%')).toBeInTheDocument();
+    expect(screen.getByText('· без решения 2')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Юг' }));
     expect(rows()).toHaveLength(1);
+    expect(progress).toHaveAttribute('max', '1');
+    expect(progress).toHaveAttribute('value', '0');
+    expect(screen.queryByText('−43%')).not.toBeInTheDocument();
+  });
+
+  it('opens a group with different decisions without changing the saved assignments', () => {
+    const { onChange } = show([...base, { track_id: 5, player_id: 'p3' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Разные решения · 1' }));
+    expect(row(2)).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/В группе разные решения/)).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('marks and unmarks a fragment as not this person', () => {
@@ -177,5 +193,28 @@ describe('labelling modes', () => {
   it('opens a linked fragment in the fragments mode', () => {
     const modes = review(run, { item: 1, page: 1 });
     expect(within(modes).getByRole('button', { name: /По фрагментам/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('opens the actual remaining fragments of the selected team, bypassing a stale grid snapshot', () => {
+    review(run);
+    fireEvent.click(screen.getByRole('button', { name: 'Сетка' }));
+    expect(screen.getByRole('button', { name: 'Север' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Группы' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Юг' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Остаток в сетке' }));
+    expect(screen.getByRole('button', { name: 'Юг' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Показать')).toHaveValue('open');
+    expect(tile('0:00–2:30')).toBeVisible();
+  });
+
+  it('collapses verified side settings without switching the reviewer out of the selected mode', () => {
+    review({ ...run, side_map_verified: true });
+    const tools = screen.getByRole('button', { name: 'Все инструменты разметки' });
+    expect(tools).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Скачать черновик' })).toBeNull();
+    fireEvent.click(tools);
+    expect(screen.getByRole('button', { name: 'Скачать черновик' })).toBeVisible();
+    fireEvent.click(tools);
+    expect(screen.getByRole('region', { name: 'Группы разметки' })).toBeVisible();
   });
 });

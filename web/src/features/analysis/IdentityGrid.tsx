@@ -4,6 +4,7 @@ import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { GlimpseDialog } from './CandidateGlimpse';
 import { CandidateThumb } from './CandidateThumb';
 import { type Candidate, candidatesOf, clock, decisionOf, gridGroups, trackTopology } from './candidates';
+import { GroupingProgress } from './GroupingProgress';
 import { applyClass, gridOrder, PAGE_TILES, rangeKeys } from './grid';
 import type { PaintedTrack } from './paint';
 import { queuePlayers } from './queue';
@@ -51,6 +52,7 @@ export function IdentityGrid({
   absent,
   disabled,
   storageKey,
+  openTeam,
   onInspect,
   onPaint,
   onCommand,
@@ -62,6 +64,7 @@ export function IdentityGrid({
   absent: string[];
   disabled: boolean;
   storageKey?: string;
+  openTeam?: 'A' | 'B';
   onInspect?: (inspection: TrackInspection) => void;
   /** Раскраска кадров плитки: разрез трека и метки частей. */
   onPaint?: (candidate: Candidate) => void;
@@ -78,6 +81,7 @@ export function IdentityGrid({
   );
   const topology = trackTopology(run);
   const [restored] = useState(() => {
+    if (openTeam) return null;
     const saved = readView(storageKey);
     if (!saved) return null;
     const players = queuePlayers(index, run.context.rosters, sideMap[saved.team], absent, assignments);
@@ -90,7 +94,8 @@ export function IdentityGrid({
       useTiles: saved.topology === topology && saved.show === show && saved.similarTo === similarTo,
     };
   });
-  const [team, setTeam] = useState<'A' | 'B'>(restored?.team ?? 'A');
+  const [team, setTeam] = useState<'A' | 'B'>(openTeam ?? restored?.team ?? 'A');
+  const own = candidates.filter((c) => c.team === team);
   const [show, setShow] = useState(restored?.show ?? 'open');
   const [similarTo, setSimilarTo] = useState<string | null>(restored?.similarTo ?? null);
   const [requestedPage, setPage] = useState(restored?.useTiles ? restored.page : 0);
@@ -314,6 +319,7 @@ export function IdentityGrid({
           Обновить
         </button>
       </div>
+      <GroupingProgress tracks={own.flatMap((c) => c.trackIds)} cards={own.length} assignments={assignments} />
       <div className="grid-brush" role="group" aria-label="Кисть">
         {players.map((p) => (
           <button

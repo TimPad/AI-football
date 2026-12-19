@@ -127,6 +127,19 @@ it('shows only the selected conflicting pair and marks an automatic link separat
 });
 
 describe('identity queue', () => {
+  it('keeps the unassigned part of an otherwise labelled chain in the queue', () => {
+    const partial = { ...run, groups: [[1, 2]], track_event_counts: { 2: 3 } };
+    const props = { run: partial, sideMap, absent: [], disabled: false, onChange: vi.fn() };
+    const { rerender } = render(<IdentityQueue {...props} assignments={base} />);
+    const progress = screen.getByRole('status', { name: 'Прогресс очереди' });
+    expect(progress).toHaveTextContent('осталось 4');
+    fireEvent.click(screen.getByRole('button', { name: '1 · №7 Север · игрок 1' }));
+    const next = last(props.onChange);
+    expect(next).toEqual([...base, { track_id: 2, player_id: 'p1' }]);
+    rerender(<IdentityQueue {...props} assignments={next} />);
+    expect(progress).toHaveTextContent('осталось 3');
+  });
+
   it('goes through event fragments first and keeps the order after a decision', () => {
     const onChange = show();
     expect(screen.getByText(/0:50–1:30 · 40 с/)).toBeInTheDocument();

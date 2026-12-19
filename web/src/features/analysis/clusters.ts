@@ -57,19 +57,27 @@ export function clusterStatus(assignments: AnalysisAssignment[], cluster: Cluste
   return decided.length ? decisionOf(assignments, decided) : { kind: 'none' };
 }
 
-// «разобрано k из N групп · назначено X% времени команды»: доля — время фрагментов команды с игроком.
+// Одна подпись даёт подсказку для группы, но не закрывает остальные фрагменты.
 export function clusterProgress(
   run: AnalysisRun,
   team: 'A' | 'B',
   clusters: Cluster[],
   assignments: AnalysisAssignment[],
-): { decided: number; total: number; share: number } {
+) {
   const own = run.tracks.filter((t) => t.team === team && playable(t));
   const all = own.reduce((s, t) => s + seconds(t), 0);
   const named = new Set(assignments.filter((a) => a.player_id).map((a) => a.track_id));
+  const done = new Set(assignments.filter((a) => a.player_id || a.excluded_reason?.trim()).map((a) => a.track_id));
   const assigned = own.filter((t) => named.has(t.track_id)).reduce((s, t) => s + seconds(t), 0);
+  const grouped = clusters.reduce((n, c) => n + c.fragments.length, 0);
+  const pending = new Map(clusters.map((c) => [c.id, c.fragments.filter((f) => !done.has(f.trackIds[0])).length]));
   return {
-    decided: clusters.filter((c) => clusterStatus(assignments, c).kind !== 'none').length,
+    tracks: own.map((t) => t.track_id),
+    remaining: own.filter((t) => !done.has(t.track_id)).length,
+    // Каждый короткий или лишённый признаков фрагмент остаётся отдельной задачей.
+    cards: clusters.length + own.length - grouped,
+    pending,
+    decided: clusters.filter((c) => pending.get(c.id) === 0).length,
     total: clusters.length,
     share: all > 0 ? assigned / all : 0,
   };

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { CandidateThumb } from './CandidateThumb';
-import { assignGroup, baseGroups, candidatesOf, clock, decisionOf, trackTopology } from './candidates';
+import { assignGroup, candidatesOf, clock, decisionOf, gridGroups, trackTopology } from './candidates';
 import { available, confidentHint, eventCount, queueOrder, queuePlayers } from './queue';
 import { blocker, clash, lookIndex, trackSpan } from './similar';
 import type { TrackInspection } from './TrackSplitEditor';
@@ -32,7 +32,8 @@ export function IdentityQueue({
   onChange: (next: AnalysisAssignment[]) => void;
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
-  const candidates = useMemo(() => candidatesOf(run, baseGroups(run)), [run]);
+  // После «Групп» у части цепочки уже может быть игрок. В очередь попадает только свободная часть.
+  const candidates = useMemo(() => candidatesOf(run, gridGroups(run, assignments)), [run, assignments]);
   const byKey = useMemo(() => new Map(candidates.map((c) => [c.key, c])), [candidates]);
   const [team, setTeam] = useState<'A' | 'B'>('A');
   const [order, setOrder] = useState(() => queueOrder(candidates, 'A', assignments, run.track_event_counts));
@@ -41,7 +42,10 @@ export function IdentityQueue({
   const [history, setHistory] = useState<Step[]>([]);
   const grouping = trackTopology(run);
   const lastGrouping = useRef(grouping);
-  const open = (key: string) => decisionOf(assignments, byKey.get(key)?.trackIds ?? []).kind === 'none';
+  const open = (key: string) => {
+    const candidate = byKey.get(key);
+    return !!candidate && decisionOf(assignments, candidate.trackIds).kind === 'none';
+  };
   const at = order.findIndex((k, i) => i >= pos && open(k) && !skipped.includes(k));
   const current = at >= 0 ? byKey.get(order[at]) : undefined;
   const players = queuePlayers(index, run.context.rosters, sideMap[team], absent, assignments);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { GlimpseDialog } from './CandidateGlimpse';
 import { CandidateThumb } from './CandidateThumb';
@@ -12,6 +12,7 @@ import {
   nextPlaceholder,
   placeholders,
 } from './clusters';
+import { GroupingProgress } from './GroupingProgress';
 import { queuePlayers } from './queue';
 import { lookIndex, trackSpan } from './similar';
 import type { TrackInspection } from './TrackSplitEditor';
@@ -30,6 +31,7 @@ export function IdentityClusters({
   sideMap,
   absent,
   disabled,
+  onRemaining,
   onInspect,
   onPaint,
   onChange,
@@ -39,6 +41,7 @@ export function IdentityClusters({
   sideMap: AnalysisRun['side_map'];
   absent: string[];
   disabled: boolean;
+  onRemaining?: (team: 'A' | 'B') => void;
   onInspect?: (inspection: TrackInspection) => void;
   /** Раскраска кадров фрагмента: разрез трека и метки частей. */
   onPaint?: (candidate: Candidate) => void;
@@ -53,6 +56,7 @@ export function IdentityClusters({
     return cluster ? [cluster] : [];
   });
   const [openId, setOpenId] = useState<number | null>(() => snapshot[0] ?? null);
+  const listRef = useRef<HTMLOListElement>(null);
   const current = openId != null ? clusters.get(openId) : undefined;
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [choice, setChoice] = useState<string | null>(() => (current ? presetOf(current) : null));
@@ -74,12 +78,20 @@ export function IdentityClusters({
     [run],
   );
   const progress = clusterProgress(run, team, shown, assignments);
+  const statuses = new Map(shown.map((cluster) => [cluster.id, clusterStatus(assignments, cluster)]));
+  const mixed = shown.filter((c) => statuses.get(c.id)?.kind === 'mixed');
+  const nextMixed = mixed[mixed.findIndex((c) => c.id === openId) + 1] ?? mixed[0];
 
   function presetOf(cluster: Cluster): string | null {
     const status = clusterStatus(assignments, cluster);
     return status.kind === 'player' ? (status.playerId ?? null) : status.kind === 'excluded' ? 'exclude' : null;
   }
   function open(cluster: Cluster | undefined) {
+    if (cluster?.team === team) {
+      listRef.current
+        ?.querySelector(`[data-cluster="${cluster.id}"]`)
+        ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
     setOpenId(cluster?.id ?? null);
     setMarked(new Set());
     setChoice(cluster ? presetOf(cluster) : null);
@@ -169,17 +181,34 @@ export function IdentityClusters({
             </button>
           ))}
         </div>
-        <p className="muted small num" role="status" aria-label="Прогресс групп">
-          разобрано {progress.decided} из {progress.total} групп · назначено {Math.round(progress.share * 100)}% времени
-          команды
-        </p>
+        <output className="muted small num" aria-label="Прогресс групп">
+          Группы {progress.decided}/{progress.total} · с игроком {Math.round(progress.share * 100)}% времени треков
+        </output>
       </div>
+      <GroupingProgress tracks={progress.tracks} cards={progress.cards} assignments={assignments}>
+        {nextMixed && (
+          <button
+            type="button"
+            className="grouping-mixed"
+            disabled={nextMixed === current}
+            onClick={() => open(nextMixed)}
+          >
+            Разные решения · {mixed.length}
+          </button>
+        )}
+        {onRemaining && progress.remaining > 0 && (
+          <button type="button" onClick={() => onRemaining(team)}>
+            Остаток в сетке
+          </button>
+        )}
+      </GroupingProgress>
       {shown.length ? (
         <div className="clusters-layout">
-          <ol className="cluster-list" aria-label="Список групп">
+          <ol key={team} ref={listRef} className="cluster-list" aria-label="Список групп">
             {shown.map((cluster) => {
+              const status = statuses.get(cluster.id) ?? { kind: 'none' };
               return (
-                <li key={cluster.id}>
+                <li key={cluster.id} data-cluster={cluster.id}>
                   <button
                     type="button"
                     className="cluster-row"
@@ -194,7 +223,10 @@ export function IdentityClusters({
                     <span className="cluster-meta">
                       <span className="num">{clock(cluster.seconds)}</span>
                       <span className="muted small"> · {fragmentsText(cluster.fragments.length)} · </span>
-                      <span className="cluster-status">{statusText(clusterStatus(assignments, cluster))}</span>
+                      <span className="cluster-status">{statusText(status)}</span>
+                      {!!progress.pending.get(cluster.id) && status.kind !== 'none' && (
+                        <span className="muted small"> · без решения {progress.pending.get(cluster.id)}</span>
+                      )}
                     </span>
                   </button>
                 </li>
@@ -203,6 +235,9 @@ export function IdentityClusters({
           </ol>
           {current && (
             <div className="cluster-detail">
+              {statuses.get(current.id)?.kind === 'mixed' && (
+                <p className="warning small">В группе разные решения. Выбор коснётся только свободных фрагментов.</p>
+              )}
               <div className="grid-brush" role="group" aria-label="Игрок группы">
                 {players.map((p) => (
                   <button
@@ -244,7 +279,7 @@ export function IdentityClusters({
                 <button type="button" className="primary" disabled={disabled || choice === null} onClick={ready}>
                   Группа готова
                 </button>
-                <span className="muted small">Щелчок по кадру — «не он»: такой фрагмент останется для «Сетки».</span>
+                <span className="muted small">Сначала менее похожие кадры. Нажмите на чужие, чтобы пропустить их.</span>
               </div>
               {clashed.length > 0 && (
                 <div className="warning small">

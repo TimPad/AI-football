@@ -29,14 +29,15 @@
 }
 .review-tools-toggle {
   color: var(--text-muted);
+  margin-inline-start: auto;
+}
+.review-tools-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .review-tools:not([hidden]) {
   display: grid;
   justify-items: start;
   gap: 12px;
-}
-.review-tools .review-bar {
-  inline-size: 100%;
 }
 @media (pointer: coarse) {
   .focused-review-actions button,
@@ -46,15 +47,17 @@
     min-block-size: 44px;
   }
 }
-.review-bar {
+.review-bar:not([hidden]) {
+  inline-size: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px 16px;
 }
 .review-bar .side-map {
-  flex: 1;
-  min-width: min(320px, 100%);
+  flex: 1 1 21rem;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0;
 }
 .review-bar .field {
@@ -275,9 +278,6 @@
   }
   .review-inspector {
     position: static;
-  }
-  .review-bar .side-map {
-    min-width: 0;
   }
 }
 .review-panes > * {
@@ -969,9 +969,53 @@
 }
 
 /* «Группы»: список групп слева (снимок порядка), открытая группа справа — плитки как в «Сетке». */
+.grouping-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  border-block: 1px solid var(--border);
+  padding-block: 10px;
+}
+.grouping-gain {
+  margin-inline-start: 8px;
+  color: var(--ok);
+  font-weight: 650;
+}
+.grouping-decisions {
+  flex: 1 1 17rem;
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.grouping-decisions progress {
+  inline-size: 100%;
+  accent-color: var(--ok);
+}
+.identity-review .grouping-progress button {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.grouping-progress .grouping-mixed {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+@media (max-width: 480px) {
+  .review-tools .review-mode button {
+    padding-inline: 8px;
+  }
+  .review-tools .review-mode {
+    justify-content: center;
+  }
+}
 .identity-clusters {
   display: grid;
   gap: 12px;
+}
+.identity-clusters .similar-head {
+  align-items: center;
+  gap: 6px;
 }
 .clusters-layout {
   display: grid;
@@ -1041,6 +1085,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .cluster-list {
+    grid-auto-flow: column;
+    grid-auto-columns: min(80%, 16rem);
     max-height: none;
+    overscroll-behavior-inline: contain;
   }
 }

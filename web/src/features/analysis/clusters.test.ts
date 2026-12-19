@@ -52,9 +52,20 @@ describe('groups of similar fragments', () => {
     ).toBe('mixed');
   });
 
-  it('counts decided groups and the assigned share of team time', () => {
+  it('counts only complete groups and keeps short singletons in the workload', () => {
     const progress = clusterProgress(run, 'A', clustersOf(run, 'A'), base);
-    expect([progress.decided, progress.total]).toEqual([2, 3]);
+    expect([progress.decided, progress.total]).toEqual([0, 3]);
+    expect(progress.pending.get(0)).toBe(2);
+    expect(progress.remaining).toBe(5);
+    expect(progress.cards).toBe(4);
+    expect(progress.tracks).toHaveLength(7);
+    const complete = clusterProgress(run, 'A', clustersOf(run, 'A'), [
+      ...base,
+      { track_id: 5, excluded_reason: 'Судья' },
+      { track_id: 3, excluded_reason: '  ' },
+    ]);
+    expect(complete.decided).toBe(1);
+    expect(complete.remaining).toBe(4);
     // Время команды A: 40 + 40 + 30 + 60 + 30 + 5 + 40 = 245 с, назначено 1 и 4 — 100 с.
     expect(progress.share).toBeCloseTo(100 / 245);
   });

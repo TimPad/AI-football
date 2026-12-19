@@ -36,6 +36,20 @@ const last = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls[fn.mock.calls.lengt
 const tile = (span: string) => screen.getByRole('button', { name: `Фрагмент ${span}` });
 
 describe('identity grid', () => {
+  it('counts only playable tracks of this team and stops counting mixed chains as one tile', () => {
+    const grouped = { ...run, groups: [[1, 2, 5]] };
+    const props = { run: grouped, sideMap, absent: [], disabled: false, onChange: vi.fn() };
+    const { rerender } = render(<IdentityGrid {...props} assignments={[]} />);
+    expect(screen.getByText('−33%')).toBeVisible();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('max', '6');
+    rerender(<IdentityGrid {...props} assignments={base} />);
+    expect(screen.queryByText('−33%')).toBeNull();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '2');
+    expect(screen.getByRole('status', { name: 'Решения по фрагментам' })).toHaveTextContent(
+      'Назначено 2 · исключено 0 · осталось 4',
+    );
+  });
+
   it('assigns with the brush on click and clears on a second click', () => {
     const onChange = show();
     fireEvent.click(screen.getByRole('button', { name: '2 · Север · игрок 2' }));

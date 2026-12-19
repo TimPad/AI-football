@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AnalysisAssignment, AnalysisRun } from '../../api/domain';
 import { downloadJson, ErrorBox } from '../../components/ui';
@@ -126,6 +127,7 @@ export function IdentityReview({
   const view = external ?? local;
   const navigate = onView ?? ((patch: Partial<View>) => setLocal((v) => ({ ...v, ...patch })));
   const [queueOpen, setQueueOpen] = useState(false);
+  const [openTeam, setOpenTeam] = useState<'A' | 'B'>();
   const advancedId = useId();
   const hasTrackLink = view.item != null || external?.filter !== undefined || view.page > 1;
   const gridKey = `aifootball:identity-grid:v1:${actorId}:${run.id}`;
@@ -133,17 +135,17 @@ export function IdentityReview({
   // ссылка на трек открывает «По фрагментам».
   const clustered = hasClusters(run);
   const [mode, setMode] = useState<ReviewMode>(() => (hasTrackLink ? 'tracks' : clustered ? 'clusters' : 'grid'));
-  const [advanced, setAdvanced] = useState(mode !== 'focused');
+  const [advanced, setAdvanced] = useState(!run.side_map_verified);
   const linkedItem = external?.item;
   useEffect(() => {
     if (linkedItem == null) return;
     setMode('tracks');
-    setAdvanced(true);
   }, [linkedItem]);
   useEffect(() => {
     onDirty?.(draft.dirty);
   }, [draft.dirty, onDirty]);
-  function openMode(next: ReviewMode) {
+  function openMode(next: ReviewMode, team?: 'A' | 'B') {
+    setOpenTeam(team);
     setMode(next);
     setPainting(null);
     if (next !== 'tracks' && view.item != null) navigate({ item: null });
@@ -335,7 +337,6 @@ export function IdentityReview({
   }
   const viewTrack = (id: number) => {
     openMode('tracks');
-    setAdvanced(true);
     navigate({ item: id, filter: 'all', page: 1 });
   };
   async function editTracks(request: () => Promise<AnalysisRun>, after: (result: AnalysisRun) => void) {
@@ -418,63 +419,8 @@ export function IdentityReview({
           </span>
         </div>
       )}
-      <FocusedIdentityQueue
-        key={run.id}
-        run={run}
-        assignments={assignments}
-        sideMap={draft.value.side_map}
-        absent={absent}
-        conflicts={conflicts}
-        suggestions={sidesChanged ? [] : suggestions}
-        visible={mode === 'focused' && !inspection}
-        disabled={disabled || stale}
-        onInspect={splitEnabled ? inspect : undefined}
-        onCheckLink={splitEnabled && onBreakGroup ? inspect : undefined}
-        onAssign={assign}
-      />
-      <div hidden={splitting}>
-        <button
-          type="button"
-          className="review-tools-toggle"
-          aria-expanded={advanced}
-          aria-controls={advancedId}
-          onClick={() => {
-            if (advanced) openMode('focused');
-            setAdvanced(!advanced);
-          }}
-        >
-          Все инструменты разметки
-        </button>
-      </div>
-      <div id={advancedId} hidden={!advanced || splitting} className="review-tools">
+      <div className="review-tools" hidden={splitting}>
         <div className="review-bar">
-          <div className="form-grid side-map">
-            {(['A', 'B'] as const).map((s) => (
-              <label className="field" key={s}>
-                <span>Команда {s} на видео</span>
-                <select
-                  aria-label={`Команда ${s} на видео`}
-                  value={draft.value.side_map[s]}
-                  disabled={disabled}
-                  onChange={(e) =>
-                    change({
-                      ...draft.value,
-                      side_map: {
-                        A: e.target.value as 'home' | 'away',
-                        B: e.target.value === 'home' ? 'away' : 'home',
-                        ...(s === 'B'
-                          ? { B: e.target.value as 'home' | 'away', A: e.target.value === 'home' ? 'away' : 'home' }
-                          : {}),
-                      },
-                    })
-                  }
-                >
-                  <option value="home">{run.context.teams.home.name}</option>
-                  <option value="away">{run.context.teams.away.name}</option>
-                </select>
-              </label>
-            ))}
-          </div>
           <div className="segmented review-mode" role="group" aria-label="Сопоставлять">
             {clustered && (
               <button type="button" aria-pressed={mode === 'clusters'} onClick={() => openMode('clusters')}>
@@ -507,6 +453,16 @@ export function IdentityReview({
               </button>
             )}
           </div>
+          <button
+            type="button"
+            className="review-tools-toggle"
+            aria-expanded={advanced}
+            aria-controls={advancedId}
+            onClick={() => setAdvanced(!advanced)}
+          >
+            Все инструменты разметки
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
           {mode === 'tracks' && (
             <>
               <label className="field">
@@ -529,10 +485,53 @@ export function IdentityReview({
             </>
           )}
         </div>
-        <button type="button" onClick={() => downloadJson(draft.raw ?? draft.value, 'сопоставление.json')}>
-          Скачать черновик
-        </button>
+        <div id={advancedId} hidden={!advanced} className="review-bar review-settings">
+          <div className="form-grid side-map">
+            {(['A', 'B'] as const).map((s) => (
+              <label className="field" key={s}>
+                <span>Команда {s} на видео</span>
+                <select
+                  aria-label={`Команда ${s} на видео`}
+                  value={draft.value.side_map[s]}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    change({
+                      ...draft.value,
+                      side_map: {
+                        A: e.target.value as 'home' | 'away',
+                        B: e.target.value === 'home' ? 'away' : 'home',
+                        ...(s === 'B'
+                          ? { B: e.target.value as 'home' | 'away', A: e.target.value === 'home' ? 'away' : 'home' }
+                          : {}),
+                      },
+                    })
+                  }
+                >
+                  <option value="home">{run.context.teams.home.name}</option>
+                  <option value="away">{run.context.teams.away.name}</option>
+                </select>
+              </label>
+            ))}
+          </div>
+          <button type="button" onClick={() => downloadJson(draft.raw ?? draft.value, 'сопоставление.json')}>
+            Скачать черновик
+          </button>
+        </div>
       </div>
+      <FocusedIdentityQueue
+        key={run.id}
+        run={run}
+        assignments={assignments}
+        sideMap={draft.value.side_map}
+        absent={absent}
+        conflicts={conflicts}
+        suggestions={sidesChanged ? [] : suggestions}
+        visible={mode === 'focused' && !inspection}
+        disabled={disabled || stale}
+        onInspect={splitEnabled ? inspect : undefined}
+        onCheckLink={splitEnabled && onBreakGroup ? inspect : undefined}
+        onAssign={assign}
+      />
       {inspection && (
         <TrackSplitEditor
           key={[...inspection.ids, '|', ...(inspection.blockers ?? [])].join(',')}
@@ -675,6 +674,7 @@ export function IdentityReview({
         ) : mode === 'clusters' && clustered ? (
           <IdentityClusters
             run={run}
+            onRemaining={(team) => openMode('grid', team)}
             assignments={assignments}
             sideMap={draft.value.side_map}
             absent={absent}
@@ -686,6 +686,7 @@ export function IdentityReview({
         ) : mode === 'grid' ? (
           <IdentityGrid
             run={run}
+            openTeam={openTeam}
             storageKey={gridKey}
             assignments={assignments}
             sideMap={draft.value.side_map}
