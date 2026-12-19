@@ -323,6 +323,7 @@ def review_actions(
 ):
     from aifootball.analytics.action_ledger import _point
     from aifootball.analytics.failed_transfer import recover_contests, recover_crosses
+    from aifootball.analytics.pass_attribution import review_pass_attribution
     from aifootball.analytics.shot_review import review_shots
     from aifootball.analytics.team_transfer import recover_transfers
 
@@ -394,4 +395,5 @@ def review_actions(
     if venue is not None:
         recover_crosses(result, obs, action, raw, attack, width, track_ids, max(0.25, venue.conf_ball))
     recover_contests(result, obs, action, players, tracks, track_ids, measure_contest)
+    review_pass_attribution(result, obs)
     return sorted(result, key=lambda r: (r['start_ms'], r['kind']))

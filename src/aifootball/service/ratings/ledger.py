@@ -85,7 +85,14 @@ def _classify(rows, goals):
         paired = opponent(r)
         if r['excluded']:
             yield 'stoppage_or_replay'
-        elif r.get('evidence') in ('no_control', 'shot_release', 'restart_cross', 'keeper_response'):
+        elif r.get('evidence') in (
+            'no_control',
+            'shot_release',
+            'restart_cross',
+            'keeper_response',
+            'pass_through',
+            'pressing',
+        ):
             yield r['evidence']
         elif kind == 'pass' and r['player_id'] and r['player_id'] == r['recipient_id']:
             yield 'same_player'

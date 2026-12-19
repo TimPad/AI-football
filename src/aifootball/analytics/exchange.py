@@ -750,7 +750,7 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 'contest_turn',
             ),
             'recovery': ('restart', 'corner_exit', 'cross_claim', 'contest_turn'),
-            'pass': ('restart', 'team_flight', 'touchline', 'cross_claim', 'contest_turn'),
+            'pass': ('restart', 'team_flight', 'touchline', 'cross_claim', 'contest_turn', 'pass_through', 'pressing'),
             'shot': ('held', 'keeper_contact', 'release', 'restart_cross'),
             'save': ('lineblock', 'held'),
             'shot_block': ('keeper_response',),
@@ -788,6 +788,11 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 ensure(opponent is not None and start < end <= opponent, 'Нет подтверждения потери')
             else:
                 ensure(opponent is not None and opponent < start, 'Нет подтверждения получения мяча')
+        if proof in ('pass_through', 'pressing'):
+            ensure(
+                row['success'] is False and not row['excluded'] and start < end == opponent,
+                'Неверное свидетельство ошибочной передачи',
+            )
         if proof in ('team_flight', 'touchline'):
             ensure(
                 row['success'] is True and row['recipient_track_id'] is not None and row['end_ms'] > start,

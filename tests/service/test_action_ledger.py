@@ -234,3 +234,13 @@ def test_touchline_pass_only_bridges_a_short_internal_gap_on_one_uncut_track():
     tracks[0]['intervals'] = [[0, 1]]
     tracks.append(dict(track_id=4, split_from=1, role='player', intervals=[[3, 6]]))
     assert score([p], tracks=tracks)['rows'][0]['player_id'] is None
+
+
+@pytest.mark.parametrize('reason', ['pass_through', 'pressing'])
+def test_pass_attribution_only_skips_the_flagged_attempt(reason):
+    attempt = entry('pass', 1, 1000, end_ms=1600, opponent_track_id=3, opponent_ms=1600, success=False, evidence=reason)
+    real = entry('pass', 1, 2400, end_ms=2900, recipient_track_id=2, success=True)
+    view = score([attempt, real])
+    assert [r['skip'] for r in view['rows']] == [reason, None]
+    assert view['teams']['home']['pass'] == view['players']['p']['pass'] == 1
+    assert parts(view, 'p') == parts(score([real]), 'p')
