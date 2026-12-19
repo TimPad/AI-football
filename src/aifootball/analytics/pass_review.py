@@ -7,8 +7,10 @@ import numpy as np
 import polars as pl
 
 from aifootball.analytics.events import DUEL_RADIUS_M, MIN_PASS_FLIGHT_S
-from aifootball.perception.ball import KEEP_RADIUS_M, MAX_PASS_FLIGHT_S, TEAMS
+from aifootball.perception.ball import KEEP_RADIUS_M, MAX_PASS_FLIGHT_S, TAKE_RADIUS_M, TEAMS
 from aifootball.perception.pressure import MAX_GAP, MIN_OBS, MIN_SPAN, _contacts, flight_evidence
+
+MIN_PASS_SPEED = 2.7
 
 
 def _overlap(a, b):
@@ -109,7 +111,7 @@ def _sustained(ts, idx):
 def _path(xy, duration):
     vector = xy[-1] - xy[0]
     distance = np.linalg.norm(vector)
-    if distance <= KEEP_RADIUS_M or distance < 2.7 * duration:
+    if distance <= KEEP_RADIUS_M or distance < MIN_PASS_SPEED * duration:
         return False
     direction = vector / distance
     # A rolling ball must advance without a reversal or a sideways deflection.
@@ -199,19 +201,168 @@ def _confirmed(ball, candidates, video, registration, venue, recheck):
         signs = [sign for sign in (-1, 1) if all(sum(rims.get(frames[j]) == sign for j in idx) >= 2 for idx in stages)]
         if len(signs) != 1:
             continue
-        evidence = [
-            j for j in range(l, h + 1) if frames[j] in visible and (direct[j] or rims.get(frames[j]) == signs[0])
-        ]
-        if not _sustained(ts, evidence) or evidence[0] != l or evidence[-1] != h:
+        proof = _flight(ts, direct, frames, visible, rims, l, h, signs[0])
+        if proof:
+            yield e, proof
+
+
+def _flight(ts, direct, frames, visible, rims, l, h, sign):
+    evidence = [j for j in range(l, h + 1) if frames[j] in visible and (direct[j] or rims.get(frames[j]) == sign)]
+    if not _sustained(ts, evidence) or evidence[0] != l or evidence[-1] != h:
+        return None
+    return dict(
+        observed=len(evidence),
+        bridged=sum(int(not direct[j]) for j in evidence),
+        max_gap_s=round(float(np.diff(ts[evidence]).max()), 6),
+    )
+
+
+def _receipt_pairs(ball, players, owners, anchors, contacts, events, excluded):
+    """Separate the edges of a pass from the runs that prove control."""
+    ts = ball['ts'].to_numpy()
+    frames = ball['frame_id'].to_list()
+    xy = ball.select('x_m', 'y_m').to_numpy()
+    # Follow the same measured player without assigning any new positions.
+    held = owners.join(
+        players.filter(~pl.col('interpolated') & (pl.col('role') == 'player')), on=['frame_id', 'team', 'track_id']
+    ).join(ball.select('frame_id', bx='x_m', by='y_m'), on='frame_id')
+    valid = held.filter((pl.col('x_m') - pl.col('bx')) ** 2 + (pl.col('y_m') - pl.col('by')) ** 2 <= TAKE_RADIUS_M**2)
+    by_frame = {f: (j, t) for f, j, t in valid.select('frame_id', 'track_id', 'team').iter_rows()}
+    blocked = np.zeros(len(ts), bool)
+    for a, b in excluded:
+        blocked |= (ts >= a) & (ts <= b)
+    for e in events:
+        if e['kind'] in ('shot', 'duel', 'pass', 'recovery'):
+            blocked |= (ts >= e['start_s']) & (ts <= e.get('end_s', e['start_s']))
+
+    def follow(start, step, player):
+        for i in range(start, len(ts) if step > 0 else -1, step):
+            f = frames[i]
+            if (
+                blocked[i]
+                or by_frame.get(f) != player
+                or contacts.get(f, player[0]) != player[0]
+                or abs(ts[i] - ts[start]) > MAX_PASS_FLIGHT_S
+                or (i != start and abs(ts[i] - ts[i - step]) > MAX_GAP)
+            ):
+                break
+            yield i
+
+    for (s, left), (g, right) in pairwise(anchors):
+        l, h = left[-1], right[0]
+        if s == g or s[1] != g[1] or not MIN_PASS_FLIGHT_S <= ts[h] - ts[l] <= MAX_PASS_FLIGHT_S:
             continue
-        yield (
-            e,
-            dict(
-                observed=len(evidence),
-                bridged=sum(int(not direct[j]) for j in evidence),
-                max_gap_s=round(float(np.diff(ts[evidence]).max()), 6),
-            ),
+        if any(a <= ts[h] and b >= ts[l] for a, b in excluded) or blocked[l : h + 1].any():
+            continue
+        # The earliest close contact before a later dribble and the last
+        # close contact of the sender must both be original observations.
+        arrival = [i for i in follow(h, -1, g) if frames[i] in contacts]
+        if not arrival or ts[h] - ts[arrival[-1]] <= MAX_GAP:
+            continue
+        release = [i for i in follow(l, 1, s) if frames[i] in contacts]
+        if not release:
+            continue
+        low, high = release[-1], arrival[-1]
+        if not MIN_PASS_FLIGHT_S <= ts[high] - ts[low] <= MAX_PASS_FLIGHT_S:
+            continue
+        before = list(follow(low, -1, s))
+        after = list(follow(high, 1, g))
+        if not before or not after or before[-1] > left[0] or after[-1] < h or ts[after[-1]] - ts[high] < MIN_SPAN:
+            continue
+        # The ball must slow down after the proposed first touch.
+        k = next(i for i in after if ts[i] - ts[high] >= MIN_SPAN)
+        if np.linalg.norm(xy[k] - xy[high]) >= MIN_PASS_SPEED * (ts[k] - ts[high]):
+            continue
+        yield ((s, [low]), (g, [high])), before, after, h
+
+
+def _control_proof(ts, indices, hits, optical, signs, sign):
+    """Measure a separate control interval, never setting an edge by interpolation.
+
+    The first two contacts pin down release or reception. A later (earlier
+    for the sender) run must independently meet every control threshold.
+    Only fresh, measured rims at the same player's feet can fill the interior.
+    """
+    raw = [i for i in indices if i in hits]
+    if len(raw) < MIN_OBS or raw[0] != indices[0] or abs(ts[raw[1]] - ts[raw[0]]) > MAX_GAP:
+        return None
+    for end in range(MIN_OBS, len(raw) + 1):
+        for start in range(end - MIN_OBS + 1):
+            segment = raw[start:end]
+            if abs(ts[segment[-1]] - ts[segment[0]]) < MIN_SPAN:
+                break
+            if sum(signs.get(i) == sign for i in segment) < 2:
+                continue
+            a, b = sorted((segment[0], segment[-1]))
+            observed = sorted(segment + [i for i in optical if a < i < b and signs.get(i) == sign])
+            if _sustained(ts, observed):
+                return dict(
+                    start_s=float(ts[a]), end_s=float(ts[b]), direct=len(segment), measured=len(observed) - len(segment)
+                )
+    return None
+
+
+def _linked_contacts(ts, indices, who, frames, contacts, visible, signs, direct, extra):
+    """Stop following an existing dribble at a competing touch or an observation gap."""
+    hits = set()
+    optical = set()
+    last = indices[0]
+    for i in indices:
+        f = frames[i]
+        if abs(ts[i] - ts[last]) > MAX_GAP or extra.get(f, who) != who:
+            break
+        if f not in visible:
+            continue
+        if direct[i] or i in signs:
+            last = i
+        if contacts.get(f) == who:
+            hits.add(i)
+        elif extra.get(f) == who:
+            optical.add(i)
+    return hits, optical
+
+
+def _receipts(video, ball, players, owners, tracks, registration, venue, events, excluded, anchors, contacts):
+    proposed = _receipt_pairs(ball, players, owners, anchors, contacts, events, excluded)
+    ts = ball['ts'].to_numpy()
+    frames = ball['frame_id'].to_list()
+    direct = ~ball['interpolated'].to_numpy()
+    for pair, before, after, anchor in proposed:
+        # Keep every existing flight, geometry, event and third-touch check.
+        check = _candidates(ball, players, tracks, events, excluded, contacts, [pair])
+        item = next(check, None)
+        if item is None:
+            continue
+        e, [l], [h] = item
+        cut = ball.slice(before[-1], after[-1] - before[-1] + 1)
+        measured = {}
+        visible, rims = flight_evidence(video, cut, registration, venue, measured=measured)
+        missing = cut.filter(pl.col('interpolated') & pl.col('frame_id').is_in(list(measured)))
+        extra = (
+            _contacts(missing, players.filter(pl.col('team').is_in(TEAMS)), tracks, measured) if len(missing) else {}
         )
+        if any(extra.get(f) not in (None, e['track_id'], e['recipient_track_id']) for f in frames[l : h + 1]):
+            continue
+        signs = {j: rims[frames[j]] for j in range(before[-1], after[-1] + 1) if frames[j] in rims}
+
+        context = frames, contacts, visible, signs, direct, extra
+        outgoing = _linked_contacts(ts, before, e['track_id'], *context)
+        incoming = _linked_contacts(ts, after, e['recipient_track_id'], *context)
+        possible = []
+        for sign in (-1, 1):
+            if sum(signs.get(j) == sign for j in range(l + 1, h)) < 2:
+                continue
+            sender = _control_proof(ts, before, *outgoing, signs, sign)
+            receiver = _control_proof(ts, after, *incoming, signs, sign)
+            if sender and receiver:
+                possible.append((sign, sender, receiver))
+        if len(possible) != 1:
+            continue
+        sign, sender, receiver = possible[0]
+        flight = _flight(ts, direct, frames, visible, rims, l, h, sign)
+        if flight:
+            flight['receipt'] = dict(anchor_s=float(ts[anchor]), sender=sender, receiver=receiver)
+            yield e, flight
 
 
 def review_passes(video, ball, players, owners, tracks, registration, venue, events, excluded):
@@ -232,12 +383,17 @@ def review_passes(video, ball, players, owners, tracks, registration, venue, eve
     candidates = list(recheck(pairwise(anchors)))
     result = [e for e in events if e not in removed]
     audit = [dict(action='track_split', event=e) for e in removed]
-    if candidates:
-        for e, proof in _confirmed(ball, candidates, video, registration, venue, recheck):
-            # Do not award the travel time to either player or to a passer-by.
-            flight = pl.col('ts').is_between(e['start_s'], e['end_s'], closed='none')
-            released = owners.filter(flight).height
-            owners = owners.filter(~flight)
-            result.append(e)
-            audit.append(dict(action='flight', event=e, released=released, **proof))
+    accepted = list(_confirmed(ball, candidates, video, registration, venue, recheck)) if candidates else []
+    if len(anchors) > 1:
+        occupied = events + [e for e, _ in accepted]
+        accepted.extend(
+            _receipts(video, ball, players, owners, tracks, registration, venue, occupied, excluded, anchors, contacts)
+        )
+    for e, proof in accepted:
+        # Do not award the travel time to either player or to a passer-by.
+        flight = pl.col('ts').is_between(e['start_s'], e['end_s'], closed='none')
+        released = owners.filter(flight).height
+        owners = owners.filter(~flight)
+        result.append(e)
+        audit.append(dict(action='flight', event=e, released=released, **proof))
     return sorted(result, key=lambda e: e['start_s']), owners, audit

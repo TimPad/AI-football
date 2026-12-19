@@ -598,7 +598,7 @@ def package_result(
     )
     if ownership_log:
         report['possession_review'] = {
-            'method': 'pressure-v2',
+            'method': 'pressure-v3',
             'periods': ownership_log,
             'caveat': 'Владение оценено по времени игры с известной командой мяча. Выигранные единоборства требуют видеопроверки.',
         }

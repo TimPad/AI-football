@@ -96,7 +96,7 @@ def _fit_rims(video, ts, uv, radius, ix, *, local_motion=False):
     return fit, rim, fresh, polarity
 
 
-def flight_evidence(video, sample, registration, venue):
+def flight_evidence(video, sample, registration, venue, *, measured=None):
     """Look for the ball where a rolling trajectory projects into the source frame.
 
     An interpolated position proposes only a search centre. It has no detection box
@@ -131,9 +131,12 @@ def flight_evidence(video, sample, registration, venue):
     size, rim, fresh, polarity = _fit_rims(video, rows['pts'].to_numpy(), uv, radius, ix, local_motion=True)
     uv[:, 1] += size
     with np.errstate(divide='ignore', invalid='ignore'):
-        error = np.linalg.norm(project(H, uv) - xy, axis=1)
+        fitted = project(H, uv)
+        error = np.linalg.norm(fitted - xy, axis=1)
     ids = rows['frame_id']
     good = np.flatnonzero(rim & (error <= 2 * R))
+    if measured is not None:
+        measured.update({int(ids[int(i)]): (*fitted[i], *uv[i]) for i in good})
     return set(ids.gather(ix[fresh]).to_list()), dict(
         zip(ids.gather(good).to_list(), polarity[good].tolist(), strict=True)
     )

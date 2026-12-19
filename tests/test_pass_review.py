@@ -147,9 +147,14 @@ def test_missing_frame_requires_visible_rim_at_projected_location(monkeypatch):
     y, x = np.ogrid[-48:48, -48:48]
     tiles[:3, y * y + x * x <= 36] = 225
     monkeypatch.setattr(pressure, '_tiles', lambda *args: (tiles, np.array([True, False, True, True, True])))
-    visible, rims = pressure.flight_evidence('clip', ball, reg, venue)
+    measured = {}
+    visible, rims = pressure.flight_evidence('clip', ball, reg, venue, measured=measured)
     assert visible == {0, 2, 3, 4}
     assert rims == {0: 1, 2: 1}
+    assert measured.keys() == rims.keys()
+    for x_m, y_m, u, v in measured.values():
+        np.testing.assert_allclose([x_m, y_m], [0, 0], atol=0.05)
+        np.testing.assert_allclose([u, v], [960, 540], atol=1)
     assert pressure.flight_evidence('clip', ball, reg.with_columns(h0=pl.lit(0.0)), venue) == (set(), {})
     late = reg.with_columns(ts=pl.col('ts') + 0.002)
     assert pressure.flight_evidence('clip', ball, late, venue) == (set(), {})
@@ -325,3 +330,129 @@ def test_unrelated_edges_cannot_bridge_missing_positions(monkeypatch, bad):
         [],
     )
     assert not events and not changes and original.equals(owners)
+
+
+def dribble(monkeypatch, case=''):
+    # First touch on frame 19. The receiver turns and pushes the ball
+    # beyond the close-contact radius, still inside the possession radius.
+    ball, players, tracks, owners = scene()
+
+    def extend(data):
+        return pl.concat(
+            [
+                data,
+                *[
+                    data.filter(pl.col('frame_id') == 28).with_columns(frame_id=pl.lit(k), ts=pl.lit(k / 20))
+                    for k in range(29, 42)
+                ],
+            ]
+        )
+
+    ball, players, owners = map(extend, (ball, players, owners))
+    f = pl.col('frame_id')
+    y = (f - 20).clip(0, 9) * 0.12
+    ball = ball.with_columns(y_m=y, image_y=540 + 50 * y)
+    players = players.with_columns(
+        y_m=pl.when(pl.col('track_id') == 2).then(y).otherwise('y_m'),
+        x_m=pl.when((pl.col('track_id') == 2) & f.is_between(22, 27)).then(6.4).otherwise('x_m'),
+    )
+    tracks = players.select(
+        'frame_id',
+        'track_id',
+        x1=480 + 50 * pl.col('x_m'),
+        x2=520 + 50 * pl.col('x_m'),
+        y1=400 + 50 * pl.col('y_m'),
+        y2=540 + 50 * pl.col('y_m'),
+    )
+    owners = owners.filter(pl.col('track_id') != 3)
+    visible = set(range(len(ball)))
+    rims = dict.fromkeys(visible, -1)
+    events = []
+    stops = []
+    if case == 'gap':
+        owners = owners.filter(f != 25)
+    if case == 'track':
+        players = players.with_columns(interpolated=(f == 25) & (pl.col('track_id') == 2))
+    if case == 'repeat':
+        visible.remove(19)
+    if case == 'pause':
+        stops = [(1.24, 1.26)]
+    if case == 'weak':
+        visible -= set(range(33, 42))
+    if case == 'contrast':
+        rims = {i: (1 if i >= 19 else -1) for i in visible}
+    if case == 'flight':
+        visible -= {12, 13, 14}
+    if case == 'busy':
+        events = [dict(kind='duel', start_s=1.2)]
+    if case == 'existing':
+        events = [dict(kind='pass', success=False, start_s=0.57, end_s=0.86)]
+    monkeypatch.setattr(review, 'flight_evidence', lambda *args, **kwargs: (visible, rims))
+    return review.review_passes(
+        'clip',
+        ball,
+        players,
+        owners,
+        tracks,
+        pl.DataFrame(),
+        SimpleNamespace(frame_width=1920, frame_height=1080, calib=None),
+        events,
+        stops,
+    )
+
+
+def test_first_touch_is_not_delayed_until_the_end_of_the_turn(monkeypatch):
+    [event], owners, [log] = dribble(monkeypatch)
+    assert (event['start_s'], event['end_s']) == (0.45, 0.95)
+    assert log['receipt']['anchor_s'] == 1.4
+    assert owners.filter(pl.col('track_id') == 2)['ts'].min() == 0.95
+
+
+@pytest.mark.parametrize('bad', ['gap', 'track', 'repeat', 'pause', 'weak', 'contrast', 'flight', 'busy', 'existing'])
+def test_first_touch_needs_control_on_both_sides(monkeypatch, bad):
+    events, _, changes = dribble(monkeypatch, bad)
+    assert not changes
+    assert len(events) == int(bad in ('existing', 'busy'))
+
+
+def test_measured_contact_can_fill_the_middle_but_never_replace_a_direct_observation():
+    # Exactly 0.30 s, five detections and one confirmed contact in ten
+    # positions. The rest of the rollout belongs to the later dribble.
+    ts = np.arange(10) / 30
+    indices = list(range(10))
+    direct = {0, 1, 4, 6, 9}
+    signs = {1: -1, 5: -1, 9: -1}
+
+    def check(raw, measured):
+        return review._control_proof(ts, indices, raw, measured, signs, -1)
+
+    assert check(direct, {5}) == dict(start_s=0.0, end_s=0.3, direct=5, measured=1)
+    assert not check(direct, set())
+    assert not check(direct - {4}, {4, 5})
+    assert not check(direct - {0}, {0, 5})
+    assert not check(direct - {9}, {5, 9})
+    signs[5] = 1
+    assert not check(direct, {5})
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_control_must_remain_linked_to_the_touch_in_both_directions(reverse):
+    indices = list(range(22))
+    if reverse:
+        indices.reverse()
+    ts = np.arange(22) / 20
+    # There is strong support at the far end of the run. Neither a gap
+    # nor a different player's touch permits using that later evidence.
+    hits = {i: 4 for i in indices}
+    signs = dict.fromkeys(indices, -1)
+
+    def obtain(missing, extra):
+        active = set(indices) - set(missing)
+        evidence = review._linked_contacts(
+            ts, indices, 4, list(range(22)), hits, active, signs, np.ones(22, bool), extra
+        )
+        return review._control_proof(ts, indices, *evidence, signs, -1)
+
+    assert obtain([], {})
+    assert not obtain(indices[3:7], {})
+    assert not obtain([], {indices[4]: 9})
