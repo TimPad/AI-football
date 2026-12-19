@@ -748,8 +748,10 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 'corner_exit',
                 'cross_claim',
                 'contest_turn',
+                'aerial_receipt',
+                'touchline_loss',
             ),
-            'recovery': ('restart', 'corner_exit', 'cross_claim', 'contest_turn'),
+            'recovery': ('restart', 'corner_exit', 'cross_claim', 'contest_turn', 'aerial_receipt', 'touchline_loss'),
             'pass': (
                 'restart',
                 'team_flight',
@@ -760,6 +762,7 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 'pressing',
                 'kickoff',
                 'kick_in_return',
+                'aerial_receipt',
             ),
             'shot': ('held', 'keeper_contact', 'release', 'restart_cross'),
             'save': ('lineblock', 'held'),
@@ -791,6 +794,20 @@ def _validate_ledger(rows, index, pitch, duration, limits):
             and all(row[k] is None or type(row[k]) is bool for k in ('success', 'on_target')),
             'Неверный исход действия',
         )
+        if proof in ('aerial_receipt', 'touchline_loss'):
+            ensure(not row['excluded'] and row['start_xy'] is not None, 'Не подтверждена смена контроля')
+            if row['kind'] == 'pass':
+                ensure(opponent is None and row['end_xy'] is not None and sequence is None, 'Неверный приём мяча')
+            elif row['kind'] == 'turnover':
+                ensure(
+                    opponent is not None
+                    and row['end_xy'] is not None
+                    and start < end
+                    and (end == opponent if proof == 'aerial_receipt' else end < opponent),
+                    'Неверное время потери',
+                )
+            else:
+                ensure(opponent is not None and opponent < start == end, 'Неверное время возврата контроля')
         if proof in ('cross_claim', 'contest_turn'):
             if row['kind'] == 'pass':
                 ensure(row['success'] is False and end > start, 'Неверный исход неточной передачи')
@@ -816,7 +833,13 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 and MIN_PASS_FLIGHT_S * 1000 <= end - start <= CONTROL_WINDOW_S * 1000,
                 'Неверное свидетельство возобновления игры',
             )
-        if proof in ('team_flight', 'touchline', 'kickoff', 'kick_in_return'):
+        if row['kind'] == 'pass' and proof in (
+            'team_flight',
+            'touchline',
+            'kickoff',
+            'kick_in_return',
+            'aerial_receipt',
+        ):
             ensure(
                 row['success'] is True and row['recipient_track_id'] is not None and row['end_ms'] > start,
                 'Нет подтверждения приёма',

@@ -257,3 +257,17 @@ def test_kick_in_identity_requires_return_before_reception_without_a_cut():
         assert score([p | change], tracks=tracks)['rows'][0]['player_id'] is None
     tracks.append(dict(track_id=4, split_from=1, role='player', intervals=[[6, 7]]))
     assert score([p], tracks=tracks)['rows'][0]['player_id'] is None
+
+
+def test_aerial_pass_and_later_loss_are_charged_to_distinct_players():
+    proof = dict(evidence='aerial_receipt', sequence=None)
+    rows = [
+        entry('pass', 1, 500, end_ms=1200, end_xy=[30, 10], recipient_track_id=2, success=True, **proof),
+        entry('turnover', 2, 1200, end_ms=2000, end_xy=[28, 10], opponent_track_id=3, opponent_ms=2000, **proof),
+        entry('recovery', 3, 2000, opponent_track_id=2, opponent_ms=1200, **proof),
+    ]
+    view = score(rows)
+    assert view['players']['p']['completed'] == 1
+    assert not view['players']['p'].get('turnover')
+    assert view['players']['q']['turnover'] == view['teams']['home']['turnover'] == 1
+    assert view['teams']['away']['recovery'] == 1
