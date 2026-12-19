@@ -282,14 +282,15 @@ def ball_events(
     if share < EVENTS_MIN_BALL_SHARE:
         return None, f'Передачи не рассчитаны: мяч найден лишь в {share:.0%} кадров — модель мяча не подходит записи'
     events, candidates, interceptions, ledger = [], [], [], []
-    reconstruct = neighbors = None
+    reconstruct = neighbors = measure_contest = None
     if possession_video is not None and tracks is not None and own and registration is not None and models:
         from aifootball.perception.adjacent_frames import adjacent_track
         from aifootball.perception.ball_detect import yolo_predict
+        from aifootball.perception.contest_ball import remeasure
         from aifootball.perception.kick_in import CROP, kick_in_track
 
-        @lru_cache(maxsize=1)
-        def detector():
+        @lru_cache(maxsize=2)
+        def detector(tile=CROP):
             # Only use the original weights in the operator's models directory.
             try:
                 weights = ball_model_path(models, name)
@@ -297,11 +298,13 @@ def ball_events(
                 return None
             if not weights.resolve().is_relative_to(Path(models).resolve()) or file_hash(weights) != sha:
                 return None
-            return yolo_predict(weights, CROP, venue.conf_ball, 'cpu')
+            return yolo_predict(weights, tile, venue.conf_ball, 'cpu')
 
         camera = dict(raw=raw, registration=registration, venue=venue, get_detector=detector)
         reconstruct = partial(kick_in_track, possession_video, **camera)
         neighbors = partial(adjacent_track, possession_video, **camera)
+        if (venue.frame_width, venue.frame_height) == (1920, 1080) and venue.H is not None and venue.calib is None:
+            measure_contest = partial(remeasure, possession_video, registration, venue, detector)
     replays = (meta.get('camera_registration') or {}).get('replays', [])
     evidence = specialist_evidence(artifacts, possession_video, spans) if possession_video is not None else None
     for period, span in enumerate(spans, 1):
@@ -398,6 +401,7 @@ def ball_events(
                     touches,
                     registration=registration,
                     venue=venue,
+                    measure_contest=measure_contest,
                 )
             ledger.extend(rows)
         for e in span_events:

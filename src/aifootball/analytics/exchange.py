@@ -739,9 +739,18 @@ def _validate_ledger(rows, index, pitch, duration, limits):
             'tackle': ('defense', 'contest'),
             'pickup': ('defense', 'contest'),
             'interception': ('defense', 'contest'),
-            'turnover': ('control', 'relay', 'no_control', 'shot_release', 'restart', 'corner_exit'),
-            'recovery': ('restart', 'corner_exit'),
-            'pass': ('restart', 'team_flight', 'touchline'),
+            'turnover': (
+                'control',
+                'relay',
+                'no_control',
+                'shot_release',
+                'restart',
+                'corner_exit',
+                'cross_claim',
+                'contest_turn',
+            ),
+            'recovery': ('restart', 'corner_exit', 'cross_claim', 'contest_turn'),
+            'pass': ('restart', 'team_flight', 'touchline', 'cross_claim', 'contest_turn'),
             'shot': ('held', 'keeper_contact', 'release', 'restart_cross'),
             'save': ('lineblock', 'held'),
             'shot_block': ('keeper_response',),
@@ -772,6 +781,13 @@ def _validate_ledger(rows, index, pitch, duration, limits):
             and all(row[k] is None or type(row[k]) is bool for k in ('success', 'on_target')),
             'Неверный исход действия',
         )
+        if proof in ('cross_claim', 'contest_turn'):
+            if row['kind'] == 'pass':
+                ensure(row['success'] is False and end > start, 'Неверный исход неточной передачи')
+            elif row['kind'] == 'turnover':
+                ensure(opponent is not None and start < end <= opponent, 'Нет подтверждения потери')
+            else:
+                ensure(opponent is not None and opponent < start, 'Нет подтверждения получения мяча')
         if proof in ('team_flight', 'touchline'):
             ensure(
                 row['success'] is True and row['recipient_track_id'] is not None and row['end_ms'] > start,

@@ -114,7 +114,11 @@ def _path(xy, duration):
     distance = np.linalg.norm(vector)
     if distance <= KEEP_RADIUS_M or distance < MIN_PASS_SPEED * duration:
         return False
-    direction = vector / distance
+    return _straight(xy, vector)
+
+
+def _straight(xy, vector):
+    direction = vector / np.linalg.norm(vector)
     # A rolling ball must advance without a reversal or a sideways deflection.
     along = (xy - xy[0]) @ direction
     across = (xy - xy[0]) @ np.array([-direction[1], direction[0]])
