@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisRun, MatchPoints, MatchRatingsView, PublicAnalysis, PublicProtocol } from '../../api/domain';
-import { canAttachCurrentCv, mergeRoster, periodLabel, publicAnalysisFromRun, videoAliases } from './adapters';
+import {
+  canAttachCurrentCv,
+  mergeRoster,
+  periodLabel,
+  publicAnalysisFromRun,
+  videoAliases,
+  videoPortrait,
+} from './adapters';
 import type { ReportContext } from './model';
 
 const lineup = (player_id: string, display_name: string, shirt_number: string | null, side: 'home' | 'away') => ({
@@ -20,6 +27,29 @@ const metrics = (distance_m: number | null) => ({
 });
 
 describe('report sources', () => {
+  it('only accepts lowercase SHA-256 names from the requested player in the video snapshot', () => {
+    const id = 'abcdef00-0000-5000-8888-000000000000';
+    const root = '/static-api/test';
+    const hash = 'a0'.repeat(32);
+    const resolve = (value: unknown) =>
+      videoPortrait(root, { video_portraits: { [id]: value } } as unknown as MatchPoints, id);
+    expect(resolve(hash)).toBe(`${root}/portraits/${hash}.jpg`);
+    for (const invalid of [
+      null,
+      [hash],
+      hash.toUpperCase(),
+      hash.slice(1),
+      `${hash}0`,
+      `../${hash}`,
+      `${hash}\n`,
+      `${hash}.jpg`,
+    ]) {
+      expect(resolve(invalid)).toBeUndefined();
+    }
+    for (const table of [null, undefined, [hash], { other: hash }]) {
+      expect(videoPortrait(root, { video_portraits: table } as unknown as MatchPoints, id)).toBeUndefined();
+    }
+  });
   it('does not relabel current CV as the source of a rating', () => {
     const c: ReportContext = {
       matchId: 'm',

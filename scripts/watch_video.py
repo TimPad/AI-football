@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from scripts.eval_action_ledger import replay, verified_tracks
 from scripts.watch_opponents import add_opponent_positions, extend_rating, replay_opponents
+from scripts.watch_portraits import export_portraits, portrait_paths
 
 from aifootball.analytics.exchange import validate_result
 from aifootball.service.analysis.aggregation import player_halves
@@ -262,6 +263,7 @@ def project(
     video_preview_sides=None,
     opponents=None,
     opponent_artifacts=None,
+    portraits=None,
 ):
     def read(path):
         return json.loads((root / static_file(path).lstrip('/')).read_bytes())
@@ -308,15 +310,17 @@ def project(
     if video_preview_sides:
         events = _reviewed_finishes(events, auto['finish_review'], scoring, published['score'])
     finish_sides = set(video_preview_sides or ())
+    bindings = []
     if opponents is not None:
         side, report = opponents
+        private = json.loads(report.read_bytes())
         current, active = replay_opponents(
             result,
             snapshot,
             frozen_bytes,
             players_on_pitch,
             side,
-            report,
+            private,
             artifacts=opponent_artifacts,
             analysis=analysis,
         )
@@ -328,6 +332,11 @@ def project(
         if has_goals:
             finish_sides.add(side)
         allowed.update(active)
+        bindings = private['evidence']['bindings']
+    images = {}
+    if portraits is not None:
+        spans = next(p['spans'] for p in analysis['periods'] if p['key'] == analysis['primary_period_key'])
+        images = export_portraits(portraits, result, snapshot, scoring, bindings, spans)
     files = {prefix + '/match-rating?source=video': scoring}
     for period in ('all', '1', '2'):
         base = f'{prefix}/action-stats?period={period}'
@@ -375,6 +384,12 @@ def project(
             add_opponent_positions(output, analysis, scoring['video_aliases'])
         output['video_players'] = people
         files[base + '&source=video'] = output
+    if images:
+        folder = root / 'portraits'
+        folder.mkdir(exist_ok=True)
+        for digest, jpeg in images.items():
+            with (folder / f'{digest}.jpg').open('xb') as f:
+                f.write(jpeg)
     for route, payload in files.items():
         dest = root / static_file(route).lstrip('/')
         dest.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False))
@@ -512,6 +527,8 @@ def add_video_results(out: Path, manifest: Path):
     root = out / data['root'].lstrip('/')
     if root.parent != out / 'static-api' or not root.is_dir() or data.get('video_matches'):
         raise ValueError('Expected a new local static export')
+    if (root / 'portraits').exists() or (root / 'portraits').is_symlink():
+        raise ValueError('Expected a fresh export without previous portraits')
     ids = []
     analyses = {}
     matches = {m['id'] for m in json.loads((root / 'matches.json').read_bytes())}
@@ -547,6 +564,9 @@ def add_video_results(out: Path, manifest: Path):
                 opponent_artifacts = (manifest.parent / option['artifacts']).resolve()
                 if opponent_artifacts.is_relative_to(out.resolve()):
                     raise ValueError('Keep opponent observations outside the public export')
+        portraits = None
+        if 'video_portraits' in record:
+            portraits = portrait_paths(record['video_portraits'], manifest.parent, out)
         ids.append(
             project(
                 root,
@@ -555,6 +575,7 @@ def add_video_results(out: Path, manifest: Path):
                 video_preview_sides=record.get('video_preview_sides'),
                 opponents=opponents,
                 opponent_artifacts=opponent_artifacts,
+                portraits=portraits,
             )
         )
     if not ids:

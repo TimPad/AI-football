@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -202,14 +202,101 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function videoSnapshot() {
+  vi.spyOn(site, 'STATIC_SITE', 'get').mockReturnValue(true);
+  vi.spyOn(site, 'snapshotInfo').mockResolvedValue({
+    root: '/static-api/test',
+    generated_at: '',
+    video_matches: [A],
+  });
+}
+
 describe('public match page', () => {
-  it('opens temporary IDs in the default video view, keeps halves separate and restores the official roster', async () => {
-    vi.spyOn(site, 'STATIC_SITE', 'get').mockReturnValue(true);
-    vi.spyOn(site, 'snapshotInfo').mockResolvedValue({
-      root: '/static-api/test',
-      generated_at: '',
-      video_matches: [A],
+  it('loads one portrait on opening, supports keyboard zoom and never shows it in the reviewed version', async () => {
+    videoSnapshot();
+    const user = userEvent.setup();
+    const first = 'a1'.repeat(32);
+    const second = 'b2'.repeat(32);
+    const lineup = [...protocol.lineup, { player_id: P2, side: 'away', display_name: 'Игрок 02', shirt_number: '9' }];
+    // Обычный расчёт без video_preview. В ручном ответе нарочно та же таблица.
+    const points = {
+      ready: true,
+      complete: true,
+      items: [],
+      missing: { goals_total: 1, goals_without_author: 0, goalkeeper_unknown: [], partial_categories: [] },
+      policy: { base: 6, min: 3, max: 10, goal_authors_min: 0.8, pass_cap: 0.4, points: { pass: 0.01 } },
+      video_portraits: { [P1]: first, [P2]: second },
+    };
+    const paths = stub((p) => {
+      if (p.endsWith('/protocols/pp1')) return { status: 200, body: { ...protocol, lineup } };
+      if (p.includes('/match-rating')) return { status: 200, body: points };
+      return standard(p);
     });
+    const page = show(`/watch/matches/${A}?tab=players`);
+    const open = await screen.findByRole('button', { name: 'Игрок 01' });
+    expect(page.container.querySelector('img[src*="/portraits/"]')).toBeNull();
+    expect(paths.some((path) => path.includes('/portraits/'))).toBe(false);
+    await user.click(open);
+    const dialog = within(screen.getByRole('dialog', { name: 'Игрок 01' }));
+    const portrait = dialog.getByAltText('Игрок 01 · кадр из матча');
+    expect(portrait).toHaveAttribute('src', `/static-api/test/portraits/${first}.jpg`);
+    expect(portrait).not.toBeVisible();
+    fireEvent.load(portrait);
+    expect(dialog.getByText('Кадр из матча')).toBeVisible();
+    const zoom = dialog.getByRole('button', { name: 'Увеличить кадр из матча' });
+    await user.tab();
+    expect(zoom).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(zoom).toHaveAttribute('aria-expanded', 'true');
+    expect(zoom).toHaveAccessibleName('Уменьшить кадр из матча');
+    await user.keyboard('{Escape}');
+    expect(zoom).toHaveAttribute('aria-expanded', 'false');
+    expect(zoom).toHaveFocus();
+    await user.click(zoom);
+    await user.click(dialog.getByRole('button', { name: '1-й тайм' }));
+    expect(dialog.getByAltText('Игрок 01 · кадр из матча')).toBe(portrait);
+    expect(zoom).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: 'Игрок 02' }));
+    expect(portrait).not.toBeInTheDocument();
+    const other = within(screen.getByRole('dialog', { name: 'Игрок 02' }));
+    const otherPortrait = other.getByAltText('Игрок 02 · кадр из матча');
+    expect(otherPortrait).toHaveAttribute('src', `/static-api/test/portraits/${second}.jpg`);
+    fireEvent.error(otherPortrait);
+    expect(other.queryByText('Кадр из матча')).toBeNull();
+    expect(other.queryByAltText(/кадр из матча/)).toBeNull();
+    expect(other.getByRole('link')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'С разметкой' }));
+    expect(await screen.findByRole('dialog', { name: 'Игрок 02' })).toBeVisible();
+    expect(page.container.querySelector('img[src*="/portraits/"]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Игрок 01' }));
+    expect(screen.getByRole('dialog', { name: 'Игрок 01' })).toBeVisible();
+    expect(page.container.querySelector('img[src*="/portraits/"]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Авто по видео' }));
+    expect(await screen.findByAltText('Игрок 01 · кадр из матча')).toHaveAttribute(
+      'src',
+      `/static-api/test/portraits/${first}.jpg`,
+    );
+  });
+  it('keeps the portrait inside the mobile dialog when opened by a direct rating link', async () => {
+    videoSnapshot();
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const user = userEvent.setup();
+    const points = { ready: true, complete: true, items: [], video_portraits: { [P1]: 'd'.repeat(64) } };
+    stub((p) => (p.endsWith('/match-rating?source=video') ? { status: 200, body: points } : standard(p)));
+    show(`/watch/matches/${A}?player_id=${P1}&origin=rating`);
+    const panel = await screen.findByRole('dialog', { name: 'Игрок 01' });
+    expect(panel).toHaveAttribute('aria-modal', 'true');
+    const card = within(panel);
+    fireEvent.load(card.getByAltText('Игрок 01 · кадр из матча'));
+    await user.click(card.getByRole('button', { name: 'Увеличить кадр из матча' }));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.click(card.getByRole('button', { name: 'Уменьшить кадр из матча' }));
+    expect(card.getByRole('button', { name: 'Увеличить кадр из матча' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('opens temporary IDs in the default video view, keeps halves separate and restores the official roster', async () => {
+    videoSnapshot();
     const user = userEvent.setup();
     const alias = { player_id: 'aabbcc00-0000-5000-8888-000000000000', side: 'away', display_name: 'Игрок ID-AABBCC' };
     const placeholder = { player_id: P2, side: 'away', display_name: 'Юг · игрок 1', shirt_number: null };
@@ -231,6 +318,7 @@ describe('public match page', () => {
       complete: false,
       video_preview: true,
       video_aliases: [{ ...alias, metrics, period_metrics: { '1': first } }],
+      video_portraits: { [alias.player_id]: 'f'.repeat(64) },
       best_player_id: alias.player_id,
       items: [{ ...alias, rating: 7.6, parts: [{ key: 'goal', count: 1, points: 1 }] }],
       missing: { goals_total: 1, goals_without_author: 0, goalkeeper_unknown: [], partial_categories: [] },
@@ -303,6 +391,9 @@ describe('public match page', () => {
     await user.click(table().getByRole('button', { name: alias.display_name }));
     const card = within(screen.getByRole('dialog', { name: alias.display_name }));
     expect(card.queryByRole('link')).toBeNull();
+    const portrait = card.getByAltText('Игрок ID-AABBCC · кадр из матча');
+    fireEvent.load(portrait);
+    expect(portrait).toBeVisible();
     expect(card.getByText('Временный ID этого матча · имя не подтверждено')).toBeVisible();
     expect(card.getByText('7,6')).toBeVisible();
     expect(card.getByText('23')).toBeVisible();
@@ -330,7 +421,10 @@ describe('public match page', () => {
     await user.click(card.getByRole('button', { name: '2-й тайм' }));
     expect(await card.findByText(/За этот период действий с таким ID не найдено/)).toBeVisible();
     expect(card.getByText('Нет наблюдений игрока за этот тайм.')).toBeVisible();
-    expect(card.queryByRole('img', { name: /ID-AABBCC/ })).toBeNull();
+    expect(portrait).toBeVisible();
+    expect(
+      card.queryByRole('img', { name: /ID-AABBCC: время наблюдения|Средняя позиция · Игрок ID-AABBCC/ }),
+    ).toBeNull();
     expect(card.queryByRole('region', { name: 'Физика по видео' })).toBeNull();
     await user.click(card.getByRole('button', { name: 'Весь матч' }));
     expect(await card.findByText('23')).toBeVisible();
@@ -340,6 +434,10 @@ describe('public match page', () => {
     await user.click(field.getByRole('button', { name: 'Игрок ID-AABBCC · в кадре 5:10' }));
     const fromMap = within(screen.getByRole('dialog', { name: alias.display_name }));
     expect(fromMap.getByText('940 м')).toBeVisible();
+    expect(fromMap.getByAltText('Игрок ID-AABBCC · кадр из матча')).toHaveAttribute(
+      'src',
+      `/static-api/test/portraits/${'f'.repeat(64)}.jpg`,
+    );
     await user.click(fromMap.getByRole('button', { name: 'Закрыть карточку игрока' }));
     await user.click(screen.getByRole('link', { name: 'Составы' }));
     expect(await screen.findByRole('button', { name: alias.display_name })).toBeVisible();

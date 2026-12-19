@@ -8,7 +8,6 @@ import hashlib
 import json
 from collections import defaultdict
 from itertools import pairwise
-from pathlib import Path
 from types import SimpleNamespace
 
 import polars as pl
@@ -97,8 +96,7 @@ def add_opponent_positions(stats, analysis, aliases):
         stats['positions'].extend(positions)
 
 
-def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, path, *, artifacts=None, analysis=None):
-    data = json.loads(Path(path).read_bytes())
+def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, data, *, artifacts=None, analysis=None):
     run = package.manifest['run_id']
     if (
         side not in ('home', 'away')

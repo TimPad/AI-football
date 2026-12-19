@@ -56,7 +56,7 @@ def report(game, tmp_path):
 
     def read(**kwargs):
         path.write_text(json.dumps(report))
-        return replay_opponents(package, frozen, raw, 5, 'away', path, **kwargs)
+        return replay_opponents(package, frozen, raw, 5, 'away', json.loads(path.read_bytes()), **kwargs)
 
     original = opponent_stats(package, frozen, [], side='away', players_on_pitch=5)['rating']
     baseline = MatchPointsView.model_validate(original).model_dump(mode='json')

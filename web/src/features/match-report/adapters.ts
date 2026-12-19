@@ -26,6 +26,16 @@ export function periodLabel(key: string, name: string, partial: boolean): string
   return key === 'all' && partial ? 'Обработанный фрагмент' : name;
 }
 
+// Кадры встречаются и в матчах без предварительных оценок. В адрес попадает только SHA-256.
+export function videoPortrait(root: string, points: MatchPoints, playerId: string): string | undefined {
+  if (!('video_portraits' in points)) return;
+  const portraits = points.video_portraits;
+  if (!portraits || typeof portraits !== 'object' || Array.isArray(portraits)) return;
+  const hash = (portraits as Record<string, unknown>)[playerId];
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return;
+  return `${root}/portraits/${hash}.jpg`;
+}
+
 type VideoAlias = Pick<CvPlayer, 'player_id' | 'display_name' | 'side'> &
   Partial<Pick<CvPlayer, 'metrics' | 'period_metrics'>>;
 

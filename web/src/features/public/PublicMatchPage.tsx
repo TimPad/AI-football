@@ -7,7 +7,7 @@ import { MatchHeader } from '../../components/match/MatchHeader';
 import { SectionNavigation } from '../../components/match/SectionNavigation';
 import { Loading } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
-import { videoAliases } from '../match-report/adapters';
+import { videoAliases, videoPortrait } from '../match-report/adapters';
 import { BOARD_NOTE, boardGoals, boardScorers } from '../match-report/board';
 import { STAT_GROUPS, type StatGroup } from '../match-report/facts';
 import { MatchReport } from '../match-report/MatchReport';
@@ -39,6 +39,8 @@ const hasSection = (match: PublicMatch, id: string) =>
 const ORIGINS: PlayerOrigin[] = ['protocol', 'cv', 'rating'];
 type Sources = Pick<ReportModel, 'protocol' | 'cv' | 'ratings' | 'actions'> & {
   points: NonNullable<ReportModel['points']>;
+  // Проверяем источник и ответа, и экрана при переключении между версиями.
+  video?: boolean;
 };
 const EMPTY: Sources = {
   protocol: { status: 'loading' },
@@ -67,7 +69,8 @@ function MatchContent({ id }: { id: string }) {
     label: '← К календарю матчей',
   });
   const [params, update] = useQueryPatch();
-  const [hasVideoStats, setHasVideoStats] = useState(false);
+  const [videoRoot, setVideoRoot] = useState<string>();
+  const hasVideoStats = !!videoRoot;
   const video = hasVideoStats && params.get('source') !== 'reviewed';
   const [match, setMatch] = useState<PublicMatch>();
   const [error, setError] = useState<unknown>();
@@ -95,7 +98,7 @@ function MatchContent({ id }: { id: string }) {
     if (STATIC_SITE) {
       snapshotInfo()
         .then((info) => {
-          if (!controller.signal.aborted) setHasVideoStats(!!info.video_matches?.includes(id));
+          if (!controller.signal.aborted) setVideoRoot(info.video_matches?.includes(id) ? info.root : undefined);
         })
         .catch(() => {});
     }
@@ -124,7 +127,7 @@ function MatchContent({ id }: { id: string }) {
       .then((value) => {
         if (controller.signal.aborted || loadedKey.current !== key) return;
         settled.current = tab;
-        setSources((current) => ({ ...current, ...value }));
+        setSources((current) => ({ ...current, ...value, video }));
       })
       .catch(() => {});
     return () => controller.abort();
@@ -135,6 +138,10 @@ function MatchContent({ id }: { id: string }) {
   const ratingsSnapshot = sources.ratings.status === 'ready' ? sources.ratings.value.snapshot_id : null;
   const model: ReportModel = {
     ...sources,
+    portraitSrc:
+      video && sources.video && playerId && sources.points.status === 'ready'
+        ? videoPortrait(videoRoot, sources.points.value, playerId)
+        : undefined,
     actions:
       sources.actions.status === 'ready' && sources.actions.value.period !== actionsPeriod
         ? { status: 'loading' }

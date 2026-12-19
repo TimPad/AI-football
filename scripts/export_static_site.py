@@ -62,6 +62,7 @@ TYPES = {
     '.json': 'application/json; charset=utf-8',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
+    '.jpg': 'image/jpeg',
     '.ico': 'image/x-icon',
     '.woff2': 'font/woff2',
     '.webmanifest': 'application/manifest+json',
@@ -81,8 +82,14 @@ def put(path, key, bucket, cache, kind=None):
 def upload(out, bucket, stamp):
     """Загрузка снимка; возвращает удалённые прежние выгрузки."""
     current = f'static-api/{stamp}/'
-    # Данные снимка — только JSON, одним заходом.
-    yc('s3', 'cp', '--recursive', '--only-show-errors', '--no-guess-mime-type', str(out / current),
+    # Кадры и JSON публикуются с разными типами и сроками кэширования.
+    portraits = out / current / 'portraits'
+    if portraits.is_dir():
+        yc('s3', 'cp', '--recursive', '--only-show-errors', '--no-guess-mime-type', '--no-follow-symlinks',
+           str(portraits), f's3://{bucket}/{current}portraits/', '--content-type', TYPES['.jpg'],
+           '--cache-control', 'no-cache')  # fmt: skip
+    yc('s3', 'cp', '--recursive', '--only-show-errors', '--no-guess-mime-type', '--no-follow-symlinks',
+       '--exclude', 'portraits/*', str(out / current),
        f's3://{bucket}/{current}', '--content-type', TYPES['.json'], '--cache-control', IMMUTABLE)  # fmt: skip
     for path in sorted((out / 'assets').rglob('*')):
         if path.is_file():

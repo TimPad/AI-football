@@ -25,4 +25,6 @@ export type ReportModel = {
   actions: Resource<TeamActionStats>;
   // Рейтинг матча по очкам за действия (только на публичной странице; в кабинете его нет).
   points?: Resource<MatchPoints>;
+  // Кадр выбранного игрока из публичной версии «Авто по видео». Один на матч, независимо от тайма.
+  portraitSrc?: string;
 };

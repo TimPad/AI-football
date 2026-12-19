@@ -18,6 +18,7 @@ import { MatchTimeline } from './MatchTimeline';
 import { breakdown, decimal, method, missingNotes, pointsIndex, ratingReadiness } from './matchPoints';
 import type { PlayerSelection, ReportModel, Resource } from './model';
 import { PlayerPasses } from './PassStats';
+import { PlayerPortrait } from './PlayerPortrait';
 import { PlayerTable } from './PlayerTable';
 import { ActivityRadar, PlayerMap, RoleRadar } from './PlayerVisuals';
 import { playerShots, videoTiles } from './playerCard';
@@ -213,8 +214,13 @@ function Inspector({
   return (
     <PlayerInspector title={row.name} onClose={onClose}>
       <p className="inspector-meta num">
-        {row.shirtNumber ? `№ ${row.shirtNumber} · ` : ''}
-        {side}
+        {audience === 'public' && model.portraitSrc && (
+          <PlayerPortrait key={`${row.playerId}:${model.portraitSrc}`} src={model.portraitSrc} name={row.name} />
+        )}
+        <span>
+          {row.shirtNumber ? `№ ${row.shirtNumber} · ` : ''}
+          {side}
+        </span>
         {row.videoAlias ? (
           <span className="small">Временный ID этого матча · имя не подтверждено</span>
         ) : (
