@@ -3168,6 +3168,9 @@ export interface components {
             run_id: string;
             /** Rows */
             rows: components["schemas"]["LedgerRow"][];
+            video_rating_preview?: components["schemas"]["MatchPointsView"] | null;
+            /** Finish Review */
+            finish_review?: components["schemas"]["FinishReview"][];
             /** Teams */
             teams: {
                 [key: string]: {
@@ -4660,6 +4663,48 @@ export interface components {
             clock_mode: "clean" | "running" | "mixed";
             /** Mixed Stop Last S */
             mixed_stop_last_s: number | null;
+        };
+        /**
+         * FinishReview
+         * @description Подсказка по табло и видео. Автор и ассистент требуют проверки.
+         */
+        FinishReview: {
+            /** Period */
+            period: number;
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /**
+             * Plate
+             * @enum {string}
+             */
+            plate: "left" | "right";
+            /** Board Ms */
+            board_ms: number;
+            /** Track Id */
+            track_id: number;
+            /** At Ms */
+            at_ms: number;
+            /**
+             * Evidence
+             * @enum {string}
+             */
+            evidence: "flight" | "redirect" | "shot" | "keeper";
+            /** Assist Track Id */
+            assist_track_id: number | null;
+            /** Assist Ms */
+            assist_ms: number | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "home" | "away";
+            /** Player Id */
+            player_id: string | null;
+            /** Assist Player Id */
+            assist_player_id: string | null;
         };
         /** FixtureReplace */
         FixtureReplace: {

@@ -8,6 +8,7 @@ import { MatchFlow } from './MatchFlow';
 import { breakdown, decimal, missingNotes, type PointsItem } from './matchPoints';
 import type { ReportModel, Resource } from './model';
 import { PassNetworkStats, PassStats } from './PassStats';
+import { isPreliminary, isVideoPreview } from './playerStats';
 import { AUTO_HINT, StatCard } from './StatBlocks';
 import { actionLines, cvLines, cvPeriodKey, cvThirds, protocolLines, type StatLine } from './stats';
 import { TeamComparison } from './TeamComparison';
@@ -313,12 +314,12 @@ export function MatchStats({
             )}
             {points && (
               <StatCard
-                title="Рейтинг матча"
+                title={isVideoPreview(points) ? 'Предварительный рейтинг матча по видео' : 'Рейтинг матча'}
                 wide
                 footer={
-                  points.complete
-                    ? 'Оценки рассчитаны по действиям игроков.'
-                    : 'Предварительные оценки по доступным действиям · возможны ошибки.'
+                  isPreliminary(points)
+                    ? 'Предварительные оценки по доступным действиям · возможны ошибки.'
+                    : 'Оценки рассчитаны по действиям игроков.'
                 }
               >
                 {points.items.length > 0 && (

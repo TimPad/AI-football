@@ -7,7 +7,7 @@ import type { PlayerSelection } from './model';
 import { autoPasses } from './PassStats';
 import { MIN_PASSES_FOR_PERCENT } from './passes';
 import { clock } from './playerCard';
-import { columns, labels, type PlayerStats, type ValueKey } from './playerStats';
+import { columns, finishSource, labels, type PlayerStats, type ValueKey } from './playerStats';
 
 type RatingRow = MatchRatingsView['items'][number];
 type Select = (s: PlayerSelection) => void;
@@ -215,9 +215,7 @@ export function PlayerTable(props: Props) {
         {group === 'movement'
           ? 'По времени в кадре · перемещения не влияют на оценку.'
           : [
-              group === 'summary' &&
-                (active.keys.includes('goals') || active.keys.includes('assists')) &&
-                'Голы и ассисты из протокола',
+              group === 'summary' && finishSource(visible),
               group === 'summary' &&
                 active.keys.includes('rating') &&
                 (preliminary ? 'Оценка предварительная' : 'Оценка матча'),

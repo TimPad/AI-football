@@ -6,7 +6,7 @@ import { mergeRoster } from '../match-report/adapters';
 import { PeriodChips } from '../match-report/MatchStats';
 import type { ReportModel, Resource } from '../match-report/model';
 import { ActivityRadar, activityAxes, PlayerMap } from '../match-report/PlayerVisuals';
-import { matchPlayers } from '../match-report/playerStats';
+import { isPreliminary, matchPlayers } from '../match-report/playerStats';
 import { num } from '../ratings/types';
 import { loadPublicSection } from './matchLoader';
 
@@ -86,7 +86,7 @@ export function PlayerAppearance({ playerId, matches, selectedId, selectedPeriod
   const radar = player && activityAxes(player, players).length >= 3;
   const metrics = player?.values;
   const totals = [
-    [points?.complete ? 'Оценка' : 'Оценка*', metrics?.rating],
+    [isPreliminary(points) ? 'Оценка*' : 'Оценка', metrics?.rating],
     ['Голы', metrics?.goals],
     ['Ассисты', metrics?.assists],
     ['Удары', metrics?.shots],
@@ -165,7 +165,7 @@ export function PlayerAppearance({ playerId, matches, selectedId, selectedPeriod
       )}
       <div className="appearance-footer">
         <span className="muted small">
-          {metrics?.rating != null && !points?.complete && '* Предварительная оценка · '}
+          {metrics?.rating != null && isPreliminary(points) && '* Предварительная оценка · '}
           {reviewed && STATIC_SITE
             ? 'С разметкой · возможны пропуски'
             : result?.video || actions?.source.kind === 'cv_auto'

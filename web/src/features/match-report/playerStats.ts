@@ -8,6 +8,8 @@ import { accuracy, MIN_PASSES_FOR_PERCENT } from './passes';
 type VideoTotals = {
   player_id: string;
   side: 'home' | 'away';
+  goals?: number | null;
+  assists?: number | null;
   pass: number;
   completed: number;
   turnover: number;
@@ -20,6 +22,10 @@ type VideoTotals = {
   save: number;
 };
 type VideoStats = TeamActionStats & { video_players?: VideoTotals[] };
+export const isVideoPreview = (points: MatchPoints | null) =>
+  !!points && 'video_preview' in points && points.video_preview === true;
+export const isPreliminary = (points: MatchPoints | null) => !!points && (!points.complete || isVideoPreview(points));
+
 type CvPlayer = PublicAnalysis['players'][number];
 export const periodMetrics = (
   p: CvPlayer | null,
@@ -45,7 +51,9 @@ export function playerMarks(p: PublicProtocol | null, period = 'all'): Record<st
   return out;
 }
 
-// Не приписываем нули тем, кто известен только из видео или отсутствует в протоколе.
+const videoCount = (value?: number | null) => (value != null && Number.isInteger(value) && value >= 0 ? value : null);
+
+// Нули из протокола допустимы только при полной разметке. У видео свои итоги за каждый период.
 export function matchPlayers(
   roster: RosterRow[],
   period: string,
@@ -81,6 +89,9 @@ export function matchPlayers(
       (official && hasTime && completed?.assists === 'complete' && row.side && !missingAssist.has(row.side) ? 0 : null);
     const action = byPlayer.get(id);
     const replay = video.get(id);
+    const finishes = stats?.source?.kind === 'cv_auto' && replay?.side === row.side ? replay : undefined;
+    const videoGoals = goals == null ? videoCount(finishes?.goals) : null;
+    const videoAssists = assists == null ? videoCount(finishes?.assists) : null;
     const pass = passes.get(id);
     const score = scores.get(id);
     const metrics = periodMetrics(row.cv, period);
@@ -90,11 +101,12 @@ export function matchPlayers(
     return {
       row,
       marks: marksOf,
+      fromVideo: { goals: videoGoals != null, assists: videoAssists != null },
       metrics,
       pass,
       values: {
-        goals,
-        assists,
+        goals: goals ?? videoGoals,
+        assists: assists ?? videoAssists,
         rating: period === 'all' ? score?.rating : undefined,
         shots: stats?.video_players ? replay?.shot : (action?.shots_total ?? (marksForPlayer.length || null)),
         target: stats?.video_players
@@ -128,6 +140,20 @@ export function matchPlayers(
   });
 }
 export type PlayerStats = ReturnType<typeof matchPlayers>[number];
+
+export function finishSource(players: PlayerStats[]) {
+  const source = (key: 'goals' | 'assists') => {
+    const video = players.some((p) => p.fromVideo[key]);
+    const protocol = players.some((p) => p.values[key] != null && !p.fromVideo[key]);
+    if (video) return protocol ? 'из протокола и по видео' : 'по видео';
+    return protocol ? 'из протокола' : null;
+  };
+  const goals = source('goals');
+  const assists = source('assists');
+  if (goals === assists) return goals && `Голы и ассисты ${goals}`;
+  return [goals && `Голы ${goals}`, assists && `Ассисты ${assists}`].filter(Boolean).join(' · ');
+}
+
 export type ValueKey = keyof PlayerStats['values'];
 export const columns: Record<StatGroup, ValueKey[]> = {
   summary: ['rating', 'goals', 'assists', 'shots', 'passes', 'recoveries', 'interceptions', 'saves', 'distance_m'],

@@ -1,10 +1,11 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { PublicAnalysis, PublicProtocol, TeamActionStats } from '../../api/domain';
+import type { MatchPoints, PublicAnalysis, PublicProtocol, TeamActionStats } from '../../api/domain';
 import { mergeRoster } from './adapters';
+import { PlayerTable } from './PlayerTable';
 import { ActivityRadar, activityAxes, PlayerMap, RoleRadar } from './PlayerVisuals';
-import { matchPlayers } from './playerStats';
+import { finishSource, isPreliminary, matchPlayers, playerMarks } from './playerStats';
 
 const cv = {
   pitch: { length_m: 40, width_m: 20, orientation: 'camera' },
@@ -59,8 +60,100 @@ const data = {
   shots: [{ player_id: 'a', on_target: false, outcome: 'off_target' }],
 } as unknown as TeamActionStats;
 const players = (period = 'all', actions = data) => matchPlayers(roster, period, protocol, actions, null);
+const noAuthors = {
+  ...protocol,
+  protocol: {
+    completeness: { goals: 'unknown', assists: 'unknown', time: 'unknown' },
+    events: [{ kind: 'goal', side: 'home', player_id: null, assist_known: false }],
+  },
+} as unknown as PublicProtocol;
+const video = {
+  ...data,
+  source: { ...data.source, kind: 'cv_auto' as const },
+  rows: [],
+  video_players: [
+    { player_id: 'a', side: 'home', goals: 2, assists: null },
+    { player_id: 'b', side: 'away', goals: 0, assists: 1 },
+  ],
+};
 
 describe('individual statistics', () => {
+  it('uses only the selected half of the same video player and preserves unknowns and explicit zeros', () => {
+    const resolve = (period: string, actions: TeamActionStats) =>
+      matchPlayers(roster, period, noAuthors, actions, null);
+    const [a, b, c] = resolve('all', video);
+    expect(a.values).toMatchObject({ goals: 2, assists: null });
+    expect(b.values).toMatchObject({ goals: 0, assists: 1 });
+    expect(c.values).toMatchObject({ goals: null, assists: null });
+    expect(playerMarks(noAuthors)).toEqual({});
+    expect(resolve('1', video)[0].values).toMatchObject({ goals: null, assists: null });
+    const first = {
+      ...video,
+      period: '1',
+      video_players: [{ player_id: 'a', side: 'home', goals: 1, assists: 0 }],
+    };
+    expect(resolve('1', first)[0].values).toMatchObject({ goals: 1, assists: 0 });
+    expect(resolve('2', first)[0].values).toMatchObject({ goals: null, assists: null });
+    expect(resolve('all', first)[0].values).toMatchObject({ goals: null, assists: null });
+  });
+  it('preserves official goals, assists and confirmed zeros when video totals disagree', () => {
+    const official = {
+      ...protocol,
+      protocol: {
+        completeness: { goals: 'complete', assists: 'complete', time: 'complete' },
+        events: [{ kind: 'goal', side: 'home', period: 1, player_id: 'd', assist_known: true, assist_id: 'a' }],
+      },
+    } as unknown as PublicProtocol;
+    const player = matchPlayers(roster, 'all', official, video, null)[0];
+    expect(player.values).toMatchObject({ goals: 0, assists: 1 });
+    expect(finishSource([player])).toBe('Голы и ассисты из протокола');
+    expect(players('all', video)[0].values.goals).toBe(1);
+  });
+  it('rejects recovered counts from a different side, invalid totals and non-video versions', () => {
+    const invalid = {
+      ...video,
+      video_players: [
+        { player_id: 'a', side: 'away', goals: 2, assists: 1 },
+        { player_id: 'b', side: 'away', goals: -1, assists: 1.5 },
+      ],
+    };
+    const manual = { ...video, source: { ...video.source, kind: 'manual' as const } };
+    for (const actions of [invalid, manual]) {
+      const rows = matchPlayers(roster, 'all', noAuthors, actions, null);
+      expect(finishSource(rows)).toBeNull();
+      for (const player of rows) expect(player.values).toMatchObject({ goals: null, assists: null });
+    }
+  });
+  it('labels recovered totals and marks preview ratings even if the score payload is complete', () => {
+    const complete = { complete: true, items: [{ player_id: 'a', rating: 7 }] } as MatchPoints;
+    const points = { ...complete, video_preview: true };
+    expect(isPreliminary(complete)).toBe(false);
+    render(
+      <PlayerTable
+        players={matchPlayers(roster, 'all', noAuthors, video, points)}
+        requested="summary"
+        ratings={null}
+        actions={video}
+        teamName={() => 'Команда'}
+        selectedId={null}
+        onSelect={() => {}}
+        onGroup={() => {}}
+        period="all"
+        showAll={false}
+        preliminary={isPreliminary(points)}
+        pinned={false}
+      />,
+    );
+    const row = screen.getByRole('row', { name: /Игрок №/ });
+    expect(
+      within(row)
+        .getAllByRole('cell')
+        .slice(0, 3)
+        .map((cell) => cell.textContent),
+    ).toEqual(['7,0', '2', '—']);
+    expect(screen.getByText(/Голы и ассисты по видео · Оценка предварительная/)).toBeInTheDocument();
+    expect(screen.queryByText(/из протокола/)).toBeNull();
+  });
   it('joins by UUID without an edition and counts actions without coordinates without inventing target outcomes', () => {
     const [a, b, c] = players();
     expect(a.values).toMatchObject({ goals: 1, assists: null, shots: 3, target: null, interceptions: 4 });

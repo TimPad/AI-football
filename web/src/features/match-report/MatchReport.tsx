@@ -21,7 +21,7 @@ import { PlayerPasses } from './PassStats';
 import { PlayerTable } from './PlayerTable';
 import { ActivityRadar, PlayerMap, RoleRadar } from './PlayerVisuals';
 import { playerShots, videoTiles } from './playerCard';
-import { matchPlayers, type PlayerStats, playerMarks } from './playerStats';
+import { isPreliminary, isVideoPreview, matchPlayers, type PlayerStats } from './playerStats';
 import { StatRow } from './StatBlocks';
 import type { StatLine } from './stats';
 import './report.css';
@@ -199,7 +199,10 @@ function Inspector({
       )}
       {matchRating && (
         <section className="inspector-rating" aria-label="Рейтинг матча по действиям">
-          <h3>{points?.complete ? 'Рейтинг матча' : 'Предварительный рейтинг матча'}</h3>
+          <h3>
+            {isPreliminary(points) ? 'Предварительный рейтинг матча' : 'Рейтинг матча'}
+            {isVideoPreview(points) && ' по видео'}
+          </h3>
           <div>
             <b className="rating-value num">{decimal(matchRating.rating)}</b>
           </div>
@@ -305,6 +308,15 @@ function Inspector({
               <b className="num">
                 {goals ?? '—'} · {assists ?? '—'}
               </b>
+              {(player.fromVideo.goals || player.fromVideo.assists) && (
+                <span className="muted small">
+                  {goals != null && !player.fromVideo.goals
+                    ? 'Ассисты по видео'
+                    : assists != null && !player.fromVideo.assists
+                      ? 'Голы по видео'
+                      : 'По видео'}
+                </span>
+              )}
             </div>
           )}
           {marks && marks.yellow + marks.red > 0 && (
@@ -360,23 +372,28 @@ const meaningful = (l: StatLine) => [l.home.value, l.away.value].some((v) => v !
 export const ratingTone = (v: number | null | undefined) =>
   v == null ? 'none' : v >= 7 ? 'high' : v >= 6 ? 'mid' : 'low';
 
-function Marks({ m }: { m?: PlayerStats['marks'] }) {
-  if (!m) return null;
+function Marks({ player }: { player: PlayerStats }) {
+  const {
+    marks,
+    values: { goals, assists },
+    fromVideo,
+  } = player;
+  if (!goals && !assists && !marks?.yellow && !marks?.red) return null;
   return (
     <span className="marks">
-      {m.goals > 0 && (
-        <span className="mark goal" title={`Голы: ${m.goals}`}>
+      {goals != null && goals > 0 && (
+        <span className="mark goal" title={`Голы${fromVideo.goals ? ' по видео' : ''}: ${goals}`}>
           <CircleDot aria-hidden="true" />
-          {m.goals > 1 && m.goals}
+          {goals > 1 && goals}
         </span>
       )}
-      {m.assists > 0 && (
-        <span className="mark" title={`Голевые передачи: ${m.assists}`}>
-          А{m.assists > 1 && m.assists}
+      {assists != null && assists > 0 && (
+        <span className="mark" title={`Голевые передачи${fromVideo.assists ? ' по видео' : ''}: ${assists}`}>
+          А{assists > 1 && assists}
         </span>
       )}
-      {m.yellow > 0 && <i className="ev-card yellow" title="Жёлтая карточка" />}
-      {m.red > 0 && <i className="ev-card red" title="Удаление" />}
+      {marks?.yellow > 0 && <i className="ev-card yellow" title="Жёлтая карточка" />}
+      {marks?.red > 0 && <i className="ev-card red" title="Удаление" />}
     </span>
   );
 }
@@ -414,7 +431,6 @@ export function MatchReport({
   const selectedRow = selection ? (roster.find((r) => r.playerId === selection.playerId) ?? null) : null;
   const period = model.context.periodKey || 'all';
   const protocol = ready(model.protocol);
-  const marks = playerMarks(protocol, period);
   // Рейтинг матча по действиям: значок у игрока, расшифровка — по нажатию.
   const points = model.points ? ready(model.points) : null;
   const pointsOf = pointsIndex(points);
@@ -448,8 +464,8 @@ export function MatchReport({
   const topPlayers = leaders.length > 0 && (
     <section className="report-block match-leaders">
       <h2>Лучшие игроки</h2>
-      {points?.items.length && !points.complete && !model.context.historicalRating ? (
-        <p className="muted small">Предварительные оценки матча</p>
+      {points?.items.length && isPreliminary(points) && !model.context.historicalRating ? (
+        <p className="muted small">Предварительные оценки матча{isVideoPreview(points) && ' по видео'}</p>
       ) : null}
       <ol className="leaders">
         {leaders.map((r) => (
@@ -494,7 +510,7 @@ export function MatchReport({
           onGroup={onGroup}
           period={period}
           showAll={showAll}
-          preliminary={!!points && !points.complete}
+          preliminary={isPreliminary(points)}
           pinned={model.context.historicalRating}
         />
       )}
@@ -548,9 +564,10 @@ export function MatchReport({
                   {side === 'home' ? match.home_name : match.away_name}
                 </h3>
                 <ul className="roster-list">
-                  {roster
-                    .filter((r) => r.side === side)
-                    .map((r) => {
+                  {players
+                    .filter((player) => player.row.side === side)
+                    .map((player) => {
+                      const r = player.row;
                       const item =
                         period !== 'all' ||
                         (r.rating?.display_rating != null && points?.model_version !== 'match-points-v2')
@@ -567,7 +584,7 @@ export function MatchReport({
                             >
                               {r.name}
                             </button>
-                            <Marks m={marks[r.playerId]} />
+                            <Marks player={player} />
                             {audience === 'cabinet' && (
                               <span className="sources">
                                 {r.sources.map((s) => (
@@ -619,7 +636,8 @@ export function MatchReport({
         {period === 'all' && points && (
           <div className="points-note">
             <p className="muted small">
-              <strong>Рейтинг матча</strong> — {method(points)}
+              <strong>{isVideoPreview(points) ? 'Предварительный рейтинг матча по видео' : 'Рейтинг матча'}</strong> —{' '}
+              {method(points)}
             </p>
             {missingNotes(points, (s) => (s === 'home' ? match.home_name : match.away_name)).map((note) => (
               <p key={note} className="muted small">

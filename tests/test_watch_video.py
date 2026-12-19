@@ -232,3 +232,100 @@ def test_manifest_restores_halves_only_on_request_and_before_marking_complete(tm
         assert halves['1']['heatmap_s'] == [[9], [0]]
         assert halves['2']['heatmap_s'] == [[0], [4]]
         assert 'track_id' not in json.dumps(result)
+
+
+def _video_rating():
+    from aifootball.ratings.match_points import load_policy
+
+    pid = str(uuid4())
+    player = dict(player_id=pid, side='away', display_name='Public')
+    ratings = dict(
+        model_version='match-points-v2',
+        ready=True,
+        ready_sides=['away'],
+        complete=False,
+        items=[dict(player, display_name='Internal', rating=7.0, goalkeeper=False, parts=[])],
+        missing=dict(
+            goals_total=1,
+            goals_without_author=0,
+            actions_without_player=0,
+            goalkeeper_unknown=[],
+            without_on_court=0,
+            partial_categories=[],
+            goals_by_side=dict(away=dict(total=1, without_author=0)),
+            unlabelled_sides=['home'],
+        ),
+        best_player_id=pid,
+        on_court_source='video',
+        policy=load_policy(),
+    )
+    original = dict(ratings, items=[], ready=False, ready_sides=[], best_player_id=None)
+    return dict(
+        auto=dict(rating=original, video_rating_preview=ratings),
+        original=original,
+        protocol=dict(lineup=[player.copy()]),
+        allowed={pid: player},
+        preview_sides=['away'],
+    )
+
+
+def test_preview_is_opt_in_and_only_uses_public_names():
+    from scripts.watch_video import _rating
+
+    args = _video_rating()
+    previous = deepcopy(args)
+    assert _rating(**dict(args, preview_sides=None))['items'] == []
+    result = _rating(**args)
+    assert result['video_preview'] and not result['complete']
+    assert [r['display_name'] for r in result['items']] == ['Public']
+    assert args == previous
+
+
+@pytest.mark.parametrize(
+    'bad', ['side', 'roster', 'cv', 'private', 'original', 'wrong_player', 'wrong_best', 'no_preview']
+)
+def test_preview_cannot_broaden_or_replace_a_public_cohort(bad):
+    from scripts.watch_video import _rating
+
+    args = _video_rating()
+    preview = args['auto']['video_rating_preview']
+    if bad == 'side':
+        args['preview_sides'] = ['home']
+    elif bad == 'roster':
+        args['protocol']['lineup'] = []
+    elif bad == 'cv':
+        args['allowed'].clear()
+    elif bad == 'private':
+        args['protocol']['lineup'][0]['display_name'] = 'Redacted'
+    elif bad == 'original':
+        args['original'] = preview
+    elif bad == 'wrong_player':
+        preview['items'][0]['player_id'] = str(uuid4())
+    elif bad == 'wrong_best':
+        preview['best_player_id'] = str(uuid4())
+    elif bad == 'no_preview':
+        args['auto'].pop('video_rating_preview')
+    with pytest.raises(ValueError):
+        _rating(**args)
+
+
+def test_reviewed_goals_count_each_shot_once_without_inventing_a_position():
+    from scripts.watch_video import _reviewed_finishes, totals
+
+    preview = _video_rating()['auto']['video_rating_preview']
+    pid = preview['items'][0]['player_id']
+    shot = dict(
+        kind='shot', side='away', start_ms=2000, player_id=pid, period=1, track_id=8, start_xy=[22, 5], on_target=False
+    )
+    hint = dict(
+        side='away', player_id=pid, assist_player_id=None, at_ms=2000, period=1, assist_ms=None, assist_track_id=None
+    )
+    new = dict(hint, period=2, at_ms=4000)
+    rows = _reviewed_finishes([shot], [hint, new], preview, dict(away=2))
+    assert totals(rows) == {'shot': 2, 'on_target': 2}
+    assert [r['start_xy'] for r in rows] == [[22, 5], None]
+    assert all(r['goal'] for r in rows) and not shot['on_target']
+    with pytest.raises(ValueError):
+        _reviewed_finishes([shot], [hint], preview, dict(away=2))
+    with pytest.raises(ValueError):
+        _reviewed_finishes([shot], [dict(hint, assist_player_id=str(uuid4()))], preview, dict(away=1))
