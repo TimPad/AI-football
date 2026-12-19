@@ -279,8 +279,9 @@ def ball_events(
     if share < EVENTS_MIN_BALL_SHARE:
         return None, f'Передачи не рассчитаны: мяч найден лишь в {share:.0%} кадров — модель мяча не подходит записи'
     events, candidates, interceptions = [], [], []
-    reconstruct = None
+    reconstruct = neighbors = None
     if possession_video is not None and tracks is not None and own and registration is not None and models:
+        from aifootball.perception.adjacent_frames import adjacent_track
         from aifootball.perception.ball_detect import yolo_predict
         from aifootball.perception.kick_in import CROP, kick_in_track
 
@@ -295,9 +296,9 @@ def ball_events(
                 return None
             return yolo_predict(weights, CROP, venue.conf_ball, 'cpu')
 
-        reconstruct = partial(
-            kick_in_track, possession_video, raw=raw, registration=registration, venue=venue, get_detector=detector
-        )
+        camera = dict(raw=raw, registration=registration, venue=venue, get_detector=detector)
+        reconstruct = partial(kick_in_track, possession_video, **camera)
+        neighbors = partial(adjacent_track, possession_video, **camera)
     replays = (meta.get('camera_registration') or {}).get('replays', [])
     for span in spans:
         part = in_period(state, [span])
@@ -332,6 +333,7 @@ def ball_events(
                 span_events,
                 [*stops, *replays],
                 reconstruct=reconstruct,
+                neighbors=neighbors,
             )
         if ownership_log is not None:
             audit = possession_audit(span, span_ball, owners, changes, span_events, [*stops, *replays])
@@ -626,7 +628,7 @@ def package_result(
     )
     if ownership_log:
         report['possession_review'] = {
-            'method': 'pressure-v4',
+            'method': 'pressure-v5',
             'periods': ownership_log,
             'caveat': 'Владение оценено по времени игры с известной командой мяча. Выигранные единоборства требуют видеопроверки.',
         }

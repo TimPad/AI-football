@@ -51,7 +51,7 @@ T = np.arange(24) * np.pi / 12
 NORMAL = np.array([np.cos(T), np.sin(T)], np.float32)
 
 
-def ring(pics, center, radius, *, fixed=True, with_polarity=False):
+def ring(pics, center, radius, *, fixed=True, with_polarity=False, paired_luma=None):
     # At a known court scale, test the physical radius only. The optional
     # comparison mode also allows disks 20% smaller or larger.
     radii = [1] if fixed else [0.8, 1, 1.2]
@@ -62,13 +62,12 @@ def ring(pics, center, radius, *, fixed=True, with_polarity=False):
     # produce strong edges but should not satisfy both sides of the circle.
     n, w, _ = pics.shape
     assert n * w < 32767
-    gray = pics.reshape(-1, w)
     r = radius.astype(np.float32)[:, None, None]
     c = center.astype(np.float32).copy()
     c[:, 1] += np.arange(n) * w
     step = np.clip(0.24 * r, 1.35, 2.4)
 
-    def sample(sign):
+    def sample(gray, sign):
         maps = [
             c[:, j, None, None] + r * grid[j, :, None] + (r * grid[2, :, None] + sign * step) * NORMAL[j]
             for j in range(2)
@@ -77,12 +76,23 @@ def ring(pics, center, radius, *, fixed=True, with_polarity=False):
             cv2.remap(gray, *(m.reshape(n, -1) for m in maps), cv2.INTER_LINEAR).reshape(n, -1, 24).astype(np.float32)
         )
 
-    grad = sample(-1) - sample(1)
-    signed = np.clip(grad / 24, -1, 1)
-    sign = np.where(signed.sum(axis=2, keepdims=True) >= 0, np.float32(1), np.float32(-1))
-    support = signed * sign
-    sectors = (support.reshape(n, -1, 8, 3).mean(axis=-1) > 0.25).sum(axis=-1)
-    q = support.mean(axis=2) - penalty
+    def scores(channel):
+        gray = channel.reshape(-1, w)
+        grad = sample(gray, -1) - sample(gray, 1)
+        signed = np.clip(grad / 24, -1, 1)
+        sign = np.where(signed.sum(axis=2, keepdims=True) >= 0, np.float32(1), np.float32(-1))
+        support = signed * sign
+        sectors = (support.reshape(n, -1, 8, 3).mean(axis=-1) > 0.25).sum(axis=-1)
+        q = support.mean(axis=2) - penalty
+        return q, sectors, sign
+
+    q, sectors, sign = scores(pics)
+    if paired_luma is not None:
+        # The two measurements must support the very same disk, including
+        # its centre. Never combine independent maxima on a shoe and a ball.
+        other, coverage, _ = scores(paired_luma)
+        sectors = np.minimum(sectors, coverage)
+        q = np.where((other >= 0.4) & (sectors >= 6), q, -np.inf)
     k = np.argmax(q, axis=1)
     j = np.arange(n)
     out = center + radius[:, None] * grid[:2, k].T

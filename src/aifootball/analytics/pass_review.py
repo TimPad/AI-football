@@ -7,8 +7,8 @@ import numpy as np
 import polars as pl
 
 from aifootball.analytics.events import DUEL_RADIUS_M, MIN_PASS_FLIGHT_S
-from aifootball.perception.ball import KEEP_RADIUS_M, MAX_PASS_FLIGHT_S, TAKE_RADIUS_M, TEAMS
-from aifootball.perception.ball_scale import R
+from aifootball.perception.ball import KEEP_RADIUS_M, MAX_BALL_SPEED_MS, MAX_PASS_FLIGHT_S, TAKE_RADIUS_M, TEAMS
+from aifootball.perception.ball_scale import R, edge_speeds
 from aifootball.perception.pressure import MAX_GAP, MIN_OBS, MIN_SPAN, _contacts, flight_evidence
 
 MIN_PASS_SPEED = 2.7
@@ -435,12 +435,128 @@ def _kick_in_proof(trial, a, b, width):
     return proof
 
 
-def _kick_ins(ball, players, owners, tracks, venue, events, excluded, candidates, reconstruct):
+def _departure(t, xy, a, following, feet):
+    """Bracket release by the last close observation and two measurements moving away."""
+    l = a[-1]
+    if len(following) < 2:
+        return None
+    j, k = following[:2]
+    if t[k] - t[l] > MAX_GAP or any(i not in feet for i in (l, j, k)):
+        return None
+    near, first, second = [dist(xy[i], feet[i]) for i in (l, j, k)]
+    if near > 2 * R or first - near < 2 * R or second <= first:
+        return None
+    for i in (j, k):
+        if dist(xy[i], xy[l]) < MIN_PASS_SPEED * (t[i] - t[l]):
+            return None
+    return dict(
+        last_close_s=float(t[l]), first_away_s=float(t[j]), distances_m=[round(d, 4) for d in (near, first, second)]
+    )
+
+
+def _adjacent_proof(trial, a, b, players, tracks, event, width):
+    local, visible, rims, extra, matrices = trial
+    frames = local['frame_id'].to_list()
+    t = local['ts'].to_numpy().copy()
+    xy = local.select('x_m', 'y_m').to_numpy().copy()
+    l, h = a[-1], b[0]
+    direct = ~local['interpolated'].to_numpy()
+    observed = [i for i in range(l + 1, h) if frames[i] in visible and direct[i]]
+    if _sustained(t, [l, *observed, h]):
+        return None
+    # Use actual boxes in the original frames: the smoothed state can be
+    # interpolated during a kick even when the feet were detected.
+    by_id = {f: i for i, f in enumerate(frames)}
+    feet, others = {}, {}
+    sender_boxes = tracks.filter(
+        (pl.col('track_id') == event['track_id']) & pl.col('frame_id').is_in([frames[j] for j in [l, *observed[:2]]])
+    )
+    for f, ts, x1, x2, y2 in sender_boxes.select('frame_id', 'ts', 'x1', 'x2', 'y2').iter_rows():
+        i = by_id[f]
+        point = matrices[i] @ [(x1 + x2) / 2, y2, 1.0]
+        if i in feet or abs(ts - t[i]) > 0.001 or not np.isfinite(point).all() or abs(point[2]) < 1e-9:
+            return None
+        feet[i] = point[:2] / point[2]
+    positions = players.filter(
+        pl.col('frame_id').is_between(frames[l], frames[h])
+        & ~pl.col('track_id').is_in([event['track_id'], event['recipient_track_id']])
+    )
+    for f, x, y in positions.select('frame_id', 'x_m', 'y_m').iter_rows():
+        if f in by_id:
+            others.setdefault(by_id[f], []).append((x, y))
+    departure = _departure(t, xy, a, observed, feet)
+    if not departure:
+        return None
+    signs = {i: rims[f] for i, f in enumerate(frames) if f in rims}
+
+    def ready(run):
+        if run[-1] != l or dist(xy[run[0]], xy[l]) >= MIN_PASS_SPEED * (t[l] - t[run[0]]):
+            return False
+        return min(abs(xy[l, 1]), abs(width - xy[l, 1])) > 2 * R or _set_ball(t, xy, run, width)
+
+    # Require the same disk polarity through control, travel and reception.
+    available = []
+    for sign in (-1, 1):
+        if sum(signs.get(i) == sign for i in observed) < 2:
+            continue
+        sender = _control_proof(t, a[::-1], set(a), set(), signs, sign, accept=ready)
+        receiver = _control_proof(t, b, set(b), set(), signs, sign)
+        if sender and receiver and receiver['start_s'] == t[h]:
+            available.append((sign, sender, receiver))
+    if len(available) != 1:
+        return None
+    sign, sender, receiver = available[0]
+    records = []
+    evidence = set(visible)
+    colors = dict(rims)
+    for i in range(l + 1, h):
+        f = frames[i]
+        hit = extra.get(f)
+        if hit is None or f in visible or hit['sign'] != sign:
+            continue
+        if not t[i] < hit['ts'] < t[i + 1] or any(
+            dist(hit['xy'], p) <= TAKE_RADIUS_M for j in (i, i + 1) for p in others.get(j, [])
+        ):
+            return None
+        # Replace just one unavailable slot. Only the true presentation time
+        # counts towards the gap check, with no change to the denominator.
+        t[i], xy[i], direct[i] = hit['ts'], hit['xy'], False
+        evidence.add(f)
+        colors[f] = sign
+        records.append(
+            dict(
+                frame_id=hit['frame_id'],
+                ts=float(t[i]),
+                replaces=f,
+                confidence=round(hit['confidence'], 6),
+                x_m=round(float(xy[i, 0]), 4),
+                y_m=round(float(xy[i, 1]), 4),
+            )
+        )
+    journey = xy[l : h + 1]
+    if (
+        len(records) < 2
+        or not _path(journey, t[h] - t[l])
+        or np.any(edge_speeds(t[l : h + 1], journey) > MAX_BALL_SPEED_MS)
+    ):
+        return None
+    proof = _flight(t, direct, frames, evidence, colors, l, h, sign)
+    if proof:
+        proof['adjacent'] = dict(
+            sender=sender, receiver=receiver, departure=departure, redetected=records, polarity=sign
+        )
+        return proof
+
+
+def _video_passes(ball, players, owners, tracks, venue, events, excluded, candidates, reconstruct, *, adjacent=False):
     ts = ball['ts'].to_numpy()
     y = ball['y_m'].to_numpy()
     for e, left, right in candidates:
         # Keep the original tracking and event gates in addition to the local recheck.
-        if min(y[left].min(), venue.width_m - y[left].max()) > TAKE_RADIUS_M:
+        if adjacent:
+            if not ball['interpolated'][left[-1] : right[0]].any():
+                continue
+        elif min(y[left].min(), venue.width_m - y[left].max()) > TAKE_RADIUS_M:
             continue
         if any(
             x['kind'] in ('shot', 'duel', 'pass', 'recovery')
@@ -457,7 +573,7 @@ def _kick_ins(ball, players, owners, tracks, venue, events, excluded, candidates
         trial = reconstruct(segment)
         if trial is None:
             continue
-        local, visible, _, confirmed = trial
+        local, visible, _, confirmed = trial[:4]
         if not confirmed:
             continue
         frames = local['frame_id'].to_list()
@@ -480,13 +596,19 @@ def _kick_ins(ball, players, owners, tracks, venue, events, excluded, candidates
             item = next(_candidates(local, players, tracks, events, excluded, contacts, [pair]), None)
             if item is None:
                 continue
-            proof = _kick_in_proof(trial, a, b, venue.width_m)
+            proof = (
+                _adjacent_proof(trial, a, b, players, tracks, item[0], venue.width_m)
+                if adjacent
+                else _kick_in_proof(trial, a, b, venue.width_m)
+            )
             if proof:
                 yield item[0], proof
                 break
 
 
-def review_passes(video, ball, players, owners, tracks, registration, venue, events, excluded, *, reconstruct=None):
+def review_passes(
+    video, ball, players, owners, tracks, registration, venue, events, excluded, *, reconstruct=None, neighbors=None
+):
     if (
         registration is None
         or venue.calib is not None
@@ -512,7 +634,16 @@ def review_passes(video, ball, players, owners, tracks, registration, venue, eve
         )
     if reconstruct is not None and candidates:
         occupied = events + [e for e, _ in accepted]
-        accepted.extend(_kick_ins(ball, players, owners, tracks, venue, occupied, excluded, candidates, reconstruct))
+        accepted.extend(
+            _video_passes(ball, players, owners, tracks, venue, occupied, excluded, candidates, reconstruct)
+        )
+    if neighbors is not None and candidates:
+        occupied = events + [e for e, _ in accepted]
+        accepted.extend(
+            _video_passes(
+                ball, players, owners, tracks, venue, occupied, excluded, candidates, neighbors, adjacent=True
+            )
+        )
     for e, proof in accepted:
         # Do not award the travel time to either player or to a passer-by.
         flight = pl.col('ts').is_between(e['start_s'], e['end_s'], closed='none')

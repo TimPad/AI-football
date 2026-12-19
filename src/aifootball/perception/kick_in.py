@@ -60,7 +60,7 @@ def _locate(boxes, scores, origin, center, radius, H, prediction, rim, threshold
         return xy[0], float(scores[near][0])
 
 
-def kick_in_track(video, sample, raw, registration, venue, get_detector):
+def projected_window(sample, raw, registration, venue):
     """A detector box may include several pixels of floor. Intersect its centre ray at z=R."""
     keys = ['frame_id', 'image_x', 'image_y']
     boxes = raw.filter(pl.col('cls') == 'ball').select(*keys, cy=(pl.col('y1') + pl.col('y2')) / 2)
@@ -94,14 +94,35 @@ def kick_in_track(video, sample, raw, registration, venue, get_detector):
             return None
     if not (ok & (ht > R) & (radius >= 3) & (radius <= 11)).all() or not np.isfinite(uv).all():
         return None
+    return pts, H, inverse, xy, uv, radius, direct
+
+
+def projected_track(sample, pts, inverse, xy, direct):
+    if not np.isfinite(xy).all() or np.any(edge_speeds(pts, xy) > MAX_BALL_SPEED_MS):
+        return None
+    floor = _project(inverse, xy)
+    return sample.with_columns(
+        x_m=pl.Series(xy[:, 0]),
+        y_m=pl.Series(xy[:, 1]),
+        image_x=pl.Series(floor[:, 0]),
+        image_y=pl.Series(floor[:, 1]),
+        interpolated=pl.Series(~direct),
+    )
+
+
+def kick_in_track(video, sample, raw, registration, venue, get_detector):
+    window = projected_window(sample, raw, registration, venue)
+    if window is None:
+        return None
+    pts, H, inverse, xy, uv, radius, direct = window
     # Use the physical radius only, even when a shoe or line would fit a different scale.
     fitted = uv.copy()
-    _, good, fresh, sign = _fit_rims(video, pts, fitted, radius, np.arange(len(rows)), local_motion=True, fixed=True)
+    _, good, fresh, sign = _fit_rims(video, pts, fitted, radius, np.arange(len(sample)), local_motion=True, fixed=True)
     measured = geometry(H, fitted)[0]
     good &= fresh & (np.linalg.norm(measured - xy, axis=1) <= 2 * R)
     gaps = np.flatnonzero(good & ~direct)
     detector = get_detector() if len(gaps) else None
-    ids = rows['frame_id'].to_list()
+    ids = sample['frame_id'].to_list()
     confirmed = {}
     if detector is not None:
         for j, origin, crop in _crops(video, pts[gaps], uv[gaps], H[gaps], venue):
@@ -111,16 +132,9 @@ def kick_in_track(video, sample, raw, registration, venue, get_detector):
             if match is not None:
                 xy[i], confirmed[ids[i]] = match
                 direct[i] = True
-    if not np.isfinite(xy).all() or np.any(edge_speeds(pts, xy) > MAX_BALL_SPEED_MS):
+    track = projected_track(sample, pts, inverse, xy, direct)
+    if track is None:
         return None
-    floor = _project(inverse, xy)
-    track = sample.with_columns(
-        x_m=pl.Series(xy[:, 0]),
-        y_m=pl.Series(xy[:, 1]),
-        image_x=pl.Series(floor[:, 0]),
-        image_y=pl.Series(floor[:, 1]),
-        interpolated=pl.Series(~direct),
-    )
     visible = {ids[i] for i in np.flatnonzero(fresh & direct)}
     signs = {ids[i]: int(sign[i]) for i in np.flatnonzero(good & direct)}
     return track, visible, signs, confirmed
