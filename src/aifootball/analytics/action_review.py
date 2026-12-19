@@ -321,11 +321,13 @@ def review_actions(
     venue=None,
     measure_contest=None,
     measure_restart=None,
+    measure_flight=None,
     pressure_changes=(),
 ):
     from aifootball.analytics.action_ledger import _point
     from aifootball.analytics.defense_loss import link_defense_losses
     from aifootball.analytics.failed_transfer import recover_contests, recover_crosses
+    from aifootball.analytics.keeper_flight import keeper_losses
     from aifootball.analytics.loss_review import review_losses
     from aifootball.analytics.pass_attribution import review_pass_attribution
     from aifootball.analytics.shot_review import review_shots
@@ -409,6 +411,7 @@ def review_actions(
         recover_restarts(result, obs, action, tracks, track_ids, length, width, measure_restart)
     review_pass_attribution(result, obs)
     review_losses(result, obs, action, track_ids, length, width)
+    keeper_losses(result, obs, attack, measure_flight)
     if defenses:
         link_defense_losses(result, obs, action, track_ids, defenses, pressure_changes, length, width)
     return sorted(result, key=lambda r: (r['start_ms'], r['kind']))

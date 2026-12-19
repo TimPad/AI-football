@@ -751,6 +751,7 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 'aerial_receipt',
                 'touchline_loss',
                 'defense_loss',
+                'keeper_flight',
             ),
             'recovery': ('restart', 'corner_exit', 'cross_claim', 'contest_turn', 'aerial_receipt', 'touchline_loss'),
             'pass': (
@@ -795,6 +796,19 @@ def _validate_ledger(rows, index, pitch, duration, limits):
             and all(row[k] is None or type(row[k]) is bool for k in ('success', 'on_target')),
             'Неверный исход действия',
         )
+        if proof == 'keeper_flight':
+            from aifootball.analytics.interceptions import CONTROL_WINDOW_S
+            from aifootball.perception.ball import MAX_PASS_FLIGHT_S
+
+            ensure(
+                not row['excluded']
+                and tid is not None
+                and row['start_xy'] is not None
+                and row['end_xy'] is not None
+                and opponent == end
+                and CONTROL_WINDOW_S * 1000 < end - start <= MAX_PASS_FLIGHT_S * 1000,
+                'Неверная связь потери с приёмом вратаря',
+            )
         if proof == 'defense_loss':
             from aifootball.analytics.interceptions import CONTROL_WINDOW_S
 

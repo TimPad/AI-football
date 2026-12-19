@@ -282,7 +282,7 @@ def ball_events(
     if share < EVENTS_MIN_BALL_SHARE:
         return None, f'Передачи не рассчитаны: мяч найден лишь в {share:.0%} кадров — модель мяча не подходит записи'
     events, candidates, interceptions, ledger = [], [], [], []
-    reconstruct = neighbors = measure_contest = measure_restart = None
+    reconstruct = neighbors = measure_contest = measure_restart = measure_flight = None
     if possession_video is not None and tracks is not None and own and registration is not None and models:
         from aifootball.perception.adjacent_frames import adjacent_track
         from aifootball.perception.ball_detect import yolo_predict
@@ -304,9 +304,11 @@ def ball_events(
         reconstruct = partial(kick_in_track, possession_video, **camera)
         neighbors = partial(adjacent_track, possession_video, **camera)
         if (venue.frame_width, venue.frame_height) == (1920, 1080) and venue.H is not None and venue.calib is None:
+            from aifootball.perception.lofted_ball import measure_flight as find_flight
             from aifootball.perception.restart_ball import measure_restart as find_restart
 
             measure_contest = partial(remeasure, possession_video, registration, venue, detector)
+            measure_flight = partial(find_flight, possession_video, registration, venue, raw)
             measure_restart = partial(find_restart, possession_video, registration, venue, detector)
     replays = (meta.get('camera_registration') or {}).get('replays', [])
     evidence = specialist_evidence(artifacts, possession_video, spans) if possession_video is not None else None
@@ -406,6 +408,7 @@ def ball_events(
                     venue=venue,
                     measure_contest=measure_contest,
                     measure_restart=measure_restart,
+                    measure_flight=measure_flight,
                     pressure_changes=changes,
                 )
             ledger.extend(rows)
