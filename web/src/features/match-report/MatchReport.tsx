@@ -537,7 +537,8 @@ export function MatchReport({
                   {roster
                     .filter((r) => r.side === side)
                     .map((r) => {
-                      const item = r.rating ? undefined : pointsOf[r.playerId];
+                      const item =
+                        r.rating && points?.model_version !== 'match-points-v2' ? undefined : pointsOf[r.playerId];
                       const best = !!item && points?.best_player_id === r.playerId;
                       return (
                         <Fragment key={r.playerId}>
@@ -559,7 +560,7 @@ export function MatchReport({
                                 ))}
                               </span>
                             )}
-                            {r.rating && (
+                            {r.rating && !item && (
                               <button
                                 className={`rating-chip num tone-${ratingTone(r.rating.display_rating)}`}
                                 onClick={() => onSelect({ playerId: r.playerId, origin: 'rating' })}

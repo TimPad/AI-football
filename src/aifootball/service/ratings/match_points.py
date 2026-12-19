@@ -15,9 +15,11 @@ from aifootball.service.matches.models import Match
 from aifootball.service.matches.operations import get_match_view
 from aifootball.service.public_visibility import require_public_match
 from aifootball.service.ratings.models import ActionVersion, ParticipationVersion, RatingMatchPublication, is_auto
+from aifootball.service.ratings.points_context import PASS_INTERCEPTION_MS, contextual_rating, selected_passes
 from aifootball.service.ratings.team_stats import (
     TAGGED_CATEGORIES,
     _analysis_run,
+    _coverage,
     _cv_shots,
     _people,
     _tagged_records,
@@ -29,8 +31,6 @@ from aifootball.service.ratings.team_stats import (
 
 ACTION_KINDS = ('shot', 'duel', 'recovery', 'shot_block', 'save')
 CATEGORIES = (*TAGGED_CATEGORIES, 'passes')
-# Отметка «Перехват» в разметке не дальше этого от неточной передачи — тот же перехват.
-PASS_INTERCEPTION_MS = 2000
 
 
 def _pass_interceptions(actions, passes, clock):
@@ -51,10 +51,13 @@ def _pass_interceptions(actions, passes, clock):
         )
         if same is not None:
             same['player_id'] = same['player_id'] or str(p['opponent_id'])
+            if same['player_id'] == str(p['opponent_id']):
+                same['intercepted_pass'] = p.get('id')
             continue
         actions.append(
             {
                 'kind': 'recovery',
+                'intercepted_pass': p.get('id'),
                 'side': side,
                 'player_id': str(p['opponent_id']),
                 'on_target': None,
@@ -120,7 +123,7 @@ def _goalkeepers(db, lineup, part):
     return result
 
 
-def public_match_points(db, match_id):
+def public_match_points(db, match_id, model_version='match-points-v2'):
     require_public_match(db, match_id)
     match = db.get(Match, match_id)
     from aifootball.service.protocol.models import ProtocolVersion
@@ -135,16 +138,16 @@ def public_match_points(db, match_id):
         if exc.status != 404:
             raise
         stats = {}
-    return _points_for_match(db, match, protocol.snapshot, run, stats)
+    return _points_for_match(db, match, protocol.snapshot, run, stats, model_version)
 
 
-def preview_match_points(db, match, run):
+def preview_match_points(db, match, run, model_version='match-points-v2'):
     stats = run_action_stats(db, match.id, run, published_action_version(db, match.id))
     snapshot = get_match_view(db, match.id)
-    return _points_for_match(db, match, snapshot, run, stats)
+    return _points_for_match(db, match, snapshot, run, stats, model_version)
 
 
-def _points_for_match(db, match, snapshot, run, stats):
+def _points_for_match(db, match, snapshot, run, stats, model_version):
     lineup = [
         {'player_id': str(p['player_id']), 'side': p['side'], 'display_name': p.get('display_name')}
         for p in snapshot['lineup']
@@ -193,6 +196,7 @@ def _points_for_match(db, match, snapshot, run, stats):
         )
     actions = [
         {
+            'id': r['id'],
             'kind': r['kind'],
             'side': r.get('side'),
             'player_id': r.get('player_id'),
@@ -216,7 +220,10 @@ def _points_for_match(db, match, snapshot, run, stats):
             }
             for shot in _cv_shots(run, 'all', _people(db, run))
         )
-    _pass_interceptions(actions, stats.get('passes') or [], clock)
+    records = stats.get('passes') or []
+    if model_version == 'match-points-v2':
+        records, pass_clock = selected_passes(db, match.id, stats, run, version)
+    _pass_interceptions(actions, records, clock)
     presence = {}
     for person in (part.document.get('players') or []) if part else []:
         if person.get('presence') is not None:
@@ -225,7 +232,7 @@ def _points_for_match(db, match, snapshot, run, stats):
     coverage = stats.get('coverage') or {}
     partial = [c for c in CATEGORIES if coverage.get(c, 'unknown') != 'complete']
     policy = load_policy()
-    result = match_points(
+    inputs = dict(
         lineup=lineup,
         goals=goals,
         cards=cards,
@@ -236,9 +243,24 @@ def _points_for_match(db, match, snapshot, run, stats):
         partial=partial,
         policy=policy,
     )
+    if model_version == 'match-points-v2':
+        pitch = (version.provenance or {}).get('pitch') if version else None
+        if not version or _coverage(version.document, 'turnovers') != 'complete':
+            partial.append('turnovers')
+        result = contextual_rating(
+            inputs,
+            records=records,
+            canonical=canonical,
+            pitch=pitch or stats.get('pitch'),
+            run=run if version is None or run and version.source_analysis_run_id == run.id else None,
+            pass_clock=pass_clock,
+            action_clock=action_clock,
+        )
+    else:
+        result = match_points(**inputs)
+        result['policy'] = {k: policy[k] for k in ('base', 'min', 'max', 'pass_cap', 'goal_authors_min', 'points')}
     if not result['ready']:
         result['items'], result['best_player_id'] = [], None  # ни одна команда не готова
     # Время на площадке из автоматической версии — это фрагменты видео: на трансляции — время в кадре.
     result['on_court_source'] = None if not presence else 'video' if is_auto(part) else 'manual'
-    result['policy'] = {k: policy[k] for k in ('base', 'min', 'max', 'pass_cap', 'goal_authors_min', 'points')}
     return result

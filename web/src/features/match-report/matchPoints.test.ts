@@ -53,6 +53,32 @@ describe('match rating texts', () => {
     };
     expect(breakdown(item)).toEqual(['Гол ×1 +1,0', 'Передачи ×50 +0,4']);
   });
+  it('shows completed passes, zone adjustments and missing context for v2', () => {
+    const result = view({
+      model_version: 'match-points-v2',
+      policy: { ...policy, points: { ...policy.points, loss_own: -0.12 } },
+      missing: { ...missing, context: { chance_link: 2 } },
+    });
+    expect(
+      breakdown({
+        player_id: 'p',
+        side: 'home',
+        display_name: 'Игрок',
+        goalkeeper: false,
+        rating: 5.9,
+        completed_passes: 2,
+        parts: [
+          { key: 'pass', count: 3, points: 0.01 },
+          { key: 'loss_own', count: 1, points: -0.12 },
+        ],
+      }),
+    ).toEqual(['Точные передачи 2/3 +0,01', 'Потеря в своей трети ×1 −0,12']);
+    expect(method(result)).toContain('квадрат доли точных передач');
+    expect(method(result)).toContain('потеря в своей трети −0,12');
+    expect(missingNotes(result, team)).toContain(
+      'Часть поправок не учтена — не подтверждена связь передачи с ударом (2).',
+    );
+  });
   it('explains the method from the policy', () => {
     expect(method(view())).toBe(
       '6,0 + очки за действия: гол +1,0, ассист +0,6, передача +0,01 (не больше +0,4), пропущенный гол −0,4; итог от 3,0 до 10,0.',

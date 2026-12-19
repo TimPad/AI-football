@@ -1,4 +1,4 @@
-"""Offline comparison on one reviewed event ledger. The published v1 scorer stays unchanged."""
+"""Contextual match rating and comparison with v1 on a shared event ledger."""
 
 import json
 from collections import Counter, defaultdict
@@ -17,28 +17,31 @@ def _progress(event):
     x, direction = event.get('x_m'), event.get('direction')
     if x is None or direction is None:
         return None
-    if not 0 <= x <= LENGTH or direction not in ('right', 'left'):
-        raise ValueError('Expected pitch x in [0,40] and attack direction right/left')
-    return x if direction == 'right' else LENGTH - x
+    length = event.get('length_m', LENGTH)
+    if not 0 <= x <= length or direction not in ('right', 'left'):
+        raise ValueError('Expected x inside the pitch and attack direction right/left')
+    return x if direction == 'right' else length - x
 
 
 def third(event):
     x = _progress(event)
     if x is None:
         return None
-    if x < LENGTH / 3:
+    length = event.get('length_m', LENGTH)
+    if x < length / 3:
         return 'own'
-    return 'attack' if x > LENGTH * 2 / 3 else 'middle'
+    return 'attack' if x > length * 2 / 3 else 'middle'
 
 
 def chance_quality(shot, policy):
     x, y = _progress(shot), shot.get('y_m')
     if x is None or y is None:
         return None
-    if not 0 <= y <= WIDTH:
-        raise ValueError('Expected pitch y in [0,20]')
-    offset = abs(y - WIDTH / 2)
-    distance = hypot(LENGTH - x, offset)
+    width = shot.get('width_m', WIDTH)
+    if not 0 <= y <= width:
+        raise ValueError('Expected y inside the pitch')
+    offset = abs(y - width / 2)
+    distance = hypot(shot.get('length_m', LENGTH) - x, offset)
     for quality in ('close', 'medium'):
         band = policy['chance'][quality]
         if distance <= band['distance_m'] and offset <= band['offset_m']:
@@ -61,8 +64,8 @@ def compare_match_points(*, match, attempts, losses, policy=None):
 
     match is the input of match_points. Each attempt has id, player_id, t (ms), success
     and optionally shot_id (a directly created non-goal shot). A confirmed loss has id,
-    player_id, t, optional pass_id and optional shot_id for a direct counter. All times
-    must share a clock. Use x_m, direction on losses and defensive actions, also y_m on
+    player_id, t, optional pass_id and optional shot_id for a direct counter. Linked actions must
+    share a clock (at for shots if participation uses a different clock). Use x_m, direction on losses and defensive actions, also y_m on
     shots. The caller establishes the same possession chain, timestamps only bound it.
     """
     cfg = policy or load_policy_v2()
@@ -101,7 +104,9 @@ def compare_match_points(*, match, attempts, losses, policy=None):
             or (shooter is not None and sides.get(shooter) != shot['side'])
         ):
             raise ValueError('Wrong side or shooter')
-        if shot.get('t') is None or event.get('t') is None or not 0 < shot['t'] - event['t'] <= cfg['shot_window_ms']:
+        # The participation clock (t) can differ from the event clock (at).
+        end = shot.get('at', shot.get('t'))
+        if end is None or event.get('t') is None or not 0 < end - event['t'] <= cfg['shot_window_ms']:
             raise ValueError('Shot outside the time window')
         return shot
 
@@ -193,3 +198,35 @@ def compare_match_points(*, match, attempts, losses, policy=None):
         'missing_context': dict(+missing),
         'items': items,
     }
+
+
+def match_points_v2(*, match, attempts, losses, policy=None):
+    """Render the same breakdown contract as v1 and select the best uncapped v2 score."""
+    cfg = policy or load_policy_v2()
+    comparison = compare_match_points(match=match, attempts=attempts, losses=losses, policy=cfg)
+    result = comparison['baseline']
+    values = {
+        **{'loss_' + k: v for k, v in cfg['loss'].items()},
+        **{'chance_' + k: v['points'] for k, v in cfg['chance'].items()},
+        **{'defence_' + k: v for k, v in cfg['defence_adjustment'].items()},
+    }
+    items = comparison['items']
+    best = max(items, key=lambda a: a['score'], default=None)
+    for row, item in zip(result['items'], items, strict=True):
+        row['rating'] = item['rating']
+        counts = item['counts']
+        for part in row['parts']:
+            if part['key'] == 'pass':
+                part['points'] = _round(part['points'] + item['delta']['accuracy'], '0.01')
+                row['completed_passes'] = counts['completed']
+        for key, price in values.items():
+            n = counts.get(key, 0)
+            if n and price:
+                row['parts'].append({'key': key, 'count': n, 'points': _round(n * price, '0.01')})
+    result['model_version'] = cfg['model_version']
+    result['best_player_id'] = best['player_id'] if best else None
+    result['missing']['context'] = comparison['missing_context']
+    result['complete'] = result['complete'] and not comparison['missing_context']
+    result['policy'] = {k: match['policy'][k] for k in ('base', 'min', 'max', 'pass_cap', 'goal_authors_min')}
+    result['policy']['points'] = {**match['policy']['points'], **values}
+    return result

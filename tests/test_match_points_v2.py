@@ -153,3 +153,30 @@ def test_no_fictitious_rating_for_a_player_without_v1_participation():
     result = compare_match_points(**args)
     assert result['missing_context'] == {'unrated_losses': 1}
     assert [r['player_id'] for r in result['items']] == ['p']
+
+
+def test_v2_breakdown_and_best_player_are_based_on_adjusted_unrounded_scores():
+    from aifootball.ratings.match_points_v2 import match_points_v2
+
+    args = data(20, 10)
+    args['losses'] = [lost()]
+    args['match']['actions'] = [dict(kind='recovery', player_id='mate', side='home', t=11, direction='right', x_m=8)]
+    assert match_points(**args['match'])['best_player_id'] == 'p'
+    result = match_points_v2(**args)
+    assert result['best_player_id'] == 'mate'
+    p, mate = result['items']
+    assert p['completed_passes'] == 10
+    assert {x['key']: x['points'] for x in p['parts']} == {'loss_own': -0.12, 'pass': 0.05}
+    assert p['rating'] == 5.9
+    assert mate['rating'] == 6.2 and mate['parts'][-1] == dict(key='defence_own', count=1, points=0.05)
+
+
+def test_service_link_keeps_event_clock_and_nonstandard_pitch_geometry():
+    from aifootball.ratings.match_points_v2 import match_points_v2
+
+    args = data()
+    args['match']['actions'] = [{**shot(t=None, x=25, y=8), 'at': 6000, 'length_m': 30, 'width_m': 16}]
+    args['attempts'][0]['shot_id'] = 's'
+    result = match_points_v2(**args)
+    assert result['items'][0]['parts'][-1] == dict(key='chance_close', count=1, points=0.15)
+    assert third(dict(x_m=21, direction='right', length_m=30)) == 'attack'

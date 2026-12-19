@@ -1,6 +1,7 @@
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from aifootball.service.auth.security import require_analytics_admin, require_analytics_reader
@@ -91,10 +92,6 @@ def save_action_version(
     with db.begin():
         return save_actions(db, mid, actor.id, data)
 
-
-from typing import Literal  # noqa: E402
-
-from fastapi import Query  # noqa: E402
 
 from aifootball.service.ratings.calculation import calculate_snapshot, publish_snapshot, publish_sources  # noqa: E402
 from aifootball.service.ratings.queries import (  # noqa: E402
@@ -247,12 +244,20 @@ def match_action_stats(
 
 
 @router.get(
-    '/matches/{mid}/match-rating', response_model=MatchPointsView, dependencies=[Depends(require_analytics_reader)]
+    '/matches/{mid}/match-rating',
+    response_model=MatchPointsView,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(require_analytics_reader)],
 )
-def preview_match_points_view(mid: UUID, run_id: UUID, db: Session = Depends(get_session)):
+def preview_match_points_view(
+    mid: UUID,
+    run_id: UUID,
+    model_version: Literal['match-points-v1', 'match-points-v2'] = 'match-points-v2',
+    db: Session = Depends(get_session),
+):
     from aifootball.service.analysis.routes import scoped_run
 
-    return preview_match_points(db, get_entity(db, Match, mid), scoped_run(db, mid, run_id))
+    return preview_match_points(db, get_entity(db, Match, mid), scoped_run(db, mid, run_id), model_version)
 
 
 @router.get('/public/matches/{mid}/action-stats', response_model=TeamActionStats)
@@ -262,6 +267,10 @@ def public_match_action_stats(
     return public_action_stats(db, mid, period)
 
 
-@router.get('/public/matches/{mid}/match-rating', response_model=MatchPointsView)
-def public_match_points_view(mid: UUID, db: Session = Depends(get_session)):
-    return public_match_points(db, mid)
+@router.get('/public/matches/{mid}/match-rating', response_model=MatchPointsView, response_model_exclude_unset=True)
+def public_match_points_view(
+    mid: UUID,
+    model_version: Literal['match-points-v1', 'match-points-v2'] = 'match-points-v2',
+    db: Session = Depends(get_session),
+):
+    return public_match_points(db, mid, model_version)

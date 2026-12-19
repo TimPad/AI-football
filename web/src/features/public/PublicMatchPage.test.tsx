@@ -402,6 +402,43 @@ describe('public match page', () => {
     expect(screen.getByText(/Не указан вратарь: Север\./)).toBeInTheDocument();
     expect(paths).toContain(`/api/v1/public/matches/${A}/match-rating`);
   });
+  it('prefers the v2 match score in the lineup when a separate role score exists', async () => {
+    const points = {
+      model_version: 'match-points-v2',
+      ready: true,
+      ready_sides: ['home', 'away'],
+      complete: true,
+      best_player_id: P1,
+      items: [
+        {
+          player_id: P1,
+          side: 'home',
+          display_name: 'Игрок 01',
+          goalkeeper: false,
+          rating: 6.1,
+          completed_passes: 10,
+          parts: [{ key: 'pass', count: 10, points: 0.1 }],
+        },
+      ],
+      missing: {
+        goals_total: 0,
+        goals_without_author: 0,
+        actions_without_player: 0,
+        goalkeeper_unknown: [],
+        without_on_court: 0,
+        partial_categories: [],
+      },
+      on_court_source: 'manual',
+      policy: { base: 6, min: 3, max: 10, pass_cap: 0.4, goal_authors_min: 0.8, points: { pass: 0.01 } },
+    };
+    const paths = stub((path) => (path.includes('/match-rating') ? { status: 200, body: points } : standard(path)));
+    show(`/watch/matches/${A}?tab=players`);
+    const best = await screen.findByRole('button', { name: 'Рейтинг матча Игрок 01: 6,1, лучший игрок матча' });
+    expect(paths).toContain(`/api/v1/public/matches/${A}/ratings`);
+    expect(screen.queryByRole('button', { name: 'Оценка Игрок 01' })).not.toBeInTheDocument();
+    await userEvent.setup().click(best);
+    expect(screen.getByText('База 6,0 · Точные передачи 10/10 +0,1 → 6,1')).toBeInTheDocument();
+  });
   it('rejects a malformed id without requests', () => {
     const paths = stub(standard);
     show('/watch/matches/not-a-uuid');

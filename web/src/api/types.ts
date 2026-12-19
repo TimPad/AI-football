@@ -5668,9 +5668,18 @@ export interface components {
             rating: number;
             /** Parts */
             parts: components["schemas"]["MatchPointsPart"][];
+            /** Completed Passes */
+            completed_passes?: number | null;
         };
         /** MatchPointsMissing */
         MatchPointsMissing: {
+            /**
+             * Context
+             * @default {}
+             */
+            context?: {
+                [key: string]: number;
+            };
             /** Goals Total */
             goals_total: number;
             /** Goals Without Author */
@@ -15407,6 +15416,7 @@ export interface operations {
         parameters: {
             query: {
                 run_id: string;
+                model_version?: "match-points-v1" | "match-points-v2";
             };
             header?: never;
             path: {
@@ -15471,7 +15481,9 @@ export interface operations {
     };
     public_match_points_view_api_v1_public_matches__mid__match_rating_get: {
         parameters: {
-            query?: never;
+            query?: {
+                model_version?: "match-points-v1" | "match-points-v2";
+            };
             header?: never;
             path: {
                 mid: string;

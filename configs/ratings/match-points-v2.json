@@ -1,7 +1,7 @@
 {
   "model_version": "match-points-v2",
   "base_model": "match-points-v1",
-  "label": "Контекст действий в матче, эксперимент",
+  "label": "Рейтинг матча с учётом контекста действий",
   "accuracy_power": 2,
   "loss": {"own": -0.12, "middle": -0.06, "attack": -0.03, "shot": -0.18},
   "defence_adjustment": {"own": 0.05, "middle": 0.0, "attack": -0.03},

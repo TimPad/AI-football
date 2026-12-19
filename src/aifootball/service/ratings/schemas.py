@@ -483,6 +483,7 @@ class MatchPointsItem(BaseModel):
     goalkeeper: bool
     rating: float
     parts: list[MatchPointsPart]
+    completed_passes: int | None = None
 
 
 class MatchPointsSideGoals(BaseModel):
@@ -491,6 +492,7 @@ class MatchPointsSideGoals(BaseModel):
 
 
 class MatchPointsMissing(BaseModel):
+    context: dict[str, int] = {}
     goals_total: int
     goals_without_author: int
     actions_without_player: int
