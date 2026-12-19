@@ -8,6 +8,7 @@ import { publicBack } from '../navigation/publicContext';
 import { isUuid } from '../navigation/query';
 import { useQueryPatch } from '../navigation/useQueryPatch';
 import { PlayerRatingHistory } from '../ratings/PlayerRatingHistory';
+import { PlayerAppearance } from './PlayerAppearance';
 import './profiles.css';
 
 type Profile = components['schemas']['PublicPlayerProfile'];
@@ -102,14 +103,29 @@ function PlayerContent({ id }: { id: string }) {
       <Link className="breadcrumb" to={back.href} state={back.state}>
         {back.label}
       </Link>
-      <h1>{state.data?.display_name ?? ratingName ?? 'Игрок'}</h1>
-      {state.data && (state.data.shirt_number || state.data.team_name) && (
-        <p className="muted player-subtitle">
-          {[state.data.shirt_number ? `№ ${state.data.shirt_number}` : null, state.data.team_name]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-      )}
+      <header className="public-player-header">
+        {state.data?.shirt_number && (
+          <span aria-hidden="true" className="profile-number">
+            {state.data.shirt_number}
+          </span>
+        )}
+        <div>
+          <h1>{state.data?.display_name ?? ratingName ?? 'Игрок'}</h1>
+          {state.data && (state.data.shirt_number || state.data.team_name) && (
+            <p className="muted player-subtitle">
+              {[state.data.shirt_number ? `№ ${state.data.shirt_number}` : null, state.data.team_name]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+        </div>
+        {state.data && (
+          <div className="profile-appearances-count">
+            <b>{state.data.appearances.total}</b> {plural(state.data.appearances.total, ['матч', 'матча', 'матчей'])} в
+            составе
+          </div>
+        )}
+      </header>
       {!state.data ? (
         state.error instanceof ApiError && state.error.status === 404 ? (
           <section className="surface">
@@ -120,69 +136,79 @@ function PlayerContent({ id }: { id: string }) {
         )
       ) : (
         <>
-          <section className="surface">
-            <h2>Команды и турниры</h2>
-            <ul className="public-profile-roster">
-              {state.data.teams.items.map((t) => (
-                <li key={`${t.tournament_id}:${t.team_id}`}>
-                  <Link state={back.state} to={`/watch/tournaments/${t.tournament_id}/teams/${t.team_id}`}>
-                    {t.team_name}
-                  </Link>
-                  <Link className="muted" state={back.state} to={`/watch/tournaments/${t.tournament_id}`}>
-                    {t.tournament_name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            {state.data.teams.total > 100 && (
-              <div className="pager">
-                <button
-                  disabled={!teamsOffset}
-                  onClick={() => update({ teams_offset: teamsOffset > 100 ? String(teamsOffset - 100) : null })}
-                >
-                  Предыдущие команды
-                </button>
-                <button
-                  disabled={teamsOffset + 100 >= state.data.teams.total}
-                  onClick={() => update({ teams_offset: String(teamsOffset + 100) })}
-                >
-                  Следующие команды
-                </button>
-              </div>
-            )}
-          </section>
-          <section className="surface">
-            <h2>Матчи</h2>
-            <ul className="public-profile-appearances">
-              {state.data.appearances.items.map((a) => (
-                <AppearanceRow
-                  key={a.match_id}
-                  a={a}
-                  state={back.state}
-                  href={`/watch/matches/${a.match_id}?tab=players&player_id=${id}&origin=protocol`}
-                />
-              ))}
-            </ul>
-            {state.data.appearances.total > 50 && (
-              <div className="pager">
-                <button
-                  disabled={!offset}
-                  onClick={() => update({ appearances_offset: offset > 50 ? String(offset - 50) : null })}
-                >
-                  Предыдущие матчи
-                </button>
-                <span>
-                  {offset + 1}–{Math.min(offset + 50, state.data.appearances.total)} из {state.data.appearances.total}
-                </span>
-                <button
-                  disabled={offset + 50 >= state.data.appearances.total}
-                  onClick={() => update({ appearances_offset: String(offset + 50) })}
-                >
-                  Следующие матчи
-                </button>
-              </div>
-            )}
-          </section>
+          <PlayerAppearance
+            playerId={id}
+            matches={state.data.appearances.items}
+            selectedId={params.get('match_id')}
+            selectedPeriod={/^[1-9][0-9]?$/.test(params.get('period') ?? '') ? params.get('period')! : 'all'}
+            reviewed={params.get('source') === 'reviewed'}
+            onPatch={(patch) => update(patch, { replace: true })}
+          />
+          <div className="player-profile-details">
+            <section className="surface">
+              <h2>Матчи</h2>
+              <ul className="public-profile-appearances">
+                {state.data.appearances.items.map((a) => (
+                  <AppearanceRow
+                    key={a.match_id}
+                    a={a}
+                    state={back.state}
+                    href={`/watch/matches/${a.match_id}?tab=players&player_id=${id}&origin=protocol`}
+                  />
+                ))}
+              </ul>
+              {state.data.appearances.total > 50 && (
+                <div className="pager">
+                  <button
+                    disabled={!offset}
+                    onClick={() => update({ appearances_offset: offset > 50 ? String(offset - 50) : null })}
+                  >
+                    Предыдущие матчи
+                  </button>
+                  <span>
+                    {offset + 1}–{Math.min(offset + 50, state.data.appearances.total)} из {state.data.appearances.total}
+                  </span>
+                  <button
+                    disabled={offset + 50 >= state.data.appearances.total}
+                    onClick={() => update({ appearances_offset: String(offset + 50) })}
+                  >
+                    Следующие матчи
+                  </button>
+                </div>
+              )}
+            </section>
+            <section className="surface">
+              <h2>Команды и турниры</h2>
+              <ul className="public-profile-roster">
+                {state.data.teams.items.map((t) => (
+                  <li key={`${t.tournament_id}:${t.team_id}`}>
+                    <Link state={back.state} to={`/watch/tournaments/${t.tournament_id}/teams/${t.team_id}`}>
+                      {t.team_name}
+                    </Link>
+                    <Link className="muted" state={back.state} to={`/watch/tournaments/${t.tournament_id}`}>
+                      {t.tournament_name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {state.data.teams.total > 100 && (
+                <div className="pager">
+                  <button
+                    disabled={!teamsOffset}
+                    onClick={() => update({ teams_offset: teamsOffset > 100 ? String(teamsOffset - 100) : null })}
+                  >
+                    Предыдущие команды
+                  </button>
+                  <button
+                    disabled={teamsOffset + 100 >= state.data.teams.total}
+                    onClick={() => update({ teams_offset: String(teamsOffset + 100) })}
+                  >
+                    Следующие команды
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
         </>
       )}
       <PlayerRatingHistory
@@ -199,7 +225,9 @@ function PlayerContent({ id }: { id: string }) {
               {
                 tournament_id: t || null,
                 snapshot_id: s || null,
-                ...(t !== tid ? { appearances_offset: null, teams_offset: null } : {}),
+                ...(t !== tid
+                  ? { appearances_offset: null, teams_offset: null, ...(tid ? { match_id: null, period: null } : {}) }
+                  : {}),
               },
               { replace: true },
             );

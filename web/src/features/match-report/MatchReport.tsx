@@ -5,23 +5,23 @@ import type { MatchRatingsView, PublicMatch, PublicProtocol } from '../../api/do
 import { sections } from '../../api/domain';
 import { PlayerInspector } from '../../components/match/PlayerInspector';
 import { SourceStatus } from '../../components/match/SourceStatus';
-import { sharedHeatmapMax } from '../../components/pitch/heatmap';
-import { PitchMap } from '../../components/pitch/PitchMap';
 import { ShotMap } from '../../components/pitch/ShotMap';
 import { publicForward } from '../navigation/publicContext';
 import { num, reason, roles } from '../ratings/types';
 import { canAttachCurrentCv, mergeRoster, type RosterRow } from './adapters';
 import { boardGoals } from './board';
-import { formatFact, STAT_GROUPS, type StatGroup } from './facts';
+import { formatFact, type StatGroup } from './facts';
 import { matchFlow } from './flow';
 import { MatchFlow } from './MatchFlow';
-import { MatchStats, playerName, topLines } from './MatchStats';
+import { MatchStats, PeriodChips, periodOptions, playerName, topLines } from './MatchStats';
 import { MatchTimeline } from './MatchTimeline';
 import { breakdown, decimal, method, missingNotes, pointsIndex, ratingReadiness } from './matchPoints';
 import type { PlayerSelection, ReportModel, Resource } from './model';
 import { PlayerPasses } from './PassStats';
 import { PlayerTable } from './PlayerTable';
-import { hasShotData, heatmapCenter, playerShots, videoTiles } from './playerCard';
+import { ActivityRadar, PlayerMap, RoleRadar } from './PlayerVisuals';
+import { playerShots, videoTiles } from './playerCard';
+import { matchPlayers, type PlayerStats, playerMarks } from './playerStats';
 import { StatRow } from './StatBlocks';
 import type { StatLine } from './stats';
 import './report.css';
@@ -121,6 +121,8 @@ function Readiness({ model }: { model: ReportModel }) {
 }
 
 function Inspector({
+  players,
+  onPeriod,
   row,
   origin,
   model,
@@ -131,6 +133,8 @@ function Inspector({
   historyHref,
   audience,
 }: {
+  players: PlayerStats[];
+  onPeriod: (period: string) => void;
   row: RosterRow | null;
   origin: PlayerSelection['origin'];
   model: ReportModel;
@@ -149,35 +153,48 @@ function Inspector({
       </PlayerInspector>
     );
   const cv = ready(model.cv);
-  const ratings = ready(model.ratings);
-  const points = model.points ? ready(model.points) : null;
+  const period = model.context.periodKey;
+  const player = players.find((p) => p.row.playerId === row.playerId)!;
+  const ratings = period === 'all' ? ready(model.ratings) : null;
+  const points = period === 'all' && model.points ? ready(model.points) : null;
   const matchRating = points?.items.find((item) => item.player_id === row.playerId);
   const ratingStatus = points ? ratingReadiness(points) : null;
-  const actions = ready(model.actions);
+  const actions = ready(model.actions)?.period === period ? ready(model.actions) : null;
   const rows = ratings?.items.filter((r) => r.player_id === row.playerId) ?? [];
   const overall: RatingRow | undefined =
     ratings?.overall?.find((r) => r.player_id === row.playerId) ?? (rows.length === 1 ? rows[0] : undefined);
   const side = row.side === 'home' ? match.home_name : row.side === 'away' ? match.away_name : 'Команда не установлена';
   const cvPlayer = cv?.players.find((p) => p.player_id === row.playerId) ?? null;
   const showMap = canAttachCurrentCv({ ...model.context, cvRunId: cv?.run_id ?? null }, origin) && cvPlayer;
-  const pitch = cv?.pitch as { length_m: number; width_m: number; orientation?: string } | undefined;
+
   const share = overall ? formatFact('pass_completion_pct', overall.facts) : null;
-  const tiles = videoTiles(cvPlayer?.metrics);
-  const protocol = ready(model.protocol);
-  // Голы и карточки — из протокола; «0» только если категория размечена, иначе неизвестно и плитки нет.
-  const known = playerMarks(protocol)[row.playerId];
-  const marked =
-    protocol && (protocol.protocol.completeness.goals !== 'unknown' || (known && known.goals + known.assists > 0));
-  const marks = marked ? (known ?? { goals: 0, assists: 0, yellow: 0, red: 0 }) : null;
-  const shotData = hasShotData(actions ?? null);
+  const tiles = videoTiles(origin !== 'rating' ? player.metrics : null);
+  const marks = player.marks;
+  const { goals, assists, shots: shotTotal, target } = player.values;
+  const shotData = shotTotal != null;
+  const marked = goals != null || assists != null;
   const shots = playerShots(actions ?? null, row.playerId, row.name);
   return (
     <PlayerInspector title={row.name} onClose={onClose}>
       <p className="inspector-meta num">
         {row.shirtNumber ? `№ ${row.shirtNumber} · ` : ''}
-        {side} · <span className="muted">источник: {SOURCE_LABEL[origin]}</span>
+        {side}
+        <Link
+          className="history-link"
+          to={historyHref(row.playerId)}
+          state={
+            audience === 'public'
+              ? publicForward(location.state, 'match', location.pathname + location.search)
+              : undefined
+          }
+        >
+          {audience === 'public' ? 'Карточка игрока и история →' : 'История турнира →'}
+        </Link>
       </p>
-      {rows.length > 0 && (
+      {origin !== 'rating' && (
+        <PeriodChips options={periodOptions(model)} value={period} onChange={onPeriod} label="Период игрока" />
+      )}
+      {rows.some((r) => r.role !== 'unknown') && (
         <p>Роль в матче: {rows.map((r) => roles[r.role as keyof typeof roles] ?? r.role).join(', ')}</p>
       )}
       {matchRating && (
@@ -187,23 +204,26 @@ function Inspector({
             <b className="rating-value num">{decimal(matchRating.rating)}</b>
           </div>
           {matchRating.parts.length > 0 && (
-            <ul className="reasons">
-              {breakdown(matchRating).map((part) => (
-                <li key={part}>{part}</li>
-              ))}
-            </ul>
+            <details>
+              <summary>За что начислены баллы</summary>
+              <ul className="reasons">
+                {breakdown(matchRating).map((part) => (
+                  <li key={part}>{part}</li>
+                ))}
+              </ul>
+            </details>
           )}
         </section>
       )}
       {ratingStatus && <p className="muted">{ratingStatus}</p>}
-      {overall ? (
+      {overall && (origin === 'rating' || overall.display_rating != null) ? (
         <section className="inspector-rating">
           <div>
             <b className="rating-value num">
               {overall.display_rating == null ? 'Нет оценки' : overall.display_rating.toFixed(1)}
             </b>
             <span className="muted small">
-              Оценка матча{audience === 'cabinet' ? ` · издание ${ratings?.snapshot_id?.slice(0, 8)}` : ''}
+              По амплуа{audience === 'cabinet' ? ` · издание ${ratings?.snapshot_id?.slice(0, 8)}` : ''}
             </span>
           </div>
           {model.context.historicalRating && (
@@ -214,7 +234,7 @@ function Inspector({
               </button>
             </p>
           )}
-          {share && share.text !== 'Нет данных' && (
+          {share && overall.facts.pass_completion_pct?.value != null && (
             <p>
               <span className="muted">Точность передач</span>
               <br />
@@ -233,9 +253,37 @@ function Inspector({
             <p>{(overall.explanation as { text: string }).text}</p>
           )}
         </section>
-      ) : ratings && !matchRating && !ratingStatus ? (
+      ) : origin === 'rating' && ratings && !matchRating && !ratingStatus ? (
         <p className="muted">Оценки этого игрока нет.</p>
       ) : null}
+      {origin === 'rating' ? (
+        <div className="map-absent">
+          <p>Для этой оценки карты нет</p>
+          {cvPlayer && (
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => onSelect({ playerId: row.playerId, origin: 'cv' })}
+            >
+              Открыть карту по видео
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          {(showMap || actions?.positions.some((p) => p.player_id === row.playerId)) && (
+            <PlayerMap key={row.playerId} player={player} cv={cv} actions={actions} />
+          )}
+          {period !== 'all' &&
+            !player.metrics &&
+            cvPlayer &&
+            !actions?.positions.some((p) => p.player_id === row.playerId) && (
+              <p className="muted small">Нет наблюдений игрока за этот тайм.</p>
+            )}
+          <ActivityRadar player={player} peers={players} />
+        </>
+      )}
+      {overall?.components && <RoleRadar values={overall.components} />}
       {tiles && (
         <section aria-label="Физика по видео">
           <h3>Физика · видео</h3>
@@ -249,13 +297,13 @@ function Inspector({
           </div>
         </section>
       )}
-      {(marks || shotData) && (
+      {(marked || marks || shotData) && (
         <div className="card-tiles" aria-label="Голы и удары">
-          {marks && (
+          {marked && (
             <div className="card-tile">
               <span className="muted small">Голы · ассисты</span>
               <b className="num">
-                {marks.goals} · {marks.assists}
+                {goals ?? '—'} · {assists ?? '—'}
               </b>
             </div>
           )}
@@ -273,7 +321,7 @@ function Inspector({
             <div className="card-tile">
               <span className="muted small">Удары · в створ</span>
               <b className="num">
-                {shots.length} · {shots.filter((s) => s.on_target || s.goal).length}
+                {shotTotal} · {target ?? '—'}
               </b>
             </div>
           )}
@@ -301,49 +349,6 @@ function Inspector({
           />
         </section>
       )}
-      <section>
-        <h3>Карта времени</h3>
-        {showMap && pitch ? (
-          <>
-            <PitchMap
-              cells={cvPlayer.metrics.heatmap_s ?? null}
-              lengthM={pitch.length_m}
-              widthM={pitch.width_m}
-              orientation={pitch.orientation ?? 'camera'}
-              maxSeconds={sharedHeatmapMax([cvPlayer.metrics.heatmap_s ?? null])}
-              scaleLabel="индивидуальная шкала"
-              label={row.name}
-              tone={row.side ?? 'neutral'}
-              marker={heatmapCenter(cvPlayer.metrics.heatmap_s, (cv?.pitch as { cell_m?: number })?.cell_m ?? 1)}
-            />
-            <p className="muted small">
-              По видео · {cv?.partial ? 'обработанный фрагмент' : 'весь матч'} · точка — средняя позиция.
-            </p>
-          </>
-        ) : origin === 'rating' ? (
-          <div className="map-absent">
-            <p>Для этой оценки карты нет</p>
-            {cvPlayer && (
-              <button className="btn-link" onClick={() => onSelect({ playerId: row.playerId, origin: 'cv' })}>
-                Открыть карту по видео
-              </button>
-            )}
-          </div>
-        ) : (
-          <p className="muted">Нет наблюдений этого игрока в опубликованном видеоанализе.</p>
-        )}
-      </section>
-      <Link
-        className="history-link"
-        to={historyHref(row.playerId)}
-        state={
-          audience === 'public'
-            ? publicForward(location.state, 'match', location.pathname + location.search)
-            : undefined
-        }
-      >
-        {audience === 'public' ? 'Карточка игрока и история →' : 'История турнира →'}
-      </Link>
     </PlayerInspector>
   );
 }
@@ -355,24 +360,7 @@ const meaningful = (l: StatLine) => [l.home.value, l.away.value].some((v) => v !
 export const ratingTone = (v: number | null | undefined) =>
   v == null ? 'none' : v >= 7 ? 'high' : v >= 6 ? 'mid' : 'low';
 
-type PlayerMarks = { goals: number; assists: number; yellow: number; red: number };
-function playerMarks(p: PublicProtocol | null): Record<string, PlayerMarks> {
-  const out: Record<string, PlayerMarks> = {};
-  const get = (id: string) => (out[id] ??= { goals: 0, assists: 0, yellow: 0, red: 0 });
-  for (const e of p?.protocol.events ?? []) {
-    if (e.kind === 'goal') {
-      if (e.player_id && !e.own_goal) get(e.player_id).goals++;
-      if (e.assist_known && e.assist_id) get(e.assist_id).assists++;
-    }
-    if (e.kind === 'card' && e.player_id) {
-      if (e.card === 'yellow') get(e.player_id).yellow++;
-      else get(e.player_id).red++;
-    }
-  }
-  return out;
-}
-
-function Marks({ m }: { m?: PlayerMarks }) {
+function Marks({ m }: { m?: PlayerStats['marks'] }) {
   if (!m) return null;
   return (
     <span className="marks">
@@ -425,67 +413,90 @@ export function MatchReport({
         : '—';
   const selectedRow = selection ? (roster.find((r) => r.playerId === selection.playerId) ?? null) : null;
   const period = model.context.periodKey || 'all';
-  // Перемещения открываются вместе с общим отчётом, если опубликован видеоанализ.
-  const group: StatGroup = requestedGroup ?? (model.cv.status === 'ready' ? 'movement' : 'shots');
   const protocol = ready(model.protocol);
-  const marks = playerMarks(protocol);
+  const marks = playerMarks(protocol, period);
   // Рейтинг матча по действиям: значок у игрока, расшифровка — по нажатию.
   const points = model.points ? ready(model.points) : null;
   const pointsOf = pointsIndex(points);
   const [openPoints, setOpenPoints] = useState<string | null>(null);
   const ratings = ready(model.ratings);
-  const leaders = ratings
-    ? [...(ratings.overall ?? ratings.items)]
-        .filter((r) => r.display_rating != null)
-        .sort((a, b) => b.display_rating! - a.display_rating!)
-        .slice(0, 3)
-    : [];
-  const showMovement = showAll || group === 'movement';
+  const actions = ready(model.actions);
+  const players = matchPlayers(roster, period, protocol, actions, points);
+  const leaders = (
+    points?.items.length && !model.context.historicalRating
+      ? points.items.flatMap((item) => {
+          const row = roster.find((r) => r.playerId === item.player_id);
+          return row
+            ? [
+                {
+                  player_id: item.player_id,
+                  display_name: row.name,
+                  side: row.side,
+                  display_rating: item.rating,
+                  origin: row.sources[0],
+                },
+              ]
+            : [];
+        })
+      : (ratings?.overall ?? ratings?.items ?? []).flatMap((r) =>
+          r.display_rating == null ? [] : [{ ...r, display_rating: r.display_rating, origin: 'rating' as const }],
+        )
+  )
+    .sort((a, b) => b.display_rating - a.display_rating)
+    .filter((r, i, rows) => rows.findIndex((other) => other.player_id === r.player_id) === i)
+    .slice(0, 3);
+  const topPlayers = leaders.length > 0 && (
+    <section className="report-block match-leaders">
+      <h2>Лучшие игроки</h2>
+      {points?.items.length && !points.complete && !model.context.historicalRating ? (
+        <p className="muted small">Предварительные оценки матча</p>
+      ) : null}
+      <ol className="leaders">
+        {leaders.map((r) => (
+          <li key={r.player_id}>
+            <button className="link-button" onClick={() => onSelect({ playerId: r.player_id, origin: r.origin })}>
+              {r.display_name}
+            </button>
+            <span className="muted">{teamName(r)}</span>
+            <b className={`rating-chip num tone-${ratingTone(r.display_rating)}`}>{r.display_rating!.toFixed(1)}</b>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
   const playersTable = (
-    <section className="report-block">
+    <section className="report-block player-statistics">
       <div className="block-head">
         <h2>{showAll ? 'Перемещения игроков' : 'Статистика игроков'}</h2>
+        <span className="muted small">{period === 'all' ? 'Весь матч' : period + '-й тайм'}</span>
       </div>
-      {!showAll && (
-        <div className="chips" role="group" aria-label="Группа показателей">
-          {STAT_GROUPS.map((g) => (
-            <button key={g.id} aria-pressed={group === g.id} onClick={() => onGroup(g.id)}>
-              {g.label}
+      {[model.cv, model.ratings].map((r, i) =>
+        r.status === 'error' ? (
+          <div className="block-error" role="alert" key={i}>
+            {r.message}
+            <button type="button" onClick={onRetry}>
+              Повторить
             </button>
-          ))}
-        </div>
+          </div>
+        ) : null,
       )}
-      {showMovement && (
-        <Block resource={model.cv} absent="Перемещения появятся после обработки видео." onRetry={onRetry}>
-          {(cv) => (
-            <PlayerTable
-              group="movement"
-              ratings={null}
-              cv={cv}
-              teamName={teamName}
-              selectedId={selection?.playerId ?? null}
-              onSelect={onSelect}
-            />
-          )}
-        </Block>
-      )}
-      {!showAll && group !== 'movement' && (
-        <Block
-          resource={model.ratings}
-          absent="Показатели этой группы появятся после расчёта оценок."
-          onRetry={onRetry}
-        >
-          {(r) => (
-            <PlayerTable
-              group={group}
-              ratings={r}
-              cv={null}
-              teamName={teamName}
-              selectedId={selection?.playerId ?? null}
-              onSelect={onSelect}
-            />
-          )}
-        </Block>
+      {model.cv.status === 'loading' ? (
+        <p className="muted">Загружаем…</p>
+      ) : (
+        <PlayerTable
+          players={players}
+          requested={requestedGroup}
+          ratings={ratings}
+          actions={actions}
+          teamName={teamName}
+          selectedId={selection?.playerId ?? null}
+          onSelect={onSelect}
+          onGroup={onGroup}
+          period={period}
+          showAll={showAll}
+          preliminary={!!points && !points.complete}
+          pinned={model.context.historicalRating}
+        />
       )}
     </section>
   );
@@ -521,7 +532,10 @@ export function MatchReport({
   else if (section === 'players')
     body = (
       <section className="report-block">
-        <h2>Составы</h2>
+        <div className="block-head">
+          <h2>Составы</h2>
+          <PeriodChips options={periodOptions(model)} value={period} onChange={onPeriod} />
+        </div>
         {model.protocol.status !== 'ready' && (
           <p className="muted">Официальный состав ещё не опубликован — показаны игроки из видеоанализа и оценок.</p>
         )}
@@ -538,7 +552,10 @@ export function MatchReport({
                     .filter((r) => r.side === side)
                     .map((r) => {
                       const item =
-                        r.rating && points?.model_version !== 'match-points-v2' ? undefined : pointsOf[r.playerId];
+                        period !== 'all' ||
+                        (r.rating?.display_rating != null && points?.model_version !== 'match-points-v2')
+                          ? undefined
+                          : pointsOf[r.playerId];
                       const best = !!item && points?.best_player_id === r.playerId;
                       return (
                         <Fragment key={r.playerId}>
@@ -560,7 +577,7 @@ export function MatchReport({
                                 ))}
                               </span>
                             )}
-                            {r.rating && !item && (
+                            {period === 'all' && r.rating?.display_rating != null && !item && (
                               <button
                                 className={`rating-chip num tone-${ratingTone(r.rating.display_rating)}`}
                                 onClick={() => onSelect({ playerId: r.playerId, origin: 'rating' })}
@@ -599,7 +616,7 @@ export function MatchReport({
         ) : (
           <p className="muted">Опубликованных данных об игроках пока нет.</p>
         )}
-        {points && (
+        {period === 'all' && points && (
           <div className="points-note">
             <p className="muted small">
               <strong>Рейтинг матча</strong> — {method(points)}
@@ -635,6 +652,7 @@ export function MatchReport({
             <Readiness model={model} />
           </section>
         )}
+        {topPlayers}
         {model.protocol.status !== 'absent' && (
           <section className="report-block">
             <h2>Ключевые события</h2>
@@ -686,29 +704,13 @@ export function MatchReport({
             </Block>
           </section>
         )}
-        {leaders.length > 0 && (
-          <section className="report-block">
-            <h2>Лучшие игроки</h2>
-            <ol className="leaders">
-              {leaders.map((r) => (
-                <li key={`${r.player_id}:${r.role}`}>
-                  <button className="link-button" onClick={() => onSelect({ playerId: r.player_id, origin: 'rating' })}>
-                    {r.display_name}
-                  </button>
-                  <span className="muted">{teamName(r)}</span>
-                  <b className={`rating-chip num tone-${ratingTone(r.display_rating)}`}>
-                    {r.display_rating!.toFixed(1)}
-                  </b>
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
         {(match.broadcast_url || match.broadcast_embed_url) && video}
       </>
     );
   const inspector = selection && (
     <Inspector
+      players={players}
+      onPeriod={onPeriod}
       row={selectedRow}
       origin={selection.origin}
       model={model}
@@ -723,7 +725,16 @@ export function MatchReport({
   return (
     <div className={`match-report${selection || aside ? ' with-aside' : ''}`}>
       <div className="report-main">{body}</div>
-      {(inspector || aside) && <aside className="report-aside">{inspector || aside}</aside>}
+      {(inspector || aside) && (
+        <aside className="report-aside">
+          {inspector || (
+            <>
+              {section === 'stats' && period === 'all' && topPlayers}
+              {aside}
+            </>
+          )}
+        </aside>
+      )}
     </div>
   );
 }

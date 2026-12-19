@@ -199,6 +199,85 @@ const show = (entry: string) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('public match page', () => {
+  it('shows individual actions without a tournament rating and keeps the selected player when switching halves', async () => {
+    const user = userEvent.setup();
+    const paths = stub((p) => {
+      if (p.includes('/ratings')) return;
+      if (p.endsWith('/analysis')) {
+        const row = analysis.players[0];
+        return {
+          status: 200,
+          body: {
+            ...analysis,
+            players: [
+              {
+                ...row,
+                period_metrics: { '1': { ...row.metrics, distance_m: 151, observed_s: 27, heatmap_partial: true } },
+              },
+            ],
+          },
+        };
+      }
+      if (!p.includes('/action-stats')) return standard(p);
+      const period = p.split('period=')[1];
+      return {
+        status: 200,
+        body: {
+          period,
+          periods: [],
+          source: { kind: 'cv_auto', clock_basis: 'video' },
+          coverage: {},
+          rows: [
+            {
+              key: 'passes_total',
+              category: 'passes',
+              group: 'passes',
+              label: 'Передачи',
+              unit: 'count',
+              source: 'cv_auto',
+              coverage: 'partial',
+              home: { value: 16 },
+              away: { value: 8 },
+            },
+          ],
+          shots: [],
+          positions: [],
+          passes: [],
+          pitch: null,
+          pass_players: [{ player_id: P1, side: 'home', total: 14, accurate: 8, known: 12, verified: 0 }],
+          player_actions: [
+            { player_id: P1, shots_total: 4, shots_on_target: 2, interceptions: period === 'all' ? 8 : 3, saves: 1 },
+          ],
+        },
+      };
+    });
+    show(`/watch/matches/${A}?tab=stats`);
+    const groups = within(await screen.findByRole('group', { name: 'Группа показателей' }));
+    expect(screen.getByText(/передачи 14 из 24/)).toBeVisible();
+    const table = () => within(screen.getByRole('table', { name: 'Показатели игроков' }));
+    for (const [name, value] of [
+      ['Удары', '4'],
+      ['Передачи', '8 / 12'],
+      ['Вратари', '1'],
+      ['Защита', '8'],
+    ]) {
+      await user.click(groups.getByRole('button', { name }));
+      expect(table().getByRole('cell', { name: value })).toBeVisible();
+    }
+    await user.click(table().getByRole('button', { name: 'Игрок 01' }));
+    const card = within(screen.getByRole('dialog', { name: 'Игрок 01' }));
+    await user.click(card.getByRole('button', { name: '1-й тайм' }));
+    await waitFor(() => expect(table().getByRole('cell', { name: '3' })).toBeVisible());
+    expect(card.getByText('151 м')).toBeVisible();
+    expect(card.getByText(/В карте есть пропуски/)).toBeVisible();
+    expect(card.queryByText('1:00')).toBeNull();
+    expect(paths.filter((p) => p.endsWith('/analysis'))).toHaveLength(1);
+    expect(paths.some((p) => p.endsWith('/action-stats?period=1'))).toBe(true);
+    await user.click(card.getByRole('button', { name: '2-й тайм' }));
+    await waitFor(() => expect(card.getByText('Нет наблюдений игрока за этот тайм.')).toBeVisible());
+    expect(card.queryByText('151 м')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перемещения' })).toBeNull();
+  });
   it('requests only public routes, header first, then the selected section', async () => {
     const paths = stub(standard);
     show(`/watch/matches/${A}?tab=events`);

@@ -44,7 +44,13 @@ export function hasShotData(stats: TeamActionStats | null): boolean {
 }
 
 // Средняя позиция игрока — центр его тепловой карты (секунды по клеткам), в метрах тех же координат площадки.
-export function heatmapCenter(cells: number[][] | null | undefined, cellM = 1): [number, number] | null {
+export function heatmapCenter(
+  cells: number[][] | null | undefined,
+  cellM = 1,
+  cellWidthM = cellM,
+  length = Infinity,
+  width = Infinity,
+): [number, number] | null {
   let total = 0,
     x = 0,
     y = 0;
@@ -54,8 +60,8 @@ export function heatmapCenter(cells: number[][] | null | undefined, cellM = 1): 
       const s = grid[i][j];
       if (s > 0) {
         total += s;
-        x += (i + 0.5) * cellM * s;
-        y += (j + 0.5) * cellM * s;
+        x += ((i * cellM + Math.min((i + 1) * cellM, length)) / 2) * s;
+        y += ((j * cellWidthM + Math.min((j + 1) * cellWidthM, width)) / 2) * s;
       }
     }
   return total > 0 ? [x / total, y / total] : null;

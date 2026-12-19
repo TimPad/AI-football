@@ -42,6 +42,7 @@ describe('player card figures', () => {
     ).toEqual([2, 1.25]);
     expect(heatmapCenter([[0, 0]])).toBeNull();
     expect(heatmapCenter(null)).toBeNull();
+    expect(heatmapCenter([[0], [1]], 1, 1, 1.2, 0.8)).toEqual([1.1, 0.4]);
   });
 
   it("takes the player's shots and tells missing shot data from zero shots", () => {

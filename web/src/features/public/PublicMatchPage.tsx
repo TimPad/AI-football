@@ -82,10 +82,11 @@ function MatchContent({ id }: { id: string }) {
   const period = /^(all|[1-9][0-9]?)$/.test(params.get('period') ?? '') ? params.get('period')! : 'all';
   const tab = match && !hasSection(match, requested) ? 'overview' : requested;
   useDocumentTitle(match ? `${match.home_name} — ${match.away_name}` : null);
-  // Командная сводка действий зависит от периода только во вкладке «Статистика»; обзор — всегда весь матч.
-  const actionsPeriod = tab === 'stats' ? period : 'all';
+  // Командная сводка действий зависит от периода во вкладках статистики и составов; обзор — всегда весь матч.
+  const actionsPeriod = tab === 'stats' || tab === 'players' ? period : 'all';
   const [sources, setSources] = useState<Sources>(EMPTY);
   const loadedKey = useRef('');
+  const settled = useRef('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,17 +109,20 @@ function MatchContent({ id }: { id: string }) {
   // Ответ прежнего раздела/издания не подставляется: отмена + сверка ключа контекста.
   useEffect(() => {
     if (!match) return;
-    const key = `${match.id}|${snapshotParam ?? ''}|${tick}|${actionsPeriod}|${video}`;
+    const key = `${match.id}|${snapshotParam ?? ''}|${tick}|${video}`;
     if (loadedKey.current !== key) {
       loadedKey.current = key;
       setSources(EMPTY);
+      settled.current = '';
     }
     const needed = SECTION_SOURCES[tab] ?? [];
     if (!needed.length) return;
     const controller = new AbortController();
-    loadPublicSection(match, tab, snapshotParam, controller.signal, actionsPeriod, video)
+    const requestedTab = settled.current === tab && needed.includes('actions') ? 'period' : tab;
+    loadPublicSection(match, requestedTab, snapshotParam, controller.signal, actionsPeriod, video)
       .then((value) => {
         if (controller.signal.aborted || loadedKey.current !== key) return;
+        settled.current = tab;
         setSources((current) => ({ ...current, ...value }));
       })
       .catch(() => {});
@@ -130,13 +134,17 @@ function MatchContent({ id }: { id: string }) {
   const ratingsSnapshot = sources.ratings.status === 'ready' ? sources.ratings.value.snapshot_id : null;
   const model: ReportModel = {
     ...sources,
+    actions:
+      sources.actions.status === 'ready' && sources.actions.value.period !== actionsPeriod
+        ? { status: 'loading' }
+        : sources.actions,
     context: {
       matchId: match.id,
       protocolPublicId: match.public_protocol_id,
       cvRunId: sources.cv.status === 'ready' ? sources.cv.value.run_id : null,
       ratingSnapshotId: snapshotParam ?? ratingsSnapshot,
       historicalRating: snapshotParam !== null,
-      periodKey: period,
+      periodKey: actionsPeriod,
     },
   };
   const protocol = sources.protocol.status === 'ready' ? sources.protocol.value : null;
@@ -150,6 +158,7 @@ function MatchContent({ id }: { id: string }) {
       </Link>
       <MatchHeader
         match={match}
+        compact={tab === 'stats' || tab === 'players'}
         resultNote={note}
         scorers={protocol ? (board ? boardScorers(protocol, board) : goalScorers(protocol)) : null}
         scorersNote={board ? `Минуты голов — ${BOARD_NOTE}` : null}
@@ -163,13 +172,7 @@ function MatchContent({ id }: { id: string }) {
         />
       </MatchHeader>
       {hasVideoStats && ['stats', 'players', 'overview'].includes(tab) && (
-        <VideoSummary
-          model={model}
-          match={match}
-          video={video}
-          showPlayers={tab === 'stats'}
-          onChange={(useVideo) => navigate({ source: useVideo ? null : 'reviewed' })}
-        />
+        <VideoSummary video={video} onChange={(useVideo) => navigate({ source: useVideo ? null : 'reviewed' })} />
       )}
       <MatchReport
         match={match}
@@ -185,13 +188,16 @@ function MatchContent({ id }: { id: string }) {
           })
         }
         onClose={() => navigate({ player_id: null, origin: null })}
-        onPeriod={(key) => navigate({ period: key }, true)}
+        onPeriod={(key) => navigate({ period: key, ...(tab === 'stats' ? {} : { tab: 'players' }) }, true)}
         onGroup={(g) => navigate({ group: g }, true)}
         onRetry={() => setTick((v) => v + 1)}
         onCurrentEdition={() => navigate({ snapshot_id: null })}
         historyHref={(pid) =>
           `/watch/players/${pid}?${new URLSearchParams({
             tournament_id: match.tournament.id,
+            match_id: match.id,
+            ...(actionsPeriod !== 'all' ? { period: actionsPeriod } : {}),
+            ...(hasVideoStats && !video ? { source: 'reviewed' } : {}),
             ...(model.context.ratingSnapshotId ? { snapshot_id: model.context.ratingSnapshotId } : {}),
           })}`
         }

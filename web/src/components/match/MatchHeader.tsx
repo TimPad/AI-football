@@ -39,6 +39,7 @@ export function MatchHeader({
   tournamentHref,
   scorers,
   scorersNote,
+  compact = false,
   children,
 }: {
   match: PublicMatch;
@@ -46,13 +47,14 @@ export function MatchHeader({
   tournamentHref?: string;
   scorers?: { home: HeaderScorer[]; away: HeaderScorer[] } | null;
   scorersNote?: string | null;
+  compact?: boolean;
   children?: ReactNode;
 }) {
   const location = useLocation();
   const forward = publicForward(location.state, 'match', location.pathname + location.search);
   const score = m.score.home == null || m.score.away == null ? null : `${m.score.home} : ${m.score.away}`;
   return (
-    <header className="match-header">
+    <header className={compact ? 'match-header match-compact' : 'match-header'}>
       <nav className="match-crumbs" aria-label="Путь">
         <Link state={forward} to={tournamentHref ?? `/watch/tournaments/${m.tournament.id}`}>
           {m.tournament.name}

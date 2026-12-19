@@ -55,7 +55,7 @@ export function TeamComparison({
   const { period, home, away } = teamsBySide(cv, periodKey);
   if (!period) return <p className="muted">Период недоступен.</p>;
   const max = sharedHeatmapMax([home?.heatmap_s ?? null, away?.heatmap_s ?? null]);
-  const pitch = cv.pitch as { length_m: number; width_m: number; orientation?: string };
+  const pitch = cv.pitch as { length_m: number; width_m: number; cell_m?: number; orientation?: string };
   return (
     <div className="team-comparison">
       {maps && (
@@ -75,6 +75,7 @@ export function TeamComparison({
                 cells={values?.heatmap_s ?? null}
                 lengthM={pitch.length_m}
                 widthM={pitch.width_m}
+                cellM={pitch.cell_m}
                 orientation={pitch.orientation ?? 'camera'}
                 maxSeconds={max}
                 scaleLabel="общая шкала обеих команд, суммарное время игроков"

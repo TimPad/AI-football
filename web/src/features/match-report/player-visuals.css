@@ -1,0 +1,132 @@
+.activity-chart,
+.individual-map {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  align-content: start;
+}
+.activity-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 420px;
+  margin-inline: auto;
+  font-variant-numeric: tabular-nums;
+}
+.activity-chart .radar-ring {
+  fill: var(--surface-2);
+}
+.activity-chart line,
+.activity-chart .radar-ring {
+  stroke: var(--border);
+  stroke-width: 1.4;
+}
+.activity-chart .radar-shape {
+  fill: var(--accent);
+  fill-opacity: 0.44;
+  stroke: var(--accent-line);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+.activity-chart circle {
+  stroke: var(--surface);
+  fill: var(--accent-line);
+}
+.activity-chart text {
+  text-anchor: middle;
+  fill: var(--text-muted);
+  font-size: 14px;
+}
+.activity-chart text.axis-value {
+  fill: var(--text);
+  font-weight: 680;
+  font-size: 15px;
+}
+.activity-chart summary,
+.additional-stats summary {
+  font-size: 13px;
+  color: var(--link);
+  cursor: pointer;
+  padding-block: 6px;
+}
+.activity-chart table {
+  font-size: 13px;
+  width: 100%;
+  min-width: 0;
+}
+.activity-chart td,
+.activity-chart th {
+  padding: 6px 3px;
+  text-align: right;
+}
+.activity-chart th:first-child {
+  text-align: left;
+}
+.map-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 3px;
+  background: var(--hover);
+  border-radius: 12px;
+}
+.map-switch button {
+  background: transparent;
+  border: 0;
+  min-height: 36px;
+  font-size: 13px;
+  padding: 5px;
+  color: var(--text-muted);
+  line-height: 1.2;
+  border-radius: 9px;
+}
+.map-switch button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--lift);
+  font-weight: 650;
+}
+.position-field svg {
+  padding: 6px;
+  background: repeating-linear-gradient(90deg, #155641 0 10%, #195f48 10% 20%);
+}
+.position-data {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.position-data span {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+.position-data b {
+  font-size: 16px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.activity-chart .radar-median {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 3;
+}
+.activity-chart table {
+  table-layout: fixed;
+}
+.activity-chart th:first-child {
+  width: 31%;
+  overflow-wrap: anywhere;
+}
+.activity-chart th small {
+  font-weight: 400;
+}
+.activity-chart th,
+.activity-chart td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -32,9 +32,10 @@ export function mergeRoster({
 }: {
   protocol: PublicProtocol | null;
   cv: PublicAnalysis | null;
-  ratings: MatchRatingsView | null;
-  teams: { home: string; away: string };
-}): RosterRow[] {
+} & (
+  | { ratings: null; teams?: { home: string; away: string } }
+  | { ratings: MatchRatingsView | null; teams: { home: string; away: string } }
+)): RosterRow[] {
   const rows = new Map<string, RosterRow>();
   const row = (playerId: string, name: string, side: Side | null) => {
     let value = rows.get(playerId);
@@ -56,7 +57,7 @@ export function mergeRoster({
     if (!value.sources.includes('protocol')) value.shirtNumber = p.shirt_number;
   }
   for (const r of ratings?.items ?? []) {
-    const side = r.team_id === teams.home ? 'home' : r.team_id === teams.away ? 'away' : null;
+    const side = r.team_id === teams?.home ? 'home' : r.team_id === teams?.away ? 'away' : null;
     const value = row(r.player_id, r.display_name, side);
     value.rating = r;
     value.sources.push('rating');
@@ -66,7 +67,16 @@ export function mergeRoster({
   return [...rows.values()].sort((a, b) => (a.side ? order[a.side] : 2) - (b.side ? order[b.side] : 2));
 }
 
-const PLAYER_KEYS = ['distance_m', 'observed_s', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms', 'heatmap_s'] as const;
+const PLAYER_KEYS = [
+  'distance_m',
+  'observed_s',
+  'm_per_min',
+  'hsr_m',
+  'sprints',
+  'vmax_ms',
+  'heatmap_s',
+  'heatmap_partial',
+] as const;
 const TEAM_KEYS = [
   'distance_m',
   'observed_s',
@@ -133,6 +143,9 @@ export function publicAnalysisFromRun(run: AnalysisRun): PublicAnalysis {
       display_name: p.display_name,
       shirt_number: p.shirt_number,
       side: p.side,
+      period_metrics: Object.fromEntries(
+        Object.entries(p.period_metrics ?? {}).map(([key, m]) => [key, pick(m, PLAYER_KEYS) as CvPlayer['metrics']]),
+      ),
       metrics: pick(p.metrics as Loose, PLAYER_KEYS) as CvPlayer['metrics'],
     })),
   };

@@ -106,6 +106,17 @@ function History({
   }, [state.data]);
   if (!state.data) return <Loading error={state.error} retry={state.reload} />;
   const d = state.data;
+  // Не показываем пустую диаграмму и повторяющиеся служебные причины за каждый матч.
+  if (
+    publicView &&
+    d.snapshot_id &&
+    d.matches.length &&
+    d.matches.every((m) => m.display_rating == null) &&
+    d.summary.every((r) => r.display_rating == null) &&
+    d.matches.every((m) => !Object.values(m.components ?? {}).some((v) => v != null))
+  ) {
+    return <p className="muted">Для оценки по амплуа пока недостаточно данных.</p>;
+  }
   const byEdition = new Map<string, typeof d.matches>();
   for (const m of d.matches) {
     const key = `${m.model_version} · ${m.reference_version} · ${m.profile_id} · ${m.time_basis} · ${m.role}`;

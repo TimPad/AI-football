@@ -31,7 +31,7 @@ type Name = (id: string | null | undefined) => string | null;
 // найдено не каждое касание, и разбор не завершён. Опубликованная ручная разметка точна по тому, что размечено.
 const reviewedPasses = (stats: TeamActionStats) =>
   stats.rows.some((r) => r.category === 'passes' && r.source === 'cv_reviewed');
-const autoPasses = (stats: TeamActionStats) =>
+export const autoPasses = (stats: TeamActionStats) =>
   reviewedPasses(stats) || stats.pass_players.some((p) => p.verified < p.total);
 // Сколько передач проверено, когда проверка начата, но не закончена.
 function reviewProgress(stats: TeamActionStats) {

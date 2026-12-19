@@ -294,3 +294,31 @@
   stroke: var(--pitch, #172620);
   stroke-width: 0.25;
 }
+.heat-field svg {
+  background: #155641;
+  padding: 6px;
+  border-radius: 12px;
+}
+.heat-field .pitch-lines {
+  stroke: rgb(255 255 255 / 84%);
+  stroke-width: 1.2;
+}
+.heat-field .pitch-marker {
+  stroke: #112e24;
+  stroke-width: 1.8;
+  vector-effect: non-scaling-stroke;
+}
+.heat-field figcaption {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.heat-field .pitch-legend-ramp {
+  height: 7px;
+  width: 64px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+.heat-field .pitch-lines rect,
+.position-field .pitch-lines rect {
+  stroke-width: 2.5;
+}

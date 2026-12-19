@@ -31,6 +31,7 @@ const playerName = (p: PublicProtocol, id: string | null | undefined) =>
 // автора — одной строкой минут без подписи (как в FotMob), а не строкой «Автор не указан» на каждый гол.
 export function goalScorers(p: PublicProtocol): Record<Side, Scorer[]> {
   const out: Record<Side, Scorer[]> = { home: [], away: [] };
+  const untimed = new Map<Scorer, number>();
   for (const e of sorted(p.protocol.events)) {
     const side = scoringSide(e);
     if (!side) continue;
@@ -39,10 +40,23 @@ export function goalScorers(p: PublicProtocol): Record<Side, Scorer[]> {
     const author = 'player_id' in e ? (e.player_id ?? null) : null;
     const note = own ? 'автогол' : pen ? 'пен.' : null;
     const key = `${author ?? ''}|${note ?? ''}`;
-    const same = out[side].find((s) => s.key === key);
-    if (same) same.minute = `${same.minute} ${eventMinute(p, e)}`;
-    else
-      out[side].push({ key, name: author ? (playerName(p, author) ?? 'Игрок') : '', minute: eventMinute(p, e), note });
+    let scorer = out[side].find((s) => s.key === key);
+    if (!scorer) {
+      scorer = { key, name: author ? (playerName(p, author) ?? 'Игрок') : '', minute: '', note };
+      out[side].push(scorer);
+    }
+    if (e.period == null) untimed.set(scorer, (untimed.get(scorer) ?? 0) + 1);
+    else scorer.minute = [scorer.minute, eventMinute(p, e)].filter(Boolean).join(' ');
+  }
+  for (const [scorer, n] of untimed) {
+    const goals =
+      n % 10 === 1 && n % 100 !== 11
+        ? 'гол'
+        : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 > 14)
+          ? 'гола'
+          : 'голов';
+    if (!scorer.name) scorer.name = 'Без автора';
+    scorer.minute = scorer.minute ? `${scorer.minute} · ещё ${n} без времени` : `${n} ${goals}`;
   }
   return out;
 }

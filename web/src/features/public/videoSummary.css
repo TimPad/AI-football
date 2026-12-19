@@ -1,6 +1,6 @@
 .video-source {
   margin: 14px 0 18px;
-  padding: 14px 16px;
+  padding: 10px 16px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface, white);
@@ -11,9 +11,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.video-source-head {
-  justify-content: space-between;
 }
 .video-source-head button {
   font-size: 14px;
@@ -29,45 +26,11 @@
   background: var(--accent-soft);
   border-color: var(--accent-line);
   font-weight: 620;
+  color: var(--accent-soft-ink);
 }
-.video-source p {
-  margin: 8px 0 0;
-}
-.video-source details {
-  margin-top: 12px;
-}
-.video-source summary {
-  font-weight: 600;
-  cursor: pointer;
-  font-size: 14px;
-}
-.video-players {
-  overflow: auto;
-  max-width: 100%;
-  margin-top: 12px;
-}
-.video-players table {
-  width: 100%;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  border-collapse: collapse;
-}
-.video-players caption {
-  text-align: left;
-  font-weight: 650;
-  padding: 8px 0;
-}
-.video-players td,
-.video-players th {
-  padding: 9px;
-  white-space: nowrap;
-  text-align: right;
-  border-bottom: 1px solid var(--border);
-}
-.video-players th:first-child {
-  text-align: left;
-  white-space: normal;
-  min-width: 140px;
+.video-source-head {
+  justify-content: flex-start;
+  column-gap: 18px;
 }
 @media (max-width: 540px) {
   .video-source {

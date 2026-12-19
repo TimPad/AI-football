@@ -180,6 +180,17 @@ describe('match statistics', () => {
       ['Иванов', "6' 16'"],
     ]);
   });
+  it('counts untimed goals instead of repeating dashes in the scoreline', () => {
+    const goal = { kind: 'goal', side: 'home', player_id: P1, period: null };
+    const value = {
+      ...protocol,
+      protocol: { ...protocol.protocol, events: [goal, goal, { ...goal, player_id: null }] },
+    } as unknown as PublicProtocol;
+    expect(goalScorers(value).home.map((s) => [s.name, s.minute])).toEqual([
+      ['Иван', '2 гола'],
+      ['Без автора', '1 гол'],
+    ]);
+  });
   it('selects a shot and describes it without inventing xG', () => {
     render(
       <ShotMap

@@ -54,16 +54,18 @@ export function periodOptions(model: ReportModel): PeriodOption[] {
 
 export function PeriodChips({
   options,
+  label = 'Период',
   value,
   onChange,
 }: {
   options: PeriodOption[];
+  label?: string;
   value: string;
   onChange: (key: string) => void;
 }) {
   if (options.length < 2) return null;
   return (
-    <div className="chips" role="group" aria-label="Период">
+    <div className="chips" role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o.key} aria-pressed={value === o.key} onClick={() => onChange(o.key)}>
           {o.label}
@@ -171,7 +173,7 @@ export function MatchStats({
   const number = playerNumber(model);
   // Ход матча — по всему матчу: у тайма свой отрезок графика не нужен.
   const flow = period === 'all' ? matchFlow(cv, actions, protocol) : [];
-  const points = model.points && ready(model.points);
+  const points = period === 'all' && model.points && ready(model.points);
   const shots: Shot[] = actions ? actions.shots.map((s) => ({ ...s, player: name(s.player_id ?? null) })) : [];
   const passes = actions?.pitch && actions.rows.some((r) => r.category === 'passes') && actions.pass_players.length > 0;
   // «Главное» здесь не повторяется: каждая строка уже есть в своей карточке, голы — вместе с дисциплиной.
@@ -191,11 +193,14 @@ export function MatchStats({
     auto = lines.some((l) => l.auto);
   return (
     <>
-      <section className="report-block stats-block">
-        <div className="block-head">
-          <h2>Статистика</h2>
-          <PeriodChips options={periodOptions(model)} value={period} onChange={onPeriod} />
-        </div>
+      <section className="report-block stats-toolbar">
+        <h2>Статистика</h2>
+        <PeriodChips options={periodOptions(model)} value={period} onChange={onPeriod} />
+        <a href="#team-statistics">К командам ↓</a>
+      </section>
+      {players}
+      <section id="team-statistics" className="report-block stats-block">
+        <h2>Статистика команд</h2>
         {!anything ? (
           <p className="muted">
             Статистика появится после публикации протокола, проверенных действий или видеоанализа.
@@ -384,7 +389,6 @@ export function MatchStats({
             .join(' · ')}
         </p>
       </section>
-      {players}
     </>
   );
 }

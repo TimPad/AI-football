@@ -13,11 +13,13 @@ type Source = 'protocol' | 'cv' | 'ratings' | 'actions' | 'points';
 // Каждому разделу — только его публичные зависимости.
 // Протокол и видеоанализ нужны везде: из них шапка берёт авторов голов или минуты голов по табло.
 export const SECTION_SOURCES: Record<string, Source[]> = {
-  overview: ['protocol', 'cv', 'ratings', 'actions'],
+  overview: ['protocol', 'cv', 'ratings', 'actions', 'points'],
   events: ['protocol', 'cv'],
-  players: ['protocol', 'cv', 'ratings', 'points'],
+  players: ['protocol', 'cv', 'ratings', 'points', 'actions'],
   stats: ['protocol', 'cv', 'ratings', 'actions', 'points'],
   video: ['protocol', 'cv'],
+  appearance: ['protocol', 'cv', 'actions', 'points'],
+  period: ['actions'],
 };
 
 async function resource<T>(load: () => Promise<T | null>): Promise<Resource<T>> {
@@ -31,7 +33,7 @@ async function resource<T>(load: () => Promise<T | null>): Promise<Resource<T>> 
 }
 
 export async function loadPublicSection(
-  match: PublicMatch,
+  match: Pick<PublicMatch, 'id' | 'public_protocol_id'>,
   tab: string,
   snapshotId: string | null,
   signal: AbortSignal,

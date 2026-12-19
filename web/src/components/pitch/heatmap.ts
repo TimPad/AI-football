@@ -1,4 +1,9 @@
 // Матрица heatmap_s: [ячейка по длине][ячейка по ширине], секунды наблюдения.
+// В отчёте последняя ячейка может быть короче. Старые сетки без размера распределяем равномерно.
+export function cellStep(extent: number, count: number, cellM?: number): number {
+  return cellM && cellM > 0 && Math.ceil(extent / cellM) === count ? cellM : extent / count;
+}
+
 export function validMatrix(cells: readonly (readonly number[])[] | null | undefined): number[][] | null {
   if (!Array.isArray(cells) || !cells.length) return null;
   const width = Array.isArray(cells[0]) ? cells[0].length : 0;

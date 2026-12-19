@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../api/client';
 import { Loading, useLoad } from '../../components/ui';
+import { RoleRadar } from '../match-report/PlayerVisuals';
 import { type Fact, metrics, num, pct, type RatingMatch, reason, roles } from './types';
 
 type Moment = {
@@ -55,6 +56,7 @@ export function MatchRating({
       ))}
       {explain?.text && <p>{explain.text}</p>}
       {explain?.source_note && <p className="auto-note">{explain.source_note}</p>}
+      {publicView && value.components && <RoleRadar values={value.components} />}
       <details>
         <summary>Компоненты и исходные показатели</summary>
         <div className="rating-components">

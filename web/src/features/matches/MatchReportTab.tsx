@@ -93,7 +93,7 @@ export function MatchReportTab({
   const [group, setGroup] = useState<StatGroup | null>(null);
   const [selection, setSelection] = useState<PlayerSelection | null>(null);
   const [period, setPeriod] = useState('all');
-  const actionsPeriod = section === 'stats' ? period : 'all';
+  const actionsPeriod = section === 'stats' || section === 'players' ? period : 'all';
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
@@ -139,13 +139,17 @@ export function MatchReportTab({
   }, [m.id, m.published_version_id, analytics, tick, actionsPeriod, run]);
   const model: ReportModel = {
     ...sources,
+    actions:
+      sources.actions.status === 'ready' && sources.actions.value.period !== actionsPeriod
+        ? { status: 'loading' }
+        : sources.actions,
     context: {
       matchId: m.id,
       protocolPublicId: publicId,
       cvRunId: sources.cv.status === 'ready' ? sources.cv.value.run_id : null,
       ratingSnapshotId: sources.ratings.status === 'ready' ? sources.ratings.value.snapshot_id : null,
       historicalRating: false,
-      periodKey: period,
+      periodKey: actionsPeriod,
     },
   };
   return (
@@ -175,7 +179,10 @@ export function MatchReportTab({
         selection={selection}
         onSelect={setSelection}
         onClose={() => setSelection(null)}
-        onPeriod={setPeriod}
+        onPeriod={(key) => {
+          setPeriod(key);
+          if (section !== 'stats') setSection('players');
+        }}
         onGroup={setGroup}
         onRetry={() => setTick((n) => n + 1)}
         onCurrentEdition={() => undefined}
