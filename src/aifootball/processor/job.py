@@ -236,7 +236,9 @@ def ball_events(
     import polars as pl
 
     from aifootball import schemas
+    from aifootball.analytics.action_evidence import specialist_evidence
     from aifootball.analytics.action_ledger import period_ledger
+    from aifootball.analytics.action_review import review_actions
     from aifootball.analytics.events import extract_events, stoppages
     from aifootball.analytics.interceptions import interception_candidates
     from aifootball.analytics.pass_review import review_passes
@@ -301,6 +303,7 @@ def ball_events(
         reconstruct = partial(kick_in_track, possession_video, **camera)
         neighbors = partial(adjacent_track, possession_video, **camera)
     replays = (meta.get('camera_registration') or {}).get('replays', [])
+    evidence = specialist_evidence(artifacts, possession_video, spans) if possession_video is not None else None
     for period, span in enumerate(spans, 1):
         part = in_period(state, [span])
         sides = defending_sides(part)
@@ -363,21 +366,38 @@ def ball_events(
                     if (e['track_id'], e['start_s']) in releases
                     and (e['kind'] == 'turnover' or e['kind'] == 'duel' and not e['success'])
                 )
-            ledger.extend(
-                period_ledger(
+            rows = period_ledger(
+                period,
+                owners,
+                part,
+                span_events + extra,
+                touches,
+                track_ids,
+                attack,
+                venue.length_m,
+                venue.width_m,
+                stops,
+                replays,
+            )
+            if tracks is not None:
+                rows = review_actions(
+                    rows,
                     period,
-                    owners,
+                    span_ball,
                     part,
-                    span_events + extra,
-                    touches,
-                    track_ids,
+                    tracks,
+                    owners,
                     attack,
                     venue.length_m,
                     venue.width_m,
                     stops,
                     replays,
+                    track_ids,
+                    raw,
+                    evidence[period - 1] if evidence is not None else None,
+                    touches,
                 )
-            )
+            ledger.extend(rows)
         for e in span_events:
             if e['kind'] == 'shot' and e['team'] in ('A', 'B'):
                 # Публикуются как приблизительные кандидаты, без автоматического определения голов.

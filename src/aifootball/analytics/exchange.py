@@ -667,7 +667,19 @@ def validate_result(source, limits=Limits()):
 
 
 def _validate_ledger(rows, index, pitch, duration, limits):
-    kinds = {'pass', 'carry', 'shot', 'shot_block', 'save', 'turnover', 'recovery', 'interception', 'duel'}
+    kinds = {
+        'pass',
+        'carry',
+        'shot',
+        'shot_block',
+        'save',
+        'turnover',
+        'recovery',
+        'interception',
+        'duel',
+        'tackle',
+        'pickup',
+    }
     fields = {
         'period',
         'kind',
@@ -691,7 +703,10 @@ def _validate_ledger(rows, index, pitch, duration, limits):
     previous = (0, 0)
     seen = set()
     for row in rows:
-        ensure(isinstance(row, dict) and set(row) == fields and row['kind'] in kinds, 'Неверные поля журнала действий')
+        ensure(
+            isinstance(row, dict) and set(row) - {'evidence'} == fields and row['kind'] in kinds,
+            'Неверные поля журнала действий',
+        )
         period = row['period']
         sequence = row['sequence']
         ensure(
@@ -719,7 +734,27 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 numeric(point[0], 'x действия', maximum=pitch['length_m'] + 0.001)
                 numeric(point[1], 'y действия', maximum=pitch['width_m'] + 0.001)
         tid = row['track_id']
-        ensure(type(tid) is int and tid in index, 'Нет трека действия')
+        proof = row.get('evidence')
+        allowed = {
+            'tackle': ('defense', 'contest'),
+            'pickup': ('defense', 'contest'),
+            'interception': ('defense', 'contest'),
+            'turnover': ('control', 'relay', 'no_control', 'shot_release', 'restart'),
+            'recovery': ('restart',),
+            'pass': ('restart',),
+            'shot': ('held', 'keeper_contact', 'release', 'restart_cross'),
+            'save': ('lineblock', 'held'),
+            'shot_block': ('keeper_response',),
+        }
+        ensure('evidence' not in row or proof in allowed.get(row['kind'], ()), 'Неверное свидетельство действия')
+        ensure(
+            row['kind'] not in ('tackle', 'pickup') or proof and (row['kind'] != 'tackle' or row['success'] is True),
+            'Нет подтверждения действия защиты',
+        )
+        ensure(
+            type(tid) is int and tid in index or tid is None and proof in ('lineblock', 'defense', 'held', 'release'),
+            'Нет трека действия',
+        )
         token = (period, row['kind'], tid, start)
         ensure(token not in seen, 'Повтор действия')
         seen.add(token)

@@ -535,10 +535,23 @@ class MatchPointsView(BaseModel):
 class LedgerRow(BaseModel):
     id: UUID
     period: int
-    kind: Literal['pass', 'carry', 'shot', 'shot_block', 'save', 'turnover', 'recovery', 'interception', 'duel']
+    kind: Literal[
+        'pass',
+        'carry',
+        'shot',
+        'shot_block',
+        'save',
+        'turnover',
+        'recovery',
+        'interception',
+        'duel',
+        'tackle',
+        'pickup',
+    ]
+    evidence: str | None = None
     team: Literal['A', 'B']
     side: Literal['home', 'away']
-    track_id: int
+    track_id: int | None
     recipient_track_id: int | None
     opponent_track_id: int | None
     start_ms: int

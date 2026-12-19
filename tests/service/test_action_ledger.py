@@ -179,3 +179,42 @@ def test_block_link_needs_one_opposing_shot_and_no_double_count_on_repeat():
     assert score([shot, block]) == one
     assert score([shot, entry('shot', 2, 1300), block])['rows'][-1]['shot_id'] is None
     assert score([shot, dict(block, period=2)])['rows'][-1]['shot_id'] is None
+
+
+def test_specialist_tackle_can_precede_gain_and_pickup_is_not_an_interception():
+    rows = [
+        entry('tackle', 1, 2200, success=True, evidence='defense'),
+        entry('pickup', 1, 3900, evidence='defense'),
+        entry('interception', 3, 5100, evidence='defense'),
+        dict(entry('tackle', 3, 9900, success=True, evidence='defense'), track_id=None),
+    ]
+    view = score(rows)
+    assert view['players']['p']['tackle'] == view['players']['p']['pickup'] == 1
+    assert parts(view, 'p')['tackle'] == 0.15 and 'interception' not in parts(view, 'p')
+    assert view['teams']['away']['tackle'] == 1 and 'tackle' not in parts(view, 'r')
+    assert view['rows'][-1]['identity'] == 'no_track'
+    assert parts(view, 'r')['interception'] == 0.1
+
+
+def test_confirmed_loss_uses_transfer_zone_and_refuses_short_contacts_and_same_side():
+    loss = entry(
+        'turnover', 1, 1000, opponent_track_id=3, opponent_ms=1300, end_ms=1300, end_xy=[4, 6], evidence='control'
+    )
+    gain = entry('recovery', 3, 1300, opponent_track_id=1, opponent_ms=1000)
+    assert parts(score([loss, gain]), 'p') == {'loss_own': -0.12}
+    for reason in ('no_control', 'shot_release'):
+        view = score([dict(loss, evidence=reason), gain])
+        assert view['rows'][0]['skip'] == reason and parts(view, 'p') == {}
+    assert parts(score([loss, dict(gain, team='A')]), 'p') == {}
+
+
+def test_only_corroborated_shot_and_one_save_per_touch():
+    shot = entry('shot', 1, 1200, evidence='keeper_contact', on_target=True)
+    save = entry('save', 3, 1000, evidence='lineblock')
+    blocked = entry('shot_block', 3, 1400, evidence='keeper_response')
+    cross = entry('shot', 1, 7500, on_target=False, evidence='restart_cross')
+    view = score([save, shot, blocked, cross])
+    assert view['teams']['home']['shot'] == view['teams']['away']['save'] == 1
+    assert view['rows'][0]['shot_id'] == view['rows'][1]['id']
+    assert view['rows'][2]['skip'] == 'keeper_response'
+    assert score([dict(shot, evidence=None), dict(save, start_ms=1500)])['rows'][1]['shot_id'] is None

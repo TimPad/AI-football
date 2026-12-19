@@ -1,6 +1,6 @@
 """Private replay of processor evidence. No action versions, manual marks or writes."""
 
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from uuid import NAMESPACE_URL, uuid5
 
 from aifootball.ratings.match_points import load_policy
@@ -72,12 +72,20 @@ def _classify(rows, goals):
         paired = opponent(r)
         if r['excluded']:
             yield 'stoppage_or_replay'
+        elif r.get('evidence') in ('no_control', 'shot_release', 'restart_cross', 'keeper_response'):
+            yield r['evidence']
         elif kind == 'pass' and r['player_id'] and r['player_id'] == r['recipient_id']:
             yield 'same_player'
-        elif kind == 'turnover' and (paired not in gains or opponent(gains[paired]) != key(r)):
+        elif kind == 'turnover' and (
+            paired not in gains
+            or opponent(gains[paired]) != key(r)
+            or gains[paired]['side'] == r['side']
+            or paired[2] <= r['start_ms']
+        ):
             yield 'unconfirmed_change'
         elif (
-            kind in ('interception', 'duel')
+            r.get('evidence') not in ('defense', 'contest')
+            and kind in ('interception', 'duel')
             and (kind != 'duel' or r['success'])
             and (key(r) not in gains or paired not in losses or opponent(gains[key(r)]) != paired)
         ):
@@ -100,19 +108,29 @@ def _links(rows, window):
             if gain and gain['possession_id']:
                 losses[gain['possession_id']] = r
     latest = {}
-    recent_shots = defaultdict(lambda: deque(maxlen=2))
+    shots = defaultdict(list)
     for r in rows:
-        # Shot responses come from the same extractor as the shot. Respect the
-        # original one-second block window and leave ambiguous cases unlinked.
         if r['kind'] == 'shot':
-            recent_shots[r['period'], r['side']].append(r)
-        elif r['kind'] in ('shot_block', 'save'):
+            shots[r['period'], r['side']].append(r)
+    linked = set()
+    for r in rows:
+        # A specialist alert is centred on a contact window. Only pair it
+        # with a shot corroborated by the same detector, including early windows.
+        if r['kind'] in ('shot_block', 'save'):
             other = 'away' if r['side'] == 'home' else 'home'
-            options = [
-                s for s in recent_shots.get((r['period'], other), []) if 0 <= r['start_ms'] - s['start_ms'] <= 1000
-            ]
-            if len(options) == 1:
+
+            def matches(shot, response=r):
+                dt = response['start_ms'] - shot['start_ms']
+                if response.get('evidence') == 'lineblock':
+                    return shot.get('evidence') in ('keeper_contact', 'release') and -220 <= dt <= 1300
+                if response.get('evidence') == 'held':
+                    return shot.get('evidence') == 'held' and 0 <= dt <= 1200
+                return 0 <= dt <= 1000
+
+            options = [s for s in shots[r['period'], other] if matches(s)]
+            if len(options) == 1 and options[0]['id'] not in linked:
                 r['shot_id'] = options[0]['id']
+                linked.add(r['shot_id'])
         seq = r['possession_id']
         if not seq:
             continue
@@ -132,7 +150,7 @@ def _links(rows, window):
         ):
             p['shot_id'] = r['id']
         loss = losses.pop(seq, None)
-        if loss and loss['side'] != r['side'] and 0 < r['start_ms'] - loss['start_ms'] <= window:
+        if loss and loss['side'] != r['side'] and 0 < r['start_ms'] - loss['end_ms'] <= window:
             loss['shot_id'] = r['id']
 
 
@@ -150,8 +168,12 @@ def _rate(rows, match, pitch, policy):
                     event['shot_id'] = None
                 attempts.append(dict(**event, success=r['success']))
             continue
-        if r['start_xy']:
-            x, y = r['start_xy']
+        # Attribute the player at release, locate the loss at the actual transfer.
+        if kind == 'turnover':
+            event['t'] = r['end_ms']
+        point = (r['end_xy'] or r['start_xy']) if kind == 'turnover' else r['start_xy']
+        if point:
+            x, y = point
             event.update(
                 x_m=x,
                 y_m=y,
@@ -165,13 +187,13 @@ def _rate(rows, match, pitch, policy):
             continue
         # A recovery alone is not evidence of an interception. Unattributed saves
         # must not silently default to the only goalkeeper in the roster.
-        if kind in ('recovery', 'carry') or (kind == 'save' and not event['player_id']):
+        if kind in ('recovery', 'carry', 'pickup') or (kind == 'save' and not event['player_id']):
             continue
         actions.append(
             dict(
                 **event,
                 side=r['side'],
-                kind='recovery' if kind == 'interception' else kind,
+                kind={'interception': 'recovery', 'tackle': 'duel'}.get(kind, kind),
                 success=r['success'],
                 on_target=r['on_target'],
                 source='cv' if kind == 'shot' else 'ledger',
@@ -201,7 +223,7 @@ def _statistics(rows):
             counts['counter_shots'] += int(bool(r['shot_id']))
         elif kind == 'shot':
             counts['on_target'] += int(r['on_target'] is True)
-        elif kind == 'duel':
+        elif kind in ('duel', 'tackle'):
             counts['won'] += int(r['success'])
         teams[r['side']].update(counts)
         if r['player_id']:

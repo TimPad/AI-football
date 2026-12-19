@@ -5501,7 +5501,9 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "pass" | "carry" | "shot" | "shot_block" | "save" | "turnover" | "recovery" | "interception" | "duel";
+            kind: "pass" | "carry" | "shot" | "shot_block" | "save" | "turnover" | "recovery" | "interception" | "duel" | "tackle" | "pickup";
+            /** Evidence */
+            evidence?: string | null;
             /**
              * Team
              * @enum {string}
@@ -5513,7 +5515,7 @@ export interface components {
              */
             side: "home" | "away";
             /** Track Id */
-            track_id: number;
+            track_id: number | null;
             /** Recipient Track Id */
             recipient_track_id: number | null;
             /** Opponent Track Id */
