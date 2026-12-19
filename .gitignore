@@ -20,6 +20,7 @@ runs/
 .env
 node_modules/
 web/dist/
+web/dist-static/
 web/test-results/
 web/playwright-report/
 .pytest_cache/

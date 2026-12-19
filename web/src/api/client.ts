@@ -20,6 +20,8 @@ export class ApiError extends Error {
   }
 }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // Снимок для статического хостинга читает файлы; в обычной сборке ветка вырезается целиком.
+  if (import.meta.env.VITE_STATIC_SITE === '1') return (await import('./static')).staticApi<T>(path, options);
   const headers = new Headers(options.headers);
   const audience = path.startsWith('/captain/') ? 'captain' : 'admin';
   const requestCsrf = csrf[audience];

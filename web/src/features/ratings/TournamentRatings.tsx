@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { all, api } from '../../api/client';
 import type { Entry } from '../../api/domain';
+import { STATIC_SITE } from '../../api/static';
 import { useSortable } from '../../components/sortable';
 import { Empty, Field, Loading, Modal, useLoad } from '../../components/ui';
 import { CommandStatus, useRatingCommand } from './commands';
@@ -316,9 +317,16 @@ function Rankings({
               ))}
             </select>
           </Field>
-          <Field label="Стадия турнира">
-            <input value={stage} placeholder="Например, Группа A" onChange={(e) => filter(setStage, e.target.value)} />
-          </Field>
+          {/* Стадия вводится текстом — её выборок нет в снимке для статического хостинга. */}
+          {!STATIC_SITE && (
+            <Field label="Стадия турнира">
+              <input
+                value={stage}
+                placeholder="Например, Группа A"
+                onChange={(e) => filter(setStage, e.target.value)}
+              />
+            </Field>
+          )}
           <Field label="Список">
             <select value={qualification} onChange={(e) => filter(setQualification, e.target.value)}>
               <option value="">Все игроки</option>

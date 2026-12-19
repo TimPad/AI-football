@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { STATIC_SITE, snapshotInfo } from '../../api/static';
 import './shell.css';
 
 export function PublicShell() {
@@ -25,16 +26,39 @@ export function PublicShell() {
               Матчи
             </Link>
             <NavLink to="/watch/tournaments">Турниры</NavLink>
-            <SignInMenu />
+            {!STATIC_SITE && <SignInMenu />}
           </nav>
         </div>
       </header>
       <main className="public-main" id="main-content" tabIndex={-1}>
         <Outlet />
       </main>
-      <footer className="public-footer">AI Football · Матчи, расписание и трансляции</footer>
+      <footer className="public-footer">
+        AI Football · Матчи, расписание и трансляции
+        {STATIC_SITE && <SnapshotNote />}
+      </footer>
     </div>
   );
+}
+
+// В снимке данные не обновляются сами: зритель видит, на какой момент они выгружены.
+function SnapshotNote() {
+  const [at, setAt] = useState<string | null>(null);
+  useEffect(() => {
+    snapshotInfo()
+      .then((s) => setAt(s.generated_at))
+      .catch(() => setAt(null));
+  }, []);
+  if (!at) return null;
+  const when = new Date(at).toLocaleString('ru-RU', {
+    timeZone: 'Europe/Moscow',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return <> · Данные на {when} (МСК)</>;
 }
 
 // One entry for both cabinets: the guest picks a role, not a page with its own login.

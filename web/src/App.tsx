@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loading } from './components/ui';
 import { PublicShell } from './features/navigation/PublicShell';
 import { PublicProtocolPage } from './features/protocol/PublicProtocolPage';
@@ -28,9 +28,15 @@ const loadingCabinet = (
   </main>
 );
 const loadFailure = () => ({ default: UnavailableCabinet });
-const CabinetRoutes = lazy(() => import('./CabinetRoutes').catch(loadFailure));
+// Снимок для статического хостинга — только для зрителя: кабинеты в него не собираются.
+const STATIC_SITE = import.meta.env.VITE_STATIC_SITE === '1';
+const CabinetRoutes = lazy(() =>
+  STATIC_SITE ? Promise.resolve(loadFailure()) : import('./CabinetRoutes').catch(loadFailure),
+);
 const CaptainRoutes = lazy(() =>
-  import('./features/captain/CaptainRoutes').then((m) => ({ default: m.CaptainRoutes })).catch(loadFailure),
+  STATIC_SITE
+    ? Promise.resolve(loadFailure())
+    : import('./features/captain/CaptainRoutes').then((m) => ({ default: m.CaptainRoutes })).catch(loadFailure),
 );
 export default function App() {
   return (
@@ -45,21 +51,27 @@ export default function App() {
           <Route path="/watch/matches/:id" element={<PublicMatchPage />} />
           <Route path="/watch/players/:id" element={<PublicPlayerHistoryPage />} />
         </Route>
-        <Route
-          path="/captain/*"
-          element={
-            <Suspense fallback={loadingCabinet}>
-              <CaptainRoutes />
-            </Suspense>
-          }
-        />
+        {!STATIC_SITE && (
+          <Route
+            path="/captain/*"
+            element={
+              <Suspense fallback={loadingCabinet}>
+                <CaptainRoutes />
+              </Suspense>
+            }
+          />
+        )}
         <Route path="/protocols/:publicId" element={<PublicProtocolPage />} />
         <Route
           path="*"
           element={
-            <Suspense fallback={loadingCabinet}>
-              <CabinetRoutes />
-            </Suspense>
+            STATIC_SITE ? (
+              <Navigate to="/" replace />
+            ) : (
+              <Suspense fallback={loadingCabinet}>
+                <CabinetRoutes />
+              </Suspense>
+            )
           }
         />
       </Routes>

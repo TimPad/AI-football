@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!!**/dist",
+      "!!**/dist-static",
       "!!**/test-results",
       "!!**/playwright-report",
       "!src/api/types.ts",
