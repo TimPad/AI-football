@@ -396,6 +396,8 @@ def ball_events(
                     raw,
                     evidence[period - 1] if evidence is not None else None,
                     touches,
+                    registration=registration,
+                    venue=venue,
                 )
             ledger.extend(rows)
         for e in span_events:

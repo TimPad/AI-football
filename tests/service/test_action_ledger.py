@@ -218,3 +218,19 @@ def test_only_corroborated_shot_and_one_save_per_touch():
     assert view['rows'][0]['shot_id'] == view['rows'][1]['id']
     assert view['rows'][2]['skip'] == 'keeper_response'
     assert score([dict(shot, evidence=None), dict(save, start_ms=1500)])['rows'][1]['shot_id'] is None
+
+
+def test_touchline_pass_only_bridges_a_short_internal_gap_on_one_uncut_track():
+    tracks = [
+        dict(track_id=1, role='player', intervals=[[0, 1], [3, 6]]),
+        dict(track_id=2, role='player', intervals=[[0, 6]]),
+    ]
+    p = entry('pass', 1, 2000, recipient_track_id=2, success=True, end_ms=2600)
+    assert score([p], tracks=tracks)['rows'][0]['player_id'] is None
+    p['evidence'] = 'touchline'
+    assert score([p], tracks=tracks)['rows'][0]['player_id'] == 'p'
+    tracks[0]['intervals'] = [[0, 1], [5, 6]]
+    assert score([p], tracks=tracks)['rows'][0]['player_id'] is None
+    tracks[0]['intervals'] = [[0, 1]]
+    tracks.append(dict(track_id=4, split_from=1, role='player', intervals=[[3, 6]]))
+    assert score([p], tracks=tracks)['rows'][0]['player_id'] is None

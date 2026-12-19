@@ -316,9 +316,13 @@ def review_actions(
     raw,
     special,
     touches=(),
+    *,
+    registration=None,
+    venue=None,
 ):
     from aifootball.analytics.action_ledger import _point
     from aifootball.analytics.shot_review import review_shots
+    from aifootball.analytics.team_transfer import recover_transfers
 
     obs = Observations(ball, players, tracks, owners, stops, replays)
 
@@ -384,4 +388,5 @@ def review_actions(
                 if kind:
                     result.append(action(kind, r['team'], r['start_ms'], r['track_id'], 'contest'))
     _restart_losses(result, obs, action, attack, width)
+    recover_transfers(result, obs, action, track_ids, attack, length, width, (tracks, raw, registration, venue))
     return sorted(result, key=lambda r: (r['start_ms'], r['kind']))

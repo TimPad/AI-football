@@ -14,13 +14,26 @@ def _actor_index(tracks, assigned, sides):
     for t in tracks:
         parts[t.get('split_from', t['track_id'])].append(t)
 
-    def actor(tid, ms, side):
+    def actor(tid, ms, side, *, touchline=False):
         if tid is None or ms is None:
             return None, 'no_track'
         # Half-open at a cut. Allow a rounded final frame if it has no successor.
         candidates = [t for t in parts[tid] if any(round(a * 1000) <= ms < round(b * 1000) for a, b in t['intervals'])]
         if not candidates:
             candidates = [t for t in parts[tid] if any(ms == round(b * 1000) for _, b in t['intervals'])]
+        if not candidates and touchline and len(parts[tid]) == 1:
+            # One uncut part must bracket the pitch-mask gap. The processor
+            # verifies continuous boxes while the taker is outside the pitch.
+            from itertools import pairwise
+
+            from aifootball.analytics.interceptions import CONTROL_WINDOW_S
+
+            track = parts[tid][0]
+            if any(
+                0 < ms / 1000 - end <= CONTROL_WINDOW_S and 0 < start - ms / 1000 <= CONTROL_WINDOW_S
+                for (_, end), (start, _) in pairwise(track['intervals'])
+            ):
+                candidates = [track]
         if len(candidates) != 1:
             return None, 'ambiguous' if candidates else 'outside_track'
         pid = assigned.get(candidates[0]['track_id'])
@@ -36,7 +49,7 @@ def _actor_index(tracks, assigned, sides):
 def _identify(rows, run_id, side_map, resolve):
     for i, r in enumerate(rows):
         side = side_map[r['team']]
-        pid, reason = resolve(r['track_id'], r['start_ms'], side)
+        pid, reason = resolve(r['track_id'], r['start_ms'], side, touchline=r.get('evidence') == 'touchline')
         recipient = resolve(r['recipient_track_id'], r['end_ms'], side)[0]
         opponent = resolve(r['opponent_track_id'], r['opponent_ms'], 'home' if side == 'away' else 'away')[0]
         key = f'aifootball:ledger:{run_id}:{r["period"]}'
