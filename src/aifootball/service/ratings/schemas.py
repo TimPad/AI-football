@@ -591,11 +591,30 @@ class LedgerRow(BaseModel):
     skip: str | None
 
 
+class FinishReview(BaseModel):
+    """Подсказка по табло и видео. Автор и ассистент требуют проверки."""
+
+    period: int
+    team: Literal['A', 'B']
+    plate: Literal['left', 'right']
+    board_ms: Millis
+    track_id: int
+    at_ms: Millis
+    evidence: Literal['flight', 'redirect', 'shot', 'keeper']
+    assist_track_id: int | None
+    assist_ms: Millis | None
+    side: Literal['home', 'away']
+    player_id: UUID | None
+    assist_player_id: UUID | None
+
+
 class ActionLedgerView(BaseModel):
     """Расчёт по автоматическим событиям, текущим назначениям треков и протоколу. Только для кабинета."""
 
     run_id: UUID
     rows: list[LedgerRow]
+    video_rating_preview: MatchPointsView | None = None
+    finish_review: list[FinishReview] = Field(default_factory=list)
     teams: dict[str, dict[str, int]]
     players: dict[UUID, dict[str, int]]
     rating: MatchPointsView

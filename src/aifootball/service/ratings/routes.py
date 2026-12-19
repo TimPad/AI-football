@@ -295,6 +295,8 @@ def action_ledger_view(mid: UUID, run_id: UUID, db: Session = Depends(get_sessio
     return auto_ledger(
         run_id=run.id,
         ledger=run.events['ledger'],
+        recovery=run.events.get('recovery'),
+        scoreboard=run.report.get('scoreboard'),
         tracks=run.tracks['tracks'],
         assigned=_assigned_players(db, run),
         side_map=run.side_map,

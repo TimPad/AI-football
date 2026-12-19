@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from aifootball.ratings.match_points import load_policy
 from aifootball.ratings.match_points_v2 import load_policy_v2, match_points_v2
-from aifootball.service.ratings.auto import presence, video_roles
+from aifootball.service.ratings.auto import _overlap, presence, video_roles
 
 
 def _actor_index(tracks, assigned, sides):
@@ -14,7 +14,7 @@ def _actor_index(tracks, assigned, sides):
     for t in tracks:
         parts[t.get('split_from', t['track_id'])].append(t)
 
-    def actor(tid, ms, side, *, touchline=False, returned_by=None):
+    def actor(tid, ms, side, *, touchline=False, returned_by=None, team=None):
         if tid is None or ms is None:
             return None, 'no_track'
         # Half-open at a cut. Allow a rounded final frame if it has no successor.
@@ -46,6 +46,8 @@ def _actor_index(tracks, assigned, sides):
                 candidates = [track]
         if len(candidates) != 1:
             return None, 'ambiguous' if candidates else 'outside_track'
+        if team is not None and candidates[0].get('team', team) != team:
+            return None, 'wrong_side'
         pid = assigned.get(candidates[0]['track_id'])
         if pid is None:
             return None, 'unassigned'
@@ -54,6 +56,79 @@ def _actor_index(tracks, assigned, sides):
         return pid, 'assigned'
 
     return actor
+
+
+def _finish_review(goals, side_map, resolve):
+    """The processor can return a finish for each team at one scoreboard change."""
+    if {side_map.get('A'), side_map.get('B')} != {'home', 'away'}:
+        return []
+    plates = {'left': 'home', 'right': 'away'}
+    hints = []
+    for g in goals:
+        side = side_map[g['team']]
+        if plates.get(g['plate']) != side:
+            continue
+        pid, _ = resolve(g['track_id'], g['at_ms'], side, team=g['team'])
+        giver, ms = g['assist_track_id'], g['assist_ms']
+        if giver is not None and giver != g['track_id'] and ms is not None and ms < g['at_ms']:
+            assistant, reason = resolve(giver, ms, side, team=g['team'])
+            if reason == 'unassigned' or (assistant is not None and assistant != pid):
+                hints.append(dict(**g, side=side, player_id=pid, assist_player_id=assistant))
+                continue
+        hints.append(g | dict(side=side, player_id=pid, assist_track_id=None, assist_ms=None, assist_player_id=None))
+    return hints
+
+
+def _keeper_zones(zones, index, owned, side_map, sides, spans, existing):
+    """A track's total frame counts cannot be divided between manually split identities."""
+    frames, near = Counter(), Counter()
+    split = {track['split_from'] for track in index.values() if track.get('split_from') is not None}
+    local = set()
+    for z in zones:
+        tid, team = z['track_id'], z['team']
+        track = index.get(tid)
+        if not track or tid in split or track.get('split_from') is not None or track.get('team') != team:
+            continue
+        if z['frames'] >= 30 and z['near'] * 10 >= 9 * z['frames']:
+            local.add((z['period'], team, tid))
+        pid = owned.get(tid)
+        if pid in spans and sides[pid] == side_map[team]:
+            frames[pid] += z['frames']
+            near[pid] += z['near']
+    candidates = {pid for pid, n in frames.items() if n >= 1500 and near[pid] * 10 >= 7 * n}
+    # Simultaneous candidates on the same side are ambiguous, even if one has more frames.
+    pool = existing | candidates
+    keepers = {
+        pid
+        for pid in candidates
+        if not any(p != pid and sides[p] == sides[pid] and _overlap(spans[p], spans[pid]) for p in pool)
+    }
+    return keepers, local
+
+
+def _recover_saves(rows, saves, resolve, keepers, local):
+    """Enrich a single existing save. Never copy a name from a teammate or a nearby time."""
+    candidates = defaultdict(list)
+    for s in saves:
+        candidates[s['period'], s['team'], s['at_ms']].append(s['track_id'])
+    pending = defaultdict(list)
+    for r in rows:
+        if r['kind'] == 'save' and r['track_id'] is None:
+            pending[r['period'], r['team'], r['start_ms']].append(r)
+    for (period, team, ms), matches in pending.items():
+        if len(matches) != 1:
+            continue
+        r = matches[0]
+        options = candidates.get((period, team, ms), ())
+        if len(options) != 1 or (period, team, options[0]) not in local:
+            continue
+        tid = options[0]
+        pid, reason = resolve(tid, ms, r['side'], team=team)
+        if reason not in ('assigned', 'unassigned'):
+            continue
+        if pid is not None and pid not in keepers:
+            pid, reason = None, 'unconfirmed_keeper'
+        r.update(track_id=tid, player_id=pid, identity=reason)
 
 
 def _identify(rows, run_id, side_map, resolve):
@@ -287,16 +362,75 @@ def _statistics(rows):
     return teams, dict(players)
 
 
-def auto_ledger(*, run_id, ledger, tracks, assigned, side_map, lineup, protocol, pitch, duration_ms, players_on_pitch):
+def _video_preview(hints, board, rows, match, pitch, policy):
+    """Private what-if for a score-only protocol, never fill or reorder protocol events."""
+    if (
+        not board
+        or not hints
+        or any(g['own_goal'] or g['player_id'] or g['assist_id'] or g['t'] is not None for g in match['goals'])
+    ):
+        return None
+    if Counter(g['side'] for g in hints) != Counter(g['side'] for g in match['goals']):
+        return None
+    markers = {(g['side'], g['period'], round(1000 * g['t_s'])) for g in board['goals']}
+    if (
+        len(markers) != len(board['goals'])
+        or len(markers) != len(hints)
+        or markers != {(h['plate'], h['period'], h['board_ms']) for h in hints}
+    ):
+        return None
+    moments = sorted(h['at_ms'] for h in hints)
+    if any(b - a < 2500 for a, b in zip(moments, moments[1:])):
+        return None
+    goals = [
+        dict(
+            id=f'video-{h["at_ms"]}',
+            side=h['side'],
+            player_id=h['player_id'],
+            assist_id=h['assist_player_id'],
+            t=h['at_ms'],
+            own_goal=False,
+        )
+        for h in hints
+    ]
+    # Do not award extra shot points for a finish or for a cross first
+    # classified as a shot. Rebuild dependent links on a private copy.
+    contacts = {(h['side'], ms) for h in hints for ms in (h['at_ms'], h['assist_ms']) if ms is not None}
+    attempts = [
+        r | dict(shot_id=None) for r in rows if not (r['kind'] == 'shot' and (r['side'], r['start_ms']) in contacts)
+    ]
+    _links(attempts, policy['shot_window_ms'])
+    return _rate(attempts, match | dict(goals=goals), pitch, policy)
+
+
+def auto_ledger(
+    *,
+    run_id,
+    ledger,
+    tracks,
+    assigned,
+    side_map,
+    lineup,
+    protocol,
+    pitch,
+    duration_ms,
+    players_on_pitch,
+    recovery=None,
+    scoreboard=None,
+):
     """Replay with existing identity bindings and protocol facts only. Never read action labels."""
     sides = {p['player_id']: p['side'] for p in lineup}
     index = {t['track_id']: t for t in tracks}
     owned = {tid: pid for tid, pid in assigned.items() if pid in sides and tid in index}
     spans = presence(index, owned, sides, duration_ms, players_on_pitch)
+    recovery = recovery or {}
+    resolve = _actor_index(tracks, owned, sides)
+    # Existing role/identity decisions must survive a replay with optional evidence.
+    keeper_ids = {pid for pid, role in video_roles(index, owned, spans, sides).items() if role == 'goalkeeper'}
+    supported, local = _keeper_zones(recovery.get('zones', ()), index, owned, side_map, sides, spans, keeper_ids)
     keepers = {'home': [], 'away': []}
-    for pid, role in video_roles(index, owned, spans, sides).items():
-        if role == 'goalkeeper':
-            keepers[sides[pid]].append(dict(player_id=pid, intervals=spans[pid]))
+    for pid in sorted(keeper_ids | supported):
+        keepers[sides[pid]].append(dict(player_id=pid, intervals=spans[pid]))
     goals = [
         dict(
             id=e['id'],
@@ -311,11 +445,13 @@ def auto_ledger(*, run_id, ledger, tracks, assigned, side_map, lineup, protocol,
     ]
     cards = [dict(player_id=e.get('player_id'), card=e['card']) for e in protocol if e['kind'] == 'card']
     policy = load_policy_v2()
-    rows = list(_identify(ledger, run_id, side_map, _actor_index(tracks, owned, sides)))
+    rows = list(_identify(ledger, run_id, side_map, resolve))
     times = {(g['side'], g['t']) for g in goals if g['t'] is not None}
     for r, reason in zip(rows, _classify(rows, times), strict=True):
         r['skip'] = reason
     usable = [r for r in rows if not r['skip']]
+    if recovery.get('saves'):
+        _recover_saves(usable, recovery['saves'], resolve, supported, local)
     _links(usable, policy['shot_window_ms'])
     match = dict(
         lineup=lineup,
@@ -328,11 +464,14 @@ def auto_ledger(*, run_id, ledger, tracks, assigned, side_map, lineup, protocol,
     )
     rating = _rate(usable, match, pitch, policy)
     teams, players = _statistics(usable)
+    hints = _finish_review(recovery.get('goals', ()), side_map, resolve)
     return dict(
         teams=teams,
         players=players,
         run_id=str(run_id),
         rows=rows,
+        finish_review=hints,
+        video_rating_preview=_video_preview(hints, scoreboard, usable, match, pitch, policy),
         rating=rating,
         goals_without_time=sum(g['t'] is None for g in goals),
         presence_ms={pid: sum(b - a for a, b in intervals) for pid, intervals in spans.items()},

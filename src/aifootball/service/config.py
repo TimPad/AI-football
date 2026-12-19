@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     analysis_review_video_root: Path | None = None
     analysis_video_tracker: Literal['arc-gta', 'bytetrack', 'auto'] = 'bytetrack'
     analysis_ball_model: str | None = None
+    analysis_scoreboard: Path | None = None
+    analysis_goal_ball_model: str | None = None
     analysis_video_action_ledger: bool = True
     analysis_zip_limit: int = 100 * 1024 * 1024
     analysis_unpacked_limit: int = 300 * 1024 * 1024

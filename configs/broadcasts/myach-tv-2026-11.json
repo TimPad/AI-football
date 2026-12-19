@@ -3,5 +3,7 @@
   "frame": [1920, 1080],
   "left": [252, 76, 50, 28],
   "right": [356, 76, 50, 28],
-  "digits": "dark"
+  "digits": "dark",
+  "max_digit_share": 0.35,
+  "min_change": 0.015
 }

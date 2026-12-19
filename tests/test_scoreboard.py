@@ -111,3 +111,30 @@ def test_scoreboard_from_video_reads_both_plates(tmp_path):
     assert board['final'] == {'left': 2, 'right': 1}
     assert [(g['side'], round(g['t_s'])) for g in board['goals']] == [('left', 6), ('right', 14), ('left', 20)]
     assert board['overlay'] == 'test'
+
+
+def test_compact_template_rejects_title_cards_and_small_compression_changes(tmp_path):
+    from aifootball.perception.scoreboard import scoreboard_from_plates
+
+    path = tmp_path / 'compact.json'
+    path.write_text(
+        json.dumps(
+            dict(
+                name='compact',
+                frame=[100, 80],
+                left=[10, 20, 24, 40],
+                right=[58, 20, 24, 40],
+                max_digit_share=0.35,
+                min_change=0.015,
+            )
+        )
+    )
+    overlay = load_overlay(path)
+    left = timeline([(0, 0), (18, 1)], 26)
+    left[8:16, 0, :13] = 0
+    left[18:26, :18, :] = 0
+    right = timeline([(0, 0)], 26)
+    assert plate_changes(left, FPS, []) != [18.0]
+    result = scoreboard_from_plates(dict(left=left, right=right), overlay, [], [(0.0, 26.0)])
+    assert result['final'] == dict(left=1, right=0)
+    assert result['goals'][0]['t_s'] == 18.0

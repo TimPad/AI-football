@@ -242,6 +242,10 @@ def test_package_with_ball_is_contract_3(venue, tmp_path, experiment):
     )
     assert ('possession_review' in result.report) == experiment
     assert ('ledger' in result.events) == experiment
+    assert ('recovery' in result.events) == experiment
+    if experiment:
+        assert result.events['recovery']['goals'] == []
+        assert result.events['recovery']['model_sha256'] is None
     if experiment:
         [review] = result.report['possession_review']['periods']
         assert result.report['possession_review']['method'] == 'pressure-v5'

@@ -53,6 +53,8 @@ def replay(source, result, snapshot, players_on_pitch):
     view = auto_ledger(
         run_id=result.manifest['run_id'],
         ledger=result.events['ledger'],
+        recovery=result.events.get('recovery'),
+        scoreboard=result.report.get('scoreboard'),
         tracks=snapshot['tracks'],
         assigned={int(t): pid for t, pid in snapshot['assigned'].items()},
         side_map=snapshot['side_map'],

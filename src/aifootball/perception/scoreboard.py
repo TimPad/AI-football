@@ -33,6 +33,10 @@ class Overlay:
     right: tuple[int, int, int, int]
     digits: str = 'dark'  # тёмные цифры на светлой плашке или 'light'
 
+    # Small plates need a stricter mask against title cards and compression noise.
+    max_digit_share: float = VISIBLE[1]
+    min_change: float = THRESHOLD
+
     def scaled(self, size: tuple[int, int]) -> 'Overlay':
         sx, sy = size[0] / self.frame[0], size[1] / self.frame[1]
 
@@ -50,7 +54,13 @@ def load_overlay(path: Path) -> Overlay:
     digits = raw.get('digits', 'dark')
     if digits not in ('dark', 'light'):
         raise ValueError(f'digits: dark или light, а не {digits}')
-    return Overlay(str(raw['name']), tuple(int(v) for v in raw['frame']), boxes['left'], boxes['right'], digits)
+    maximum = float(raw.get('max_digit_share', VISIBLE[1]))
+    change = float(raw.get('min_change', THRESHOLD))
+    if not VISIBLE[0] < maximum <= 1 or not 0 < change < 1:
+        raise ValueError(f'Неверные пороги маски табло в {path}')
+    return Overlay(
+        str(raw['name']), tuple(int(v) for v in raw['frame']), boxes['left'], boxes['right'], digits, maximum, change
+    )
 
 
 def read_plates(video: Path, overlay: Overlay, size: tuple[int, int], fps: int = FPS) -> dict[str, np.ndarray]:
@@ -72,16 +82,18 @@ def read_plates(video: Path, overlay: Overlay, size: tuple[int, int], fps: int =
     }
 
 
-def plate_changes(frames: np.ndarray, fps: float, replays, digits: str = 'dark') -> list[float]:
+def plate_changes(
+    frames: np.ndarray, fps: float, replays, digits: str = 'dark', *, max_digit_share=VISIBLE[1], min_change=THRESHOLD
+) -> list[float]:
     """Времена голов одной плашки, с: момент сразу после последнего кадра со старым счётом."""
     masks = frames < 128 if digits == 'dark' else frames >= 128
 
     def differ(a, b):
-        return (a != b).mean() > THRESHOLD
+        return (a != b).mean() > min_change
 
     def hidden(t, m):
         share = m.mean()
-        return not VISIBLE[0] <= share <= VISIBLE[1] or any(
+        return not VISIBLE[0] <= share <= max_digit_share or any(
             a - REPLAY_PAD_S <= t <= b + REPLAY_PAD_S for a, b in replays
         )
 
@@ -127,5 +139,14 @@ def board_goals(changes: dict[str, list[float]], spans) -> dict:
 def scoreboard_from_video(video: Path, overlay: Overlay, size: tuple[int, int], replays, spans) -> dict:
     """Блок scoreboard отчёта: шаблон, итог по плашкам и голы с таймом и временем от его начала."""
     plates = read_plates(video, overlay, size)
-    changes = {side: plate_changes(frames, FPS, replays, overlay.digits) for side, frames in plates.items()}
+    return scoreboard_from_plates(plates, overlay, replays, spans)
+
+
+def scoreboard_from_plates(plates, overlay, replays, spans):
+    changes = {
+        side: plate_changes(
+            frames, FPS, replays, overlay.digits, max_digit_share=overlay.max_digit_share, min_change=overlay.min_change
+        )
+        for side, frames in plates.items()
+    }
     return {'source': 'broadcast', 'overlay': overlay.name, **board_goals(changes, spans)}

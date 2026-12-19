@@ -420,6 +420,10 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help='Шаблон табло трансляции (configs/broadcasts/*.json): голы и минуты по табло в отчёте',
     )
+    job.add_argument(
+        '--goal-ball-model',
+        help='Модель из --models для повторного поиска мяча у голов с табло. Нужны --scoreboard и --experimental-possession.',
+    )
     reuse = sub.add_parser(
         'reuse-cv',
         help='Завести каталог обработки задания с новой плашкой повтора из каталога прежнего: детекция и привязка '
@@ -515,6 +519,7 @@ def main(argv=None) -> int:
                 ball_model=args.ball_model,
                 tracker=args.tracker,
                 scoreboard=args.scoreboard,
+                goal_ball_model=args.goal_ball_model,
                 experimental_possession=args.experimental_possession,
             )
         except ValueError as exc:

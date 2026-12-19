@@ -4,6 +4,7 @@ import json
 import math
 import re
 import stat
+from bisect import bisect_right
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -620,6 +621,12 @@ def validate_result(source, limits=Limits()):
         if 'events.json' in files
         else None
     )
+    if events and events.get('recovery'):
+        markers = {
+            (g['side'], g['period'], round(1000 * g['t_s'])) for g in (report.get('scoreboard') or {}).get('goals', ())
+        }
+        for g in events['recovery']['goals']:
+            ensure((g['plate'], g['period'], g['board_ms']) in markers, 'Нет соответствующего гола на табло')
     understanding = None
     if 'understanding.json' in files:
         from aifootball.understanding.schema import validate_understanding
@@ -767,7 +774,7 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 'aerial_receipt',
             ),
             'shot': ('held', 'keeper_contact', 'release', 'restart_cross'),
-            'save': ('lineblock', 'held'),
+            'save': ('lineblock', 'held', 'rebound'),
             'shot_block': ('keeper_response',),
         }
         ensure('evidence' not in row or proof in allowed.get(row['kind'], ()), 'Неверное свидетельство действия')
@@ -796,6 +803,13 @@ def _validate_ledger(rows, index, pitch, duration, limits):
             and all(row[k] is None or type(row[k]) is bool for k in ('success', 'on_target')),
             'Неверный исход действия',
         )
+        if proof == 'rebound':
+            ensure(
+                not row['excluded']
+                and index[tid]['team'] == row['team']
+                and any(round(a * 1000) <= start <= round(b * 1000) for a, b in index[tid]['intervals']),
+                'Нет вратаря в момент отскока',
+            )
         if proof == 'keeper_flight':
             from aifootball.analytics.interceptions import CONTROL_WINDOW_S
             from aifootball.perception.ball import MAX_PASS_FLIGHT_S
@@ -881,11 +895,98 @@ def _validate_ledger(rows, index, pitch, duration, limits):
             numeric(row['confidence'], 'уверенность действия', maximum=1)
 
 
+def _validate_recovery(value, ledger, index, duration, limits):
+    """Private observations only. A scoreboard plate does not identify a team yet."""
+    ensure(
+        isinstance(value, dict) and set(value) == {'model_sha256', 'zones', 'saves', 'goals'},
+        'Неверные поля recovery',
+    )
+    if value['model_sha256'] is not None:
+        hash_value(value['model_sha256'], 'модель recovery')
+    last_ms = round(duration * 1000)
+
+    def time_ok(ms):
+        return type(ms) is int and 0 <= ms <= last_ms
+
+    def check_track(tid, team, ms=None):
+        ensure(
+            type(tid) is int and tid in index and index[tid]['team'] == team,
+            'Трек recovery не принадлежит команде',
+        )
+        if ms is not None:
+            # Times come from samples rounded to milliseconds, intervals remain in seconds.
+            spans = index[tid]['intervals']
+            pos = bisect_right(spans, ms, key=lambda span: round(span[0] * 1000))
+            ensure(
+                pos > 0 and ms <= round(spans[pos - 1][1] * 1000),
+                'Время recovery вне трека',
+            )
+
+    def rows(section, extra):
+        records = value[section]
+        fields = {'team', 'period', 'track_id'} | extra
+        ensure(isinstance(records, list) and len(records) <= limits.events, f'Неверный список recovery.{section}')
+        for row in records:
+            ensure(
+                isinstance(row, dict)
+                and set(row) == fields
+                and type(row['period']) is int
+                and 1 <= row['period'] <= 100
+                and row['team'] in ('A', 'B'),
+                f'Неверная запись recovery.{section}',
+            )
+            if 'at_ms' in fields:
+                ensure(time_ok(row['at_ms']), 'Неверное время recovery')
+            check_track(row['track_id'], row['team'], row.get('at_ms'))
+            yield row
+
+    zones = set()
+    for row in rows('zones', {'frames', 'near'}):
+        key = row['period'], row['team'], row['track_id']
+        ensure(
+            key not in zones
+            and type(row['near']) is int
+            and type(row['frames']) is int
+            and 0 <= row['near'] <= row['frames']
+            and row['frames'] > 0,
+            'Неверные наблюдения у ворот',
+        )
+        zones.add(key)
+
+    unassigned = {
+        (r['period'], r['team'], r['start_ms'])
+        for r in ledger
+        if r['kind'] == 'save' and r['track_id'] is None and not r['excluded']
+    }
+    for row in rows('saves', {'at_ms'}):
+        key = row['period'], row['team'], row['at_ms']
+        ensure(key in unassigned, 'Нет свободного сейва в журнале действий')
+        unassigned.remove(key)
+
+    goals = set()
+    for row in rows('goals', {'plate', 'board_ms', 'at_ms', 'evidence', 'assist_track_id', 'assist_ms'}):
+        ensure(
+            row['period'] <= 10
+            and row['plate'] in ('left', 'right')
+            and time_ok(row['board_ms'])
+            and row['evidence'] in ('shot', 'keeper', 'flight', 'redirect'),
+            'Неверные данные гола recovery',
+        )
+        key = row['period'], row['team'], row['plate'], row['board_ms']
+        ensure(key not in goals, 'Повтор гола recovery')
+        goals.add(key)
+        giver, ms = row['assist_track_id'], row['assist_ms']
+        if giver is not None or ms is not None:
+            ensure(giver != row['track_id'] and time_ok(ms) and ms < row['at_ms'], 'Неверная голевая передача')
+            check_track(giver, row['team'], ms)
+
+
 def validate_events(value, index, pitch, duration, limits=Limits()):
     """events.json: события по мячу, привязанные к трекам пакета, внутри видео и площадки."""
     try:
         ensure(
-            set(value) - {'candidates', 'interceptions', 'ledger'} == {'schema_version', 'ball', 'kinds', 'events'}
+            set(value) - {'candidates', 'interceptions', 'ledger', 'recovery'}
+            == {'schema_version', 'ball', 'kinds', 'events'}
             and value['schema_version'] == '1',
             'Неверная структура events.json',
         )
@@ -938,6 +1039,9 @@ def validate_events(value, index, pitch, duration, limits=Limits()):
             ensure(within(event['start_xy']) and within(event['end_xy']), 'Точка события вне площадки')
             numeric(event['confidence'], 'уверенность события', maximum=1)
         _validate_ledger(value.get('ledger', []), index, pitch, duration, limits)
+        if 'recovery' in value:
+            ensure('ledger' in value, 'Для recovery нужен журнал действий')
+            _validate_recovery(value['recovery'], value['ledger'], index, duration, limits)
         candidates = value.get('candidates', [])
         ensure(isinstance(candidates, list) and len(candidates) <= limits.events, 'Неверные кандидаты ударов')
         previous = 0

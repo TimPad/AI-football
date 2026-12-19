@@ -535,6 +535,7 @@ def package_result(
     evidence_files=None,
     models=None,
     scoreboard=None,
+    goal_ball_model=None,
     experimental_possession=False,
 ):
     from tempfile import TemporaryDirectory
@@ -552,6 +553,10 @@ def package_result(
     from aifootball.report.track_review import track_storyboards
     from aifootball.venue import load_venue
 
+    ensure(
+        not goal_ball_model or (scoreboard and experimental_possession and models),
+        'Для --goal-ball-model нужны --scoreboard, --experimental-possession и --models',
+    )
     job = read_job(job_path)
     source = source_for_job(job, video_path)
     artifacts, output_path = Path(artifacts), Path(output_path)
@@ -693,6 +698,30 @@ def package_result(
         possession_video=Path(video_path) if experimental_possession else None,
         ownership_log=ownership_log,
     )
+    if events is not None and 'ledger' in events:
+        from aifootball.cli import read_registration
+        from aifootball.processor.recovery import build_recovery
+
+        board = report.get('scoreboard')
+        camera = read_registration(artifacts, venue)
+        weights = ball_model_path(models, goal_ball_model) if goal_ball_model else None
+        if weights:
+            ensure(camera is not None, 'Для поиска мяча у голов нужна привязка поворотной камеры')
+            ensure(weights.resolve().is_relative_to(Path(models).resolve()), 'Модель вне папки оператора')
+        events['ledger'], events['recovery'] = build_recovery(
+            ledger=events['ledger'],
+            state=normalized,
+            tracks=tracks,
+            spans=spans,
+            index={t['track_id']: t for t in indexed},
+            venue=venue,
+            board=board,
+            replays=(registration or {}).get('replays', []),
+            registration=camera,
+            video=Path(video_path),
+            weights=weights,
+            raw=schemas.read(artifacts / 'detections.parquet', 'detections') if camera is not None else None,
+        )
     if ownership_log:
         report['possession_review'] = {
             'method': 'pressure-v5',
@@ -856,6 +885,7 @@ def process_job(
     ball_model=None,
     tracker='bytetrack',
     scoreboard=None,
+    goal_ball_model=None,
     experimental_possession=False,
 ):
     from aifootball.processor.cv import run_cv
@@ -913,6 +943,7 @@ def process_job(
                 partial_recording=partial_recording,
                 models=models,
                 scoreboard=scoreboard,
+                goal_ball_model=goal_ball_model,
                 experimental_possession=experimental_possession,
             )
     work = Path(work_dir) if work_dir is not None else Path(output_path).parent / ('processor-' + uuid4().hex)
@@ -962,6 +993,7 @@ def process_job(
             evidence_files=evidence,
             models=models,
             scoreboard=scoreboard,
+            goal_ball_model=goal_ball_model,
             experimental_possession=experimental_possession,
         )
 
