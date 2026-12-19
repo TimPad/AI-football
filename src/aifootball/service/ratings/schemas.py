@@ -530,3 +530,42 @@ class MatchPointsView(BaseModel):
     # Откуда время на площадке для плюс-минуса: ручное участие или фрагменты видео; None — неизвестно.
     on_court_source: Literal['manual', 'video'] | None
     policy: MatchPointsPolicy
+
+
+class LedgerRow(BaseModel):
+    id: UUID
+    period: int
+    kind: Literal['pass', 'carry', 'shot', 'shot_block', 'save', 'turnover', 'recovery', 'interception', 'duel']
+    team: Literal['A', 'B']
+    side: Literal['home', 'away']
+    track_id: int
+    recipient_track_id: int | None
+    opponent_track_id: int | None
+    start_ms: int
+    end_ms: int
+    opponent_ms: int | None
+    start_xy: list[float] | None
+    end_xy: list[float] | None
+    direction: Literal['left', 'right', 'unknown']
+    success: bool | None
+    on_target: bool | None
+    confidence: float | None
+    player_id: UUID | None
+    recipient_id: UUID | None
+    opponent_id: UUID | None
+    possession_id: UUID | None
+    shot_id: UUID | None
+    identity: str
+    skip: str | None
+
+
+class ActionLedgerView(BaseModel):
+    """Расчёт по автоматическим событиям, текущим назначениям треков и протоколу. Только для кабинета."""
+
+    run_id: UUID
+    rows: list[LedgerRow]
+    teams: dict[str, dict[str, int]]
+    players: dict[UUID, dict[str, int]]
+    rating: MatchPointsView
+    goals_without_time: int
+    presence_ms: dict[UUID, int]

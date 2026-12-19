@@ -14,6 +14,7 @@ from aifootball.service.ratings.match_points import preview_match_points, public
 from aifootball.service.ratings.models import ActionVersion, ParticipationVersion
 from aifootball.service.ratings.operations import participation_overview, participation_view, save_participation
 from aifootball.service.ratings.schemas import (
+    ActionLedgerView,
     ActionsOverview,
     ActionsSave,
     ActionsView,
@@ -274,3 +275,32 @@ def public_match_points_view(
     db: Session = Depends(get_session),
 ):
     return public_match_points(db, mid, model_version)
+
+
+@router.get(
+    '/matches/{mid}/action-ledger', response_model=ActionLedgerView, dependencies=[Depends(require_analytics_reader)]
+)
+def action_ledger_view(mid: UUID, run_id: UUID, db: Session = Depends(get_session)):
+    from aifootball.service.analysis.queries import _assigned_players
+    from aifootball.service.analysis.routes import scoped_run
+    from aifootball.service.matches.operations import get_match_view
+    from aifootball.service.ratings.ledger import auto_ledger
+
+    run = scoped_run(db, mid, run_id)
+    if 'ledger' not in (run.events or {}):
+        raise DomainError('not_found', 'В этом прогоне нет журнала автоматических действий', status=404)
+    if not run.side_map or {run.side_map.get(t) for t in ('A', 'B')} != {'home', 'away'}:
+        raise DomainError('side_map', 'Сначала сопоставьте команды матча', status=409)
+    view = get_match_view(db, mid)
+    return auto_ledger(
+        run_id=run.id,
+        ledger=run.events['ledger'],
+        tracks=run.tracks['tracks'],
+        assigned=_assigned_players(db, run),
+        side_map=run.side_map,
+        lineup=[{**p, 'player_id': str(p['player_id'])} for p in view['lineup']],
+        protocol=view['protocol']['events'],
+        pitch=run.report['pitch'],
+        duration_ms=round(run.manifest['source_video']['duration_s'] * 1000),
+        players_on_pitch=view['regulation']['rules']['players_on_pitch'],
+    )

@@ -1,0 +1,265 @@
+"""Private replay of processor evidence. No action versions, manual marks or writes."""
+
+from collections import Counter, defaultdict, deque
+from uuid import NAMESPACE_URL, uuid5
+
+from aifootball.ratings.match_points import load_policy
+from aifootball.ratings.match_points_v2 import load_policy_v2, match_points_v2
+from aifootball.service.ratings.auto import presence, video_roles
+
+
+def _actor_index(tracks, assigned, sides):
+    """IDs in the ledger are original package IDs, even after multiple splits in a review."""
+    parts = defaultdict(list)
+    for t in tracks:
+        parts[t.get('split_from', t['track_id'])].append(t)
+
+    def actor(tid, ms, side):
+        if tid is None or ms is None:
+            return None, 'no_track'
+        # Half-open at a cut. Allow a rounded final frame if it has no successor.
+        candidates = [t for t in parts[tid] if any(round(a * 1000) <= ms < round(b * 1000) for a, b in t['intervals'])]
+        if not candidates:
+            candidates = [t for t in parts[tid] if any(ms == round(b * 1000) for _, b in t['intervals'])]
+        if len(candidates) != 1:
+            return None, 'ambiguous' if candidates else 'outside_track'
+        pid = assigned.get(candidates[0]['track_id'])
+        if pid is None:
+            return None, 'unassigned'
+        if sides.get(pid) != side:
+            return None, 'wrong_side'
+        return pid, 'assigned'
+
+    return actor
+
+
+def _identify(rows, run_id, side_map, resolve):
+    for i, r in enumerate(rows):
+        side = side_map[r['team']]
+        pid, reason = resolve(r['track_id'], r['start_ms'], side)
+        recipient = resolve(r['recipient_track_id'], r['end_ms'], side)[0]
+        opponent = resolve(r['opponent_track_id'], r['opponent_ms'], 'home' if side == 'away' else 'away')[0]
+        key = f'aifootball:ledger:{run_id}:{r["period"]}'
+        chain = str(uuid5(NAMESPACE_URL, f'{key}:{r["team"]}:{r["sequence"]}')) if r['sequence'] else None
+        yield dict(
+            **r,
+            id=str(uuid5(NAMESPACE_URL, f'{key}:event:{i}')),
+            side=side,
+            player_id=pid,
+            recipient_id=recipient,
+            opponent_id=opponent,
+            identity=reason,
+            possession_id=chain,
+            shot_id=None,
+        )
+
+
+def _classify(rows, goals):
+    """Keep the original evidence. Only a single event can earn defensive points per recovery."""
+
+    def key(r):
+        return r['period'], r['track_id'], r['start_ms']
+
+    def opponent(r):
+        return r['period'], r['opponent_track_id'], r['opponent_ms']
+
+    live = [r for r in rows if not r['excluded']]
+    gains = {key(r): r for r in live if r['kind'] == 'recovery'}
+    won = {key(r) for r in live if r['kind'] == 'duel' and r['success']}
+    losses = {key(r) for r in live if r['kind'] == 'turnover'}
+    for r in rows:
+        kind = r['kind']
+        paired = opponent(r)
+        if r['excluded']:
+            yield 'stoppage_or_replay'
+        elif kind == 'pass' and r['player_id'] and r['player_id'] == r['recipient_id']:
+            yield 'same_player'
+        elif kind == 'turnover' and (paired not in gains or opponent(gains[paired]) != key(r)):
+            yield 'unconfirmed_change'
+        elif (
+            kind in ('interception', 'duel')
+            and (kind != 'duel' or r['success'])
+            and (key(r) not in gains or paired not in losses or opponent(gains[key(r)]) != paired)
+        ):
+            yield 'unconfirmed_change'
+        elif kind == 'interception' and key(r) in won:
+            yield 'same_contest'
+        elif kind == 'shot' and (r['side'], r['start_ms']) in goals:
+            yield 'protocol_goal'
+        else:
+            yield None
+
+
+def _links(rows, window):
+    """Only direct reception → shot or gain → counter in one observed phase."""
+    gains = {(r['period'], r['track_id'], r['start_ms']): r for r in rows if r['kind'] == 'recovery'}
+    losses = {}
+    for r in rows:
+        if r['kind'] == 'turnover':
+            gain = gains.get((r['period'], r['opponent_track_id'], r['opponent_ms']))
+            if gain and gain['possession_id']:
+                losses[gain['possession_id']] = r
+    latest = {}
+    recent_shots = defaultdict(lambda: deque(maxlen=2))
+    for r in rows:
+        # Shot responses come from the same extractor as the shot. Respect the
+        # original one-second block window and leave ambiguous cases unlinked.
+        if r['kind'] == 'shot':
+            recent_shots[r['period'], r['side']].append(r)
+        elif r['kind'] in ('shot_block', 'save'):
+            other = 'away' if r['side'] == 'home' else 'home'
+            options = [
+                s for s in recent_shots.get((r['period'], other), []) if 0 <= r['start_ms'] - s['start_ms'] <= 1000
+            ]
+            if len(options) == 1:
+                r['shot_id'] = options[0]['id']
+        seq = r['possession_id']
+        if not seq:
+            continue
+        if r['kind'] == 'pass':
+            latest[seq] = r
+        if r['kind'] != 'shot':
+            continue
+        p = latest.pop(seq, None)
+        if (
+            p
+            and p['success']
+            and p['recipient_track_id'] == r['track_id']
+            and p['recipient_id'] == r['player_id']
+            and (not p['player_id'] or p['player_id'] != r['player_id'])
+            and p['end_ms'] <= r['start_ms']
+            and 0 < r['start_ms'] - p['start_ms'] <= window
+        ):
+            p['shot_id'] = r['id']
+        loss = losses.pop(seq, None)
+        if loss and loss['side'] != r['side'] and 0 < r['start_ms'] - loss['start_ms'] <= window:
+            loss['shot_id'] = r['id']
+
+
+def _rate(rows, match, pitch, policy):
+    attempts = []
+    losses = []
+    actions = []
+    for r in rows:
+        kind = r['kind']
+        event = dict(id=r['id'], player_id=r['player_id'], t=r['start_ms'], shot_id=r['shot_id'])
+        if kind == 'pass':
+            if event['player_id']:
+                # Team-level evidence can exist without a uniquely identified recipient.
+                if not r['recipient_id']:
+                    event['shot_id'] = None
+                attempts.append(dict(**event, success=r['success']))
+            continue
+        if r['start_xy']:
+            x, y = r['start_xy']
+            event.update(
+                x_m=x,
+                y_m=y,
+                length_m=pitch['length_m'],
+                width_m=pitch['width_m'],
+                direction=None if r['direction'] == 'unknown' else r['direction'],
+            )
+        if kind == 'turnover':
+            if event['player_id']:
+                losses.append(event)
+            continue
+        # A recovery alone is not evidence of an interception. Unattributed saves
+        # must not silently default to the only goalkeeper in the roster.
+        if kind in ('recovery', 'carry') or (kind == 'save' and not event['player_id']):
+            continue
+        actions.append(
+            dict(
+                **event,
+                side=r['side'],
+                kind='recovery' if kind == 'interception' else kind,
+                success=r['success'],
+                on_target=r['on_target'],
+                source='cv' if kind == 'shot' else 'ledger',
+            )
+        )
+    result = match_points_v2(
+        match=dict(**match, actions=actions, passes=dict(Counter(r['player_id'] for r in attempts))),
+        attempts=attempts,
+        losses=losses,
+        policy=policy,
+    )
+    result['on_court_source'] = 'video' if match['presence'] else None
+    return result
+
+
+def _statistics(rows):
+    """One event may have several pieces of evidence, never score raw recoveries as interceptions."""
+    teams = {side: Counter() for side in ('home', 'away')}
+    players = defaultdict(Counter)
+    for r in rows:
+        kind = r['kind']
+        counts = Counter({kind: 1})
+        if kind == 'pass':
+            counts['completed'] += int(r['success'])
+            counts['chances'] += int(bool(r['shot_id']))
+        elif kind == 'turnover':
+            counts['counter_shots'] += int(bool(r['shot_id']))
+        elif kind == 'shot':
+            counts['on_target'] += int(r['on_target'] is True)
+        elif kind == 'duel':
+            counts['won'] += int(r['success'])
+        teams[r['side']].update(counts)
+        if r['player_id']:
+            if kind == 'pass' and not r['recipient_id']:
+                counts['chances'] = 0
+            players[r['player_id']].update(counts)
+        else:
+            teams[r['side']]['without_player'] += 1
+    return teams, dict(players)
+
+
+def auto_ledger(*, run_id, ledger, tracks, assigned, side_map, lineup, protocol, pitch, duration_ms, players_on_pitch):
+    """Replay with existing identity bindings and protocol facts only. Never read action labels."""
+    sides = {p['player_id']: p['side'] for p in lineup}
+    index = {t['track_id']: t for t in tracks}
+    owned = {tid: pid for tid, pid in assigned.items() if pid in sides and tid in index}
+    spans = presence(index, owned, sides, duration_ms, players_on_pitch)
+    keepers = {'home': [], 'away': []}
+    for pid, role in video_roles(index, owned, spans, sides).items():
+        if role == 'goalkeeper':
+            keepers[sides[pid]].append(dict(player_id=pid, intervals=spans[pid]))
+    goals = [
+        dict(
+            id=e['id'],
+            side=e['side'],
+            player_id=e.get('player_id'),
+            assist_id=e.get('assist_id'),
+            own_goal=bool(e.get('own_goal')),
+            t=e.get('video_ms'),
+        )
+        for e in protocol
+        if e['kind'] == 'goal' and e.get('side') in keepers
+    ]
+    cards = [dict(player_id=e.get('player_id'), card=e['card']) for e in protocol if e['kind'] == 'card']
+    policy = load_policy_v2()
+    rows = list(_identify(ledger, run_id, side_map, _actor_index(tracks, owned, sides)))
+    times = {(g['side'], g['t']) for g in goals if g['t'] is not None}
+    for r, reason in zip(rows, _classify(rows, times), strict=True):
+        r['skip'] = reason
+    usable = [r for r in rows if not r['skip']]
+    _links(usable, policy['shot_window_ms'])
+    match = dict(
+        lineup=lineup,
+        goals=goals,
+        cards=cards,
+        goalkeepers=keepers,
+        presence=spans,
+        partial=['passes', 'shots', 'saves', 'duels', 'recoveries', 'shot_blocks', 'turnovers'],
+        policy=load_policy(),
+    )
+    rating = _rate(usable, match, pitch, policy)
+    teams, players = _statistics(usable)
+    return dict(
+        teams=teams,
+        players=players,
+        run_id=str(run_id),
+        rows=rows,
+        rating=rating,
+        goals_without_time=sum(g['t'] is None for g in goals),
+        presence_ms={pid: sum(b - a for a, b in intervals) for pid, intervals in spans.items()},
+    )

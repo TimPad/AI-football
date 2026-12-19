@@ -217,6 +217,7 @@ def main():
             models=settings.analysis_video_models,
             tracker=settings.analysis_video_tracker,
             ball_model=settings.analysis_ball_model,
+            experimental_possession=settings.analysis_video_action_ledger,
         )
 
     while True:

@@ -2220,6 +2220,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/action-ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Action Ledger View */
+        get: operations["action_ledger_view_api_v1_matches__mid__action_ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tournaments/{tid}/matches": {
         parameters: {
             query?: never;
@@ -3138,6 +3155,38 @@ export interface components {
              * @default
              */
             notes: string;
+        };
+        /**
+         * ActionLedgerView
+         * @description Расчёт по автоматическим событиям, текущим назначениям треков и протоколу. Только для кабинета.
+         */
+        ActionLedgerView: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Rows */
+            rows: components["schemas"]["LedgerRow"][];
+            /** Teams */
+            teams: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** Players */
+            players: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            rating: components["schemas"]["MatchPointsView"];
+            /** Goals Without Time */
+            goals_without_time: number;
+            /** Presence Ms */
+            presence_ms: {
+                [key: string]: number;
+            };
         };
         /** ActionLink */
         "ActionLink-Input": {
@@ -5438,6 +5487,72 @@ export interface components {
             context: {
                 [key: string]: unknown;
             };
+        };
+        /** LedgerRow */
+        LedgerRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Period */
+            period: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pass" | "carry" | "shot" | "shot_block" | "save" | "turnover" | "recovery" | "interception" | "duel";
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "home" | "away";
+            /** Track Id */
+            track_id: number;
+            /** Recipient Track Id */
+            recipient_track_id: number | null;
+            /** Opponent Track Id */
+            opponent_track_id: number | null;
+            /** Start Ms */
+            start_ms: number;
+            /** End Ms */
+            end_ms: number;
+            /** Opponent Ms */
+            opponent_ms: number | null;
+            /** Start Xy */
+            start_xy: number[] | null;
+            /** End Xy */
+            end_xy: number[] | null;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "left" | "right" | "unknown";
+            /** Success */
+            success: boolean | null;
+            /** On Target */
+            on_target: boolean | null;
+            /** Confidence */
+            confidence: number | null;
+            /** Player Id */
+            player_id: string | null;
+            /** Recipient Id */
+            recipient_id: string | null;
+            /** Opponent Id */
+            opponent_id: string | null;
+            /** Possession Id */
+            possession_id: string | null;
+            /** Shot Id */
+            shot_id: string | null;
+            /** Identity */
+            identity: string;
+            /** Skip */
+            skip: string | null;
         };
         /** LegView */
         LegView: {
@@ -15499,6 +15614,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MatchPointsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    action_ledger_view_api_v1_matches__mid__action_ledger_get: {
+        parameters: {
+            query: {
+                run_id: string;
+            };
+            header?: never;
+            path: {
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionLedgerView"];
                 };
             };
             /** @description Validation Error */

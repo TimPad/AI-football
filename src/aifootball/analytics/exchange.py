@@ -666,11 +666,92 @@ def validate_result(source, limits=Limits()):
     return ValidatedResult(manifest, report, tracks, checks, files, content_hash, understanding, events)
 
 
+def _validate_ledger(rows, index, pitch, duration, limits):
+    kinds = {'pass', 'carry', 'shot', 'shot_block', 'save', 'turnover', 'recovery', 'interception', 'duel'}
+    fields = {
+        'period',
+        'kind',
+        'team',
+        'track_id',
+        'start_ms',
+        'end_ms',
+        'start_xy',
+        'end_xy',
+        'direction',
+        'sequence',
+        'recipient_track_id',
+        'opponent_track_id',
+        'opponent_ms',
+        'success',
+        'on_target',
+        'confidence',
+        'excluded',
+    }
+    ensure(isinstance(rows, list) and len(rows) <= limits.events, 'Неверный журнал действий')
+    previous = (0, 0)
+    seen = set()
+    for row in rows:
+        ensure(isinstance(row, dict) and set(row) == fields and row['kind'] in kinds, 'Неверные поля журнала действий')
+        period = row['period']
+        sequence = row['sequence']
+        ensure(
+            type(period) is int
+            and 1 <= period <= 100
+            and (sequence is None or type(sequence) is int and 0 < sequence <= limits.events),
+            'Неверный номер владения',
+        )
+        ensure(
+            row['team'] in ('A', 'B') and row['direction'] in ('left', 'right', 'unknown'), 'Неверная сторона действия'
+        )
+        start, end = row['start_ms'], row['end_ms']
+        ensure(
+            type(start) is int
+            and type(end) is int
+            and 0 <= start <= end <= duration * 1000 + 1
+            and (period, start) >= previous,
+            'Неверное время действия',
+        )
+        previous = (period, start)
+        for key in ('start_xy', 'end_xy'):
+            point = row[key]
+            if point is not None:
+                ensure(isinstance(point, list) and len(point) == 2, 'Неверная позиция действия')
+                numeric(point[0], 'x действия', maximum=pitch['length_m'] + 0.001)
+                numeric(point[1], 'y действия', maximum=pitch['width_m'] + 0.001)
+        tid = row['track_id']
+        ensure(type(tid) is int and tid in index, 'Нет трека действия')
+        token = (period, row['kind'], tid, start)
+        ensure(token not in seen, 'Повтор действия')
+        seen.add(token)
+        for key in ('recipient_track_id', 'opponent_track_id'):
+            other = row[key]
+            ensure(other is None or type(other) is int and other in index and other != tid, 'Нет трека участника')
+        opponent = row['opponent_ms']
+        ensure(
+            (opponent is None) == (row['opponent_track_id'] is None)
+            and (opponent is None or type(opponent) is int and 0 <= opponent <= duration * 1000 + 1),
+            'Неверное время соперника',
+        )
+        ensure(
+            type(row['excluded']) is bool
+            and all(row[k] is None or type(row[k]) is bool for k in ('success', 'on_target')),
+            'Неверный исход действия',
+        )
+        if row['kind'] in ('pass', 'duel'):
+            ensure(type(row['success']) is bool, 'Нет исхода передачи или единоборства')
+        ensure(
+            row['recipient_track_id'] is None or row['kind'] == 'pass' and row['success'],
+            'Неверный получатель действия',
+        )
+        if row['confidence'] is not None:
+            numeric(row['confidence'], 'уверенность действия', maximum=1)
+
+
 def validate_events(value, index, pitch, duration, limits=Limits()):
     """events.json: события по мячу, привязанные к трекам пакета, внутри видео и площадки."""
     try:
         ensure(
-            set(value) - {'candidates', 'interceptions'} == {'schema_version', 'ball', 'kinds', 'events'}
+            set(value) - {'candidates', 'interceptions', 'ledger'} == {'schema_version', 'ball', 'kinds', 'events'}
             and value['schema_version'] == '1',
             'Неверная структура events.json',
         )
@@ -722,6 +803,7 @@ def validate_events(value, index, pitch, duration, limits=Limits()):
             previous = start
             ensure(within(event['start_xy']) and within(event['end_xy']), 'Точка события вне площадки')
             numeric(event['confidence'], 'уверенность события', maximum=1)
+        _validate_ledger(value.get('ledger', []), index, pitch, duration, limits)
         candidates = value.get('candidates', [])
         ensure(isinstance(candidates, list) and len(candidates) <= limits.events, 'Неверные кандидаты ударов')
         previous = 0

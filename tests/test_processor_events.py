@@ -241,6 +241,7 @@ def test_package_with_ball_is_contract_3(venue, tmp_path, experiment):
         package_result(path, video, work, tmp_path / 'result.zip', experimental_possession=experiment)
     )
     assert ('possession_review' in result.report) == experiment
+    assert ('ledger' in result.events) == experiment
     if experiment:
         [review] = result.report['possession_review']['periods']
         assert result.report['possession_review']['method'] == 'pressure-v5'
@@ -362,3 +363,34 @@ def test_fixed_camera_without_ball_model_still_has_no_events(venue, tmp_path):
     work = _artifacts(tmp_path, _pass, meta=False)
     (work / 'meta.json').write_text(json.dumps({'ball_model': None, 'model': 'yolo11m.pt', 'target_fps': FPS}))
     assert ball_events(work, venue, _state(6), [(0.0, 6.0)], {1, 2, 3, 4}, tmp_path) == (None, None)
+
+
+def test_ledger_only_continues_across_an_observed_pass_and_uninterrupted_reception():
+    from aifootball.analytics.action_ledger import period_ledger
+    from aifootball.analytics.events import extract_events
+    from aifootball.perception.ball import ball_owners
+
+    state = _state(6)
+    ball = pl.DataFrame(
+        {
+            'frame_id': list(range(FPS * 6)),
+            'ts': [i / FPS for i in range(FPS * 6)],
+            'x_m': [_pass(i / FPS)[0] for i in range(FPS * 6)],
+            'y_m': [10.0] * (FPS * 6),
+            'interpolated': [False] * (FPS * 6),
+        }
+    ).with_columns(pl.col('frame_id').cast(state.schema['frame_id']))
+    owners = ball_owners(ball, state)
+    events = extract_events(ball, state, 40, 20, {'A': 40, 'B': 0}, owners=owners, stops=[])
+    passed = next(e for e in events if e['kind'] == 'pass')
+    shot = dict(team='A', track_id=2, start_s=owners['ts'].max(), kind='shot', confidence=0.6, on_target=True)
+
+    def ledger(excluded):
+        return period_ledger(1, owners, state, [passed, shot], [], {1, 2}, {'A': 40, 'B': 0}, 40, 20, excluded, [])
+
+    first, second = ledger([])
+    assert first['sequence'] and first['sequence'] == second['sequence']
+    assert first['direction'] == 'right' and first['start_xy'] == [10, 10]
+    stopped, after = ledger([(passed['start_s'], passed['end_s'])])
+    assert stopped['excluded'] and not stopped['sequence']
+    assert after['sequence'] is None

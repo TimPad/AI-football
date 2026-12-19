@@ -236,6 +236,7 @@ def ball_events(
     import polars as pl
 
     from aifootball import schemas
+    from aifootball.analytics.action_ledger import period_ledger
     from aifootball.analytics.events import extract_events, stoppages
     from aifootball.analytics.interceptions import interception_candidates
     from aifootball.analytics.pass_review import review_passes
@@ -278,7 +279,7 @@ def ball_events(
     share = ball.filter(~pl.col('interpolated')).height / frames if frames else 0.0
     if share < EVENTS_MIN_BALL_SHARE:
         return None, f'Передачи не рассчитаны: мяч найден лишь в {share:.0%} кадров — модель мяча не подходит записи'
-    events, candidates, interceptions = [], [], []
+    events, candidates, interceptions, ledger = [], [], [], []
     reconstruct = neighbors = None
     if possession_video is not None and tracks is not None and own and registration is not None and models:
         from aifootball.perception.adjacent_frames import adjacent_track
@@ -300,7 +301,7 @@ def ball_events(
         reconstruct = partial(kick_in_track, possession_video, **camera)
         neighbors = partial(adjacent_track, possession_video, **camera)
     replays = (meta.get('camera_registration') or {}).get('replays', [])
-    for span in spans:
+    for period, span in enumerate(spans, 1):
         part = in_period(state, [span])
         sides = defending_sides(part)
         attack = {sides[0]: venue.length_m, sides[1]: 0.0} if sides else None
@@ -315,10 +316,15 @@ def ball_events(
                 possession_video, span_ball, part, owners, tracks, raw, registration, venue, [*stops, *replays]
             )
         span_events = extract_events(span_ball, part, venue.length_m, venue.width_m, attack, owners=owners, stops=stops)
+        extra = []
         if changes:
             original = extract_events(
                 span_ball, part, venue.length_m, venue.width_m, attack, owners=initial, stops=stops
             )
+            # reconcile intentionally returns only inputs needed by the original detectors.
+            # Preserve the other evidence without feeding it back into the pass detector.
+            extra = [e for e in original if e['kind'] in ('save', 'shot_block')]
+            extra.extend(e for e in span_events if e['kind'] == 'carry')
             span_events = reconcile(original, span_events, changes)
         pass_changes = []
         if possession_video is not None and tracks is not None:
@@ -340,11 +346,37 @@ def ball_events(
             if possession_video is not None:
                 audit['pass_changes'] = pass_changes
             ownership_log.append(audit)
+        touches = []
         if tracks is not None:
-            interceptions.extend(
+            touches = [
                 e
                 for e in interception_candidates(span_ball, part, tracks, span_events, replays)
                 if e['track_id'] in track_ids and e['opponent_track_id'] in track_ids
+            ]
+            interceptions.extend(touches)
+        if possession_video is not None:
+            if changes:
+                releases = {(e['opponent_track_id'], e['opponent_s']) for e in span_events if e['kind'] == 'recovery'}
+                extra.extend(
+                    e
+                    for e in original
+                    if (e['track_id'], e['start_s']) in releases
+                    and (e['kind'] == 'turnover' or e['kind'] == 'duel' and not e['success'])
+                )
+            ledger.extend(
+                period_ledger(
+                    period,
+                    owners,
+                    part,
+                    span_events + extra,
+                    touches,
+                    track_ids,
+                    attack,
+                    venue.length_m,
+                    venue.width_m,
+                    stops,
+                    replays,
+                )
             )
         for e in span_events:
             if e['kind'] == 'shot' and e['team'] in ('A', 'B'):
@@ -390,6 +422,7 @@ def ball_events(
         'schema_version': '1',
         'ball': {'model': name, 'sha256': sha, 'frames_with_ball': round(share, 3)},
         'kinds': list(EVENT_KINDS),
+        **({'ledger': ledger} if possession_video is not None else {}),
         'events': events,
         'candidates': candidates,
         **({'interceptions': sorted(interceptions, key=lambda e: e['start_s'])} if tracks is not None else {}),
