@@ -750,7 +750,17 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 'contest_turn',
             ),
             'recovery': ('restart', 'corner_exit', 'cross_claim', 'contest_turn'),
-            'pass': ('restart', 'team_flight', 'touchline', 'cross_claim', 'contest_turn', 'pass_through', 'pressing'),
+            'pass': (
+                'restart',
+                'team_flight',
+                'touchline',
+                'cross_claim',
+                'contest_turn',
+                'pass_through',
+                'pressing',
+                'kickoff',
+                'kick_in_return',
+            ),
             'shot': ('held', 'keeper_contact', 'release', 'restart_cross'),
             'save': ('lineblock', 'held'),
             'shot_block': ('keeper_response',),
@@ -793,7 +803,20 @@ def _validate_ledger(rows, index, pitch, duration, limits):
                 row['success'] is False and not row['excluded'] and start < end == opponent,
                 'Неверное свидетельство ошибочной передачи',
             )
-        if proof in ('team_flight', 'touchline'):
+        if proof in ('kickoff', 'kick_in_return'):
+            from aifootball.analytics.events import MIN_PASS_FLIGHT_S
+            from aifootball.analytics.interceptions import CONTROL_WINDOW_S
+
+            ensure(
+                not row['excluded']
+                and row['start_xy'] is not None
+                and row['end_xy'] is not None
+                and row['sequence'] is None
+                and opponent is None
+                and MIN_PASS_FLIGHT_S * 1000 <= end - start <= CONTROL_WINDOW_S * 1000,
+                'Неверное свидетельство возобновления игры',
+            )
+        if proof in ('team_flight', 'touchline', 'kickoff', 'kick_in_return'):
             ensure(
                 row['success'] is True and row['recipient_track_id'] is not None and row['end_ms'] > start,
                 'Нет подтверждения приёма',

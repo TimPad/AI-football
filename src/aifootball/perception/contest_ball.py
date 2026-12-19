@@ -44,10 +44,10 @@ def _rim(image, point, radius):
         return np.array([x, y]) + delta
 
 
-def _views(image):
+def _views(image, *, scales=(0.375, 0.45)):
     # At close range a 22–44px ball is larger than most training examples.
     # Return it to the detector's scale without changing the confidence cut.
-    for scale, contrast, flip in product((0.375, 0.45), (False, True), (False, True)):
+    for scale, contrast, flip in product(scales, (False, True), (False, True)):
         resized = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         pad = (TILE - len(resized)) // 2
         crop = cv2.copyMakeBorder(resized, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(114, 114, 114))

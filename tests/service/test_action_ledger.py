@@ -244,3 +244,16 @@ def test_pass_attribution_only_skips_the_flagged_attempt(reason):
     assert [r['skip'] for r in view['rows']] == [reason, None]
     assert view['teams']['home']['pass'] == view['players']['p']['pass'] == 1
     assert parts(view, 'p') == parts(score([real]), 'p')
+
+
+def test_kick_in_identity_requires_return_before_reception_without_a_cut():
+    p = entry('pass', 1, 4000, recipient_track_id=2, success=True, end_ms=4600, evidence='kick_in_return')
+    tracks = [
+        dict(track_id=1, role='player', intervals=[[0, 1], [4.3, 6]]),
+        dict(track_id=2, role='player', intervals=[[0, 6]]),
+    ]
+    assert score([p], tracks=tracks)['rows'][0]['player_id'] == 'p'
+    for change in (dict(evidence='touchline'), dict(end_ms=4200), dict(end_ms=5800)):
+        assert score([p | change], tracks=tracks)['rows'][0]['player_id'] is None
+    tracks.append(dict(track_id=4, split_from=1, role='player', intervals=[[6, 7]]))
+    assert score([p], tracks=tracks)['rows'][0]['player_id'] is None
