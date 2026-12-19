@@ -321,8 +321,10 @@ def review_actions(
     venue=None,
     measure_contest=None,
     measure_restart=None,
+    pressure_changes=(),
 ):
     from aifootball.analytics.action_ledger import _point
+    from aifootball.analytics.defense_loss import link_defense_losses
     from aifootball.analytics.failed_transfer import recover_contests, recover_crosses
     from aifootball.analytics.loss_review import review_losses
     from aifootball.analytics.pass_attribution import review_pass_attribution
@@ -358,10 +360,14 @@ def review_actions(
         )
 
     live = review_shots(rows, obs, raw, action, special, attack, width)
+    defenses = []
     if special is not None:
         for e in special:
             if e['kind'] != 'save':
-                live.append(action(e['kind'], e['team'], e['ms'], obs.defender(e, touches), 'defense'))
+                defense = action(e['kind'], e['team'], e['ms'], obs.defender(e, touches), 'defense')
+                live.append(defense)
+                if e['kind'] in ('tackle', 'interception'):
+                    defenses.append((defense, e['control_ms']))
     shots = [r for r in live if r['kind'] == 'shot' and not r['excluded'] and r.get('evidence') != 'restart_cross']
     gains = {(r['track_id'], r['start_ms']): r['start_xy'] for r in live if r['kind'] == 'recovery'}
     verified = set()
@@ -403,4 +409,6 @@ def review_actions(
         recover_restarts(result, obs, action, tracks, track_ids, length, width, measure_restart)
     review_pass_attribution(result, obs)
     review_losses(result, obs, action, track_ids, length, width)
+    if defenses:
+        link_defense_losses(result, obs, action, track_ids, defenses, pressure_changes, length, width)
     return sorted(result, key=lambda r: (r['start_ms'], r['kind']))

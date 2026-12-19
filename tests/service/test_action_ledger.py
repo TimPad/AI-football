@@ -271,3 +271,33 @@ def test_aerial_pass_and_later_loss_are_charged_to_distinct_players():
     assert not view['players']['p'].get('turnover')
     assert view['players']['q']['turnover'] == view['teams']['home']['turnover'] == 1
     assert view['teams']['away']['recovery'] == 1
+
+
+def test_defense_loss_requires_a_unique_reverse_link_in_the_same_period():
+    loss = entry(
+        'turnover',
+        1,
+        1500,
+        end_ms=2100,
+        end_xy=[22, 8],
+        evidence='defense_loss',
+        opponent_track_id=3,
+        opponent_ms=2100,
+        sequence=None,
+    )
+    take = entry('tackle', 3, 1900, evidence='defense', opponent_track_id=1, opponent_ms=1500, success=True)
+    view = score([loss, take])
+    assert view['teams']['home']['turnover'] == view['teams']['away']['tackle'] == 1
+    assert not view['teams']['away'].get('recovery')
+    assert score([loss, take], {3: 'r'})['teams']['home']['turnover'] == 1
+    for invalid in [
+        [],
+        [take, take],
+        [take | dict(excluded=True)],
+        [take | dict(period=2)],
+        [take | dict(team='A')],
+        [take | dict(opponent_ms=1550)],
+        [take | dict(kind='pickup')],
+        [take | dict(start_ms=2200)],
+    ]:
+        assert score([loss, *invalid])['rows'][0]['skip'] == 'unconfirmed_change'

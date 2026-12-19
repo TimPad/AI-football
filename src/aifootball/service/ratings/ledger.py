@@ -96,6 +96,10 @@ def _classify(rows, goals):
     gains = {key(r): r for r in live if r['kind'] == 'recovery'}
     won = {key(r) for r in live if r['kind'] == 'duel' and r['success']}
     losses = {key(r) for r in live if r['kind'] == 'turnover'}
+    defenses = defaultdict(list)
+    for r in live:
+        if r.get('evidence') == 'defense' and r['kind'] in ('tackle', 'interception') and r['opponent_ms'] is not None:
+            defenses[opponent(r)].append(r)
     for r in rows:
         kind = r['kind']
         paired = opponent(r)
@@ -112,6 +116,18 @@ def _classify(rows, goals):
             yield r['evidence']
         elif kind == 'pass' and r['player_id'] and r['player_id'] == r['recipient_id']:
             yield 'same_player'
+        elif kind == 'turnover' and r.get('evidence') == 'defense_loss':
+            # The defender may be anonymous even when the subsequent holder is known.
+            matches = defenses[key(r)]
+            if (
+                len(matches) != 1
+                or matches[0]['side'] == r['side']
+                or matches[0]['track_id'] not in (None, r['opponent_track_id'])
+                or not r['start_ms'] < matches[0]['start_ms'] <= r['end_ms'] == r['opponent_ms']
+            ):
+                yield 'unconfirmed_change'
+            else:
+                yield None
         elif kind == 'turnover' and (
             paired not in gains
             or opponent(gains[paired]) != key(r)

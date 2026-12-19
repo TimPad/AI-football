@@ -406,6 +406,7 @@ def ball_events(
                     venue=venue,
                     measure_contest=measure_contest,
                     measure_restart=measure_restart,
+                    pressure_changes=changes,
                 )
             ledger.extend(rows)
         for e in span_events:
