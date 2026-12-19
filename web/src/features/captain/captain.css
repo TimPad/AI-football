@@ -1,22 +1,88 @@
-.captain-shell > header {
+.captain-shell {
+  min-height: 100dvh;
+  padding-top: 8px;
+}
+.captain-shell > .captain-top {
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 14px 28px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  flex-wrap: wrap;
+  font-size: 14px;
+  min-height: 56px;
+  width: min(1220px, calc(100% - 16px));
+  margin: auto;
 }
-.captain-shell > header > span {
+.captain-top > span {
   margin-left: auto;
-  color: var(--muted);
-}
-.captain-shell > header select {
-  max-width: 260px;
+  color: var(--text-muted);
   min-width: 0;
-  padding: 8px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.captain-top nav {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.captain-top nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted);
+  padding: 8px 14px;
+  font-weight: 560;
+  min-height: 44px;
+  border-radius: 999px;
+}
+.captain-top nav a[aria-current] {
+  background: var(--selected-bg);
+  color: var(--selected-ink);
+  font-weight: 680;
+}
+.captain-top nav a:hover {
+  text-decoration: underline;
+}
+.captain-top nav svg {
+  width: 16px;
+  height: 16px;
+}
+.captain-team-list {
+  padding-block: 8px;
+}
+.captain-team-list > h2 {
+  margin: 12px 0 0;
+}
+.captain-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px 20px;
+  flex-wrap: wrap;
+  padding-block: 16px;
+}
+.captain-list-row + .captain-list-row {
+  border-top: 1px solid var(--border);
+}
+.captain-list-row > div:first-child {
+  min-width: 0;
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.captain-list-row h2,
+.captain-list-row h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.captain-list-row p {
+  margin: 4px 0 0;
+}
+.captain-team-tools select {
+  max-width: min(320px, 100%);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
+  padding: 8px;
+  min-height: 44px;
 }
 .captain-shell > main {
   max-width: 1240px;
@@ -25,10 +91,10 @@
 }
 .captain-team-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   gap: 20px;
 }
-.captain-team-cards > b {
+.captain-team-cards > a > b {
   font-size: 13px;
 }
 .captain-team-tools {
@@ -36,24 +102,67 @@
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-  margin: 18px 0;
+  justify-content: space-between;
+  margin-bottom: 20px;
 }
-.captain-shell .surface + .surface {
+.captain-shell main > .surface + .surface,
+.captain-shell fieldset > .surface + .surface {
   margin-top: 18px;
 }
 .captain-shell .team-fieldset {
   padding: 0;
 }
-@media (max-width: 600px) {
-  .captain-shell > header {
-    padding: 12px;
-    gap: 10px;
+@media (max-width: 760px) {
+  .captain-shell > .captain-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    padding: 6px;
+    border-radius: var(--radius-panel);
   }
-  .captain-shell > header > span {
+  .captain-top .app-logo {
+    padding-inline: 8px;
+    justify-self: start;
+  }
+  .captain-top > span,
+  .captain-top nav svg {
     display: none;
   }
-  .captain-shell > header select {
-    max-width: 180px;
+  .captain-top nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .captain-top nav a {
+    flex-grow: 1;
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .captain-team-tools {
+    gap: 8px;
+  }
+  .captain-team-tools select {
+    width: 100%;
+    max-width: none;
+    font-size: 16px;
+  }
+  .captain-top .icon-button,
+  .captain-list-row .button,
+  .captain-list-row button {
+    min-height: 44px;
+  }
+  .captain-list-row > div:first-child {
+    flex-basis: 100%;
+  }
+  .captain-list-row .row {
+    gap: 6px;
+    width: 100%;
+  }
+  .captain-list-row .row .button {
+    flex-grow: 1;
+    padding-inline: 10px;
+  }
+  .captain-list-row .button svg {
+    display: none;
   }
   .captain-shell > main {
     padding: 20px 12px 40px;
@@ -112,12 +221,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 16px;
-  margin: 18px 0;
+  justify-content: space-between;
+  margin-bottom: 20px;
 }
 .captain-identity-progress progress {
   width: 100%;
   height: 6px;
-  accent-color: var(--accent);
+  accent-color: var(--accent-line);
 }
 .captain-identity-layout {
   display: grid;
@@ -125,8 +235,22 @@
   gap: 20px;
   align-items: start;
 }
-.captain-identity-layout > .surface + .surface {
-  margin-top: 0;
+@media (min-width: 761px) {
+  .captain-identity-layout > nav {
+    grid-row: span 2;
+  }
+}
+.captain-candidates {
+  max-height: 48dvh;
+  overflow-y: auto;
+  padding-inline: 5px;
+  margin-inline: -5px;
+}
+.captain-identity-material {
+  min-width: 0;
+}
+.captain-identity-material select {
+  max-width: 100%;
 }
 .captain-candidate {
   display: flex;
@@ -161,8 +285,14 @@
   width: 100%;
   height: 230px;
   object-fit: contain;
-  background: var(--bg);
+  background: var(--surface-2);
   border-radius: 8px;
+}
+.captain-thumbnails .thumb-missing {
+  max-height: 84px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
 }
 .captain-thumbnails figcaption {
   font-size: 12px;
@@ -170,11 +300,20 @@
   padding: 8px 0;
   line-height: 1.5;
 }
+.captain-review-actions:empty {
+  display: none;
+}
 .captain-review-actions {
-  position: sticky;
-  bottom: 12px;
-  margin-top: 20px !important;
-  box-shadow: 0 4px 20px #0001;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 14px;
+  gap: 12px;
+}
+.captain-review-actions > p {
+  margin: 0;
+  flex: 1 1 260px;
 }
 .captain-review-actions pre {
   overflow: auto;
@@ -184,75 +323,36 @@
   .captain-identity-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .captain-identity-layout > nav {
+  .captain-candidates {
     display: flex;
     gap: 8px;
     overflow-x: auto;
     align-items: center;
-  }
-  .captain-identity-layout > nav > .field {
-    min-width: 140px;
   }
   .captain-candidate {
     min-width: 140px;
   }
   .captain-thumbnails img,
   .captain-thumbnails .thumb-missing {
-    height: 240px;
+    height: 180px;
   }
-  .captain-review-actions {
-    position: static;
+  .captain-identity-progress {
+    font-size: 14px;
+    gap: 8px;
+  }
+  .captain-identity-layout > nav {
+    padding-block: 10px;
+  }
+  .captain-identity-layout > nav .field {
+    margin: 0;
   }
   .captain-review-actions .row {
+    width: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
   .captain-review-actions button {
     white-space: normal;
     min-height: 44px;
-  }
-}
-
-.captain-shell {
-  min-height: 100dvh;
-  padding-top: 8px;
-}
-.captain-shell > header {
-  min-height: 56px;
-  width: min(1220px, calc(100% - 16px));
-  margin: auto;
-}
-.captain-shell > header select {
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-.captain-shell > header > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 760px) {
-  .captain-shell > .captain-top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 8px;
-    padding: 10px 14px;
-    border-radius: var(--radius-panel);
-  }
-  .captain-shell > header > a:not(.app-logo) {
-    grid-row: 2;
-  }
-  .captain-shell > header > span {
-    display: none;
-  }
-  .captain-shell > header > button {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .captain-shell > header select {
-    grid-column: 1 / -1;
-    width: 100%;
-    max-width: none;
-    min-height: 44px;
-    font-size: 16px;
   }
 }

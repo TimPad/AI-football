@@ -1,4 +1,4 @@
-import { ArrowUpRight, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { all, api } from '../../api/client';
@@ -65,7 +65,7 @@ const SETTINGS = [
 ];
 
 // Публикация матча — отметкой в строке расписания: не нужен отдельный раздел «Публикация».
-function onSite(m: Match, scheduleReturn: string) {
+function onSite(m: Match, scheduleReturn: string, visible: boolean) {
   const state = protocolPublicationState(m);
   if (state === 'new_version')
     return (
@@ -79,6 +79,7 @@ function onSite(m: Match, scheduleReturn: string) {
         Готов к публикации →
       </Link>
     );
+  if (m.published_version_id && !visible) return <span className="chip">Протокол опубликован</span>;
   if (m.published_version_id)
     return <span className="chip ok">{m.published_analysis_run_id ? 'На сайте · видео' : 'На сайте'}</span>;
   return m.status === 'ended' ? <span className="chip warn">Не на сайте</span> : null;
@@ -125,6 +126,8 @@ export function TournamentWorkspace({ tournamentId: id }: { tournamentId: string
       setError(e);
     }
   }
+  const matches = new Map(d.matches.map((m) => [m.id, m]));
+  const scheduleReturn = `/tournaments/${id}?${params.toString()}`;
   const canCreate = !d.t.archived && d.rules.length > 0 && d.entries.length >= 2;
   return (
     <div className="tournament-workspace">
@@ -137,31 +140,27 @@ export function TournamentWorkspace({ tournamentId: id }: { tournamentId: string
           </p>
         </div>
         <div className="row">
-          {tab === 'matches' && (
-            <button className="primary" disabled={!canCreate} onClick={() => setCreate(true)}>
+          {tab === 'matches' && canCreate && (
+            <button type="button" className="primary" onClick={() => setCreate(true)}>
               <Plus />
               Создать матч
             </button>
           )}
-          <Link className="public-action" to={`/watch/tournaments/${d.t.id}`}>
-            Страница для зрителей
-            <ArrowUpRight />
-          </Link>
           <TournamentVisibility data={d} onSaved={state.reload} />
         </div>
       </div>
       <ErrorBox error={error} />
-      <TournamentOverview data={d} onSaved={state.reload} />
+      {(tab === 'matches' || tab === 'info') && <TournamentOverview data={d} onSaved={state.reload} />}
       {tab === 'matches' &&
         (!canCreate && !d.matches.length ? (
-          <Empty>Для первого матча добавьте регламент и минимум две команды.</Empty>
+          d.t.archived && <Empty>В архивном турнире нет матчей.</Empty>
         ) : (
           <Schedule
             matches={d.matches.map(scheduleFromPrivate)}
             timezone={d.t.timezone}
             matchHref={(mid) => `/matches/${mid}`}
-            matchState={{ scheduleReturn: `/tournaments/${id}?${params.toString()}` }}
-            extra={(mid) => onSite(d.matches.find((m) => m.id === mid)!, `/tournaments/${id}?${params.toString()}`)}
+            matchState={{ scheduleReturn }}
+            extra={(mid) => onSite(matches.get(mid)!, scheduleReturn, !d.t.archived && d.t.visibility === 'public')}
           />
         ))}
       {tab === 'matches' && (

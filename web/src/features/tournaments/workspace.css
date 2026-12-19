@@ -20,3 +20,46 @@ td small {
 .tournament-workspace > .section-nav {
   margin-bottom: 16px;
 }
+.tournament-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.tournament-name a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+.tournament-published {
+  min-height: 36px;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+.tournament-readiness {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+.tournament-readiness > div:first-child {
+  flex: 1 1 300px;
+}
+.tournament-readiness p {
+  margin: 0;
+}
+.tournament-readiness b + p {
+  margin-top: 6px;
+}
+.tournament-readiness button {
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  .tournament-name a,
+  .tournament-published {
+    min-height: 44px;
+  }
+}

@@ -140,9 +140,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 // Матч перечитывается при смене задачи: ссылку дожидаемся, а не ищем сразу.
 const go = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  if (!['Протокол', 'Видео и статистика'].includes(name)) {
-    const summary = await screen.findByText('Другие настройки матча', { exact: true });
-    if (!summary.closest('details')?.open) await user.click(summary);
+  if (!screen.queryByRole('link', { name })) {
+    await user.click(await screen.findByRole('button', { name: /Другие настройки матча/ }));
   }
   await user.click(await screen.findByRole('link', { name }));
 };
@@ -155,8 +154,9 @@ describe('match workspace', () => {
     // Очередь монтируется после ответа сервера, вне act: эффект React запускает отдельной задачей,
     // и на нагруженной машине findBy* возвращается раньше него.
     await waitFor(() => expect(owners.active).toBe(1));
-    // Старые задачи доступны из раскрывающихся настроек.
-    expect(screen.getByText('Другие настройки матча').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByRole('button', { name: 'Другие настройки матча' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('link', { name: 'Состав' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Сведения' })).toBeVisible();
     await go(user, 'Протокол');
     await go(user, 'Состав');
     expect(await screen.findByText('форма состава')).toBeInTheDocument();

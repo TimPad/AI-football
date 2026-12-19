@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -121,7 +121,7 @@ describe('tournament workspace', () => {
       within(rail)
         .getAllByRole('link')
         .map((a) => a.textContent),
-    ).toEqual(['Кубок Ярославля', 'Таблица', 'Матчи', 'Команды', 'Настройки']);
+    ).toEqual(['Кубок Ярославля', 'Матчи', 'Команды', 'Таблица', 'Настройки']);
     expect(within(rail).getByRole('link', { name: 'Матчи' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: /^Открыть матч Север — Юг/ })).toHaveAttribute('href', '/matches/m1');
   });
@@ -170,4 +170,19 @@ describe('tournament workspace', () => {
     expect(within(block).getAllByRole('button', { name: 'Назначить' })).toHaveLength(1);
     expect(within(block).getByText('Соперник ещё не известен')).toBeInTheDocument();
   });
+});
+
+it('restores the selected schedule across tournament sections, without offering a public link to a draft', async () => {
+  stub();
+  render(<Harness tab="matches&hall_id=h1&day=2026-10-20&status=ended" />);
+  const rail = within(screen.getByRole('navigation', { name: 'Рейл' }));
+  const teams = await rail.findByRole('link', { name: 'Команды' });
+  expect(screen.queryByRole('link', { name: /Страница для зрителей/ })).not.toBeInTheDocument();
+  fireEvent.click(teams);
+  await screen.findByRole('heading', { name: 'Команды турнира' });
+  expect(screen.queryByRole('button', { name: 'Опубликовать страницу турнира' })).not.toBeInTheDocument();
+  expect(rail.getByRole('link', { name: 'Матчи' })).toHaveAttribute(
+    'href',
+    '/tournaments/t1?tab=matches&day=2026-10-20&hall_id=h1&status=ended',
+  );
 });

@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
@@ -24,7 +25,7 @@ export function TournamentOverview({ data: d, onSaved }: { data: Data; onSaved: 
   const [error, setError] = useState<unknown>();
   const next = nextStep(d);
   const draft = d.t.visibility !== 'public';
-  if (!draft && !next) return null;
+  if (d.t.archived || (!draft && !next)) return null;
   async function publish() {
     setBusy(true);
     setError(undefined);
@@ -39,28 +40,26 @@ export function TournamentOverview({ data: d, onSaved }: { data: Data; onSaved: 
   }
   return (
     <section className="surface tournament-readiness">
+      <div>
+        {next && <b>{d.rules.length ? 'Для первого матча нужны две команды' : 'Для первого матча нужен регламент'}</b>}
+        {draft && (
+          <p className="muted">
+            Зрители пока не видят турнир. Протоколы, видеоаналитика и рейтинги публикуются отдельно.
+          </p>
+        )}
+      </div>
       <div className="row wrap">
-        <b>{draft ? 'Черновик турнира' : 'Турнир на сайте'}</b>
-        <span className="muted">
-          Команд: {d.entries.length} · Матчей: {d.matches.length} ·{' '}
-          {d.rules.length ? 'Регламент сохранён' : 'Нет регламента'}
-        </span>
         {next && (
           <Link className="button primary" to={next.href}>
             {next.label}
           </Link>
         )}
-        {draft && !d.t.archived && (
-          <button className={next ? undefined : 'primary'} disabled={busy} onClick={publish}>
+        {draft && (
+          <button type="button" disabled={busy} onClick={publish}>
             Опубликовать страницу турнира
           </button>
         )}
       </div>
-      {draft && (
-        <p className="muted small">
-          Результаты матчей, видеоаналитика и рейтинги публикуются отдельно в своих разделах.
-        </p>
-      )}
       <ErrorBox error={error} />
     </section>
   );
@@ -69,11 +68,22 @@ export function TournamentOverview({ data: d, onSaved }: { data: Data; onSaved: 
 export function TournamentVisibility({ data: d, onSaved }: { data: Data; onSaved: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<unknown>();
+  if (d.t.archived) return null;
   const live = d.t.visibility === 'public';
   return (
     <>
-      {live ? <span className="chip ok">На сайте</span> : <span className="chip">Черновик</span>}
-      {live && !d.t.archived && (
+      {live ? (
+        <Link
+          className="chip ok tournament-published"
+          to={`/watch/tournaments/${d.t.id}`}
+          aria-label="На сайте · Страница для зрителей"
+        >
+          На сайте <ArrowUpRight size={16} aria-hidden="true" />
+        </Link>
+      ) : (
+        <span className="chip">Черновик</span>
+      )}
+      {live && (
         <MoreMenu
           label="Ещё действия с турниром"
           items={[{ label: 'Скрыть страницу турнира', danger: true, onSelect: () => setConfirm(true) }]}

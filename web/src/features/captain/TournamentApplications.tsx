@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { all, api } from '../../api/client';
+import { all } from '../../api/client';
 import type { Team, Tournament } from '../../api/domain';
 import type { components } from '../../api/types';
 import { Check, Empty, Field, Loading, useLoad } from '../../components/ui';
@@ -55,15 +55,15 @@ export function TournamentApplications({
   onSaved?: () => void;
 }) {
   const { session } = useAuth();
-  const [reason, setReason] = useState('');
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState('');
   const state = useLoad(async () => {
     const [applications, invitations, teams] = await Promise.all([
-      api<{ items: Application[] }>(`/tournaments/${tid}/applications?limit=100`),
-      api<{ items: components['schemas']['EntryInvitationView'][] }>(`/tournaments/${tid}/entry-invitations?limit=100`),
+      all<Application>(`/tournaments/${tid}/applications`),
+      all<components['schemas']['EntryInvitationView']>(`/tournaments/${tid}/entry-invitations`),
       all<Team>('/teams'),
     ]);
-    return { applications: applications.items, invitations: invitations.items, teams };
+    return { applications, invitations, teams };
   }, tid);
   const command = useRatingCommand(`aifootball:applications-admin:${session!.id}:${tid}`, () => {
     state.reload();
@@ -75,61 +75,74 @@ export function TournamentApplications({
   return (
     <section className="surface">
       <h2>Заявки капитанов</h2>
-      <p className="muted">Принимается конкретная отправленная версия. Уже созданные матчи сохраняют свои составы.</p>
+      {d.applications.length > 0 && (
+        <p className="muted">Принимается отправленная версия. Составы уже созданных матчей не изменятся.</p>
+      )}
       {!d.applications.length ? (
         <Empty>Отправленных заявок пока нет.</Empty>
       ) : (
-        d.applications.map((a) => (
-          <details className="captain-incoming-application" key={a.id} open={a.status === 'submitted'}>
-            <summary>
-              {a.team_name} · {applicationStatuses[a.status]}
-              {a.submitted_version ? ` · версия №${a.submitted_version.number}` : ''}
-            </summary>
-            {a.submitted_version && (
-              <ul className="captain-frozen-roster">
-                {a.submitted_version.payload.players.map((p) => (
-                  <li key={p.player_id}>
-                    <span>{p.display_name}</span>
-                    <b>№ {p.shirt_number ?? '—'}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {a.reason && <p className="muted">{a.reason}</p>}
-            {a.status === 'submitted' && (
-              <div className="row wrap">
-                <button
-                  className="primary"
-                  disabled={locked || !reason.trim()}
-                  onClick={() =>
-                    void command.execute(`/tournaments/${tid}/applications/${a.id}/accept`, {
-                      expected_revision: a.revision,
-                      version_id: a.submitted_version!.id,
-                      reason,
-                    })
-                  }
-                >
-                  Принять заявку {a.team_name}
-                </button>
-                <button
-                  disabled={locked || !reason.trim()}
-                  onClick={() =>
-                    void command.execute(`/tournaments/${tid}/applications/${a.id}/request-changes`, {
-                      expected_revision: a.revision,
-                      reason,
-                    })
-                  }
-                >
-                  Вернуть на исправление {a.team_name}
-                </button>
-              </div>
-            )}
-          </details>
-        ))
+        d.applications.map((a) => {
+          const key = `${a.id}:${a.revision}`;
+          const reason = reasons[key] ?? '';
+          return (
+            <details className="captain-incoming-application" key={a.id} open={a.status === 'submitted'}>
+              <summary>
+                {a.team_name} · {applicationStatuses[a.status]}
+                {a.submitted_version ? ` · версия №${a.submitted_version.number}` : ''}
+              </summary>
+              {a.submitted_version && (
+                <ul className="captain-frozen-roster">
+                  {a.submitted_version.payload.players.map((p) => (
+                    <li key={p.player_id}>
+                      <span>{p.display_name}</span>
+                      <b>№ {p.shirt_number ?? '—'}</b>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {a.reason && <p className="muted">{a.reason}</p>}
+              {a.status === 'submitted' && a.submitted_version && (
+                <>
+                  <Field label="Комментарий организатора к заявке">
+                    <input
+                      maxLength={1000}
+                      value={reason}
+                      disabled={locked}
+                      onChange={(e) => setReasons({ ...reasons, [key]: e.target.value })}
+                    />
+                  </Field>
+                  <div className="row wrap">
+                    <button
+                      className="primary"
+                      disabled={locked || !reason.trim()}
+                      onClick={() =>
+                        void command.execute(`/tournaments/${tid}/applications/${a.id}/accept`, {
+                          expected_revision: a.revision,
+                          version_id: a.submitted_version!.id,
+                          reason,
+                        })
+                      }
+                    >
+                      Принять заявку {a.team_name}
+                    </button>
+                    <button
+                      disabled={locked || !reason.trim()}
+                      onClick={() =>
+                        void command.execute(`/tournaments/${tid}/applications/${a.id}/request-changes`, {
+                          expected_revision: a.revision,
+                          reason,
+                        })
+                      }
+                    >
+                      Вернуть на исправление {a.team_name}
+                    </button>
+                  </div>
+                </>
+              )}
+            </details>
+          );
+        })
       )}
-      <Field label="Комментарий организатора к заявке">
-        <input maxLength={1000} value={reason} disabled={locked} onChange={(e) => setReason(e.target.value)} />
-      </Field>
       <details>
         <summary>Пригласить команду в турнир</summary>
         <Field label="Команда для приглашения в турнир">

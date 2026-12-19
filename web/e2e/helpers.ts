@@ -7,10 +7,12 @@ export const task = (page: Page, name: string) => {
   return {
     link,
     click: async () => {
-      if (!(await link.isVisible()) && !['Протокол', 'Проверка'].includes(name)) {
-        await page.getByText('Другие настройки матча', { exact: true }).click();
-      }
+      if (['Протокол', 'Проверка', 'Состав', 'Сведения'].includes(name)) return link.click();
+      const toggle = page.locator('button[aria-controls="match-tools"]');
+      if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
       await link.click();
+      // Дождаться смены задачи, прежде чем выбирать следующую в том же меню.
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     },
   };
 };

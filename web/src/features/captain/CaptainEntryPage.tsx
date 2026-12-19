@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { all, api } from '../../api/client';
 import type { components } from '../../api/types';
+import { ListSearch, matchesSearch } from '../../components/ListSearch';
 import { Check, Empty, Field, Loading, useLoad } from '../../components/ui';
+import { useDocumentTitle } from '../../components/useDocumentTitle';
 import { useDraft } from '../protocol/drafts';
 import { CommandStatus, useRatingCommand } from '../ratings/commands';
 import { useCaptainAuth } from './CaptainAuth';
@@ -22,7 +25,12 @@ const closed = (t: Option) => !t.applications_open || (!!t.deadline && Date.pars
 
 export function CaptainApplications() {
   const { id = '' } = useParams();
+  return <TeamApplications key={id} id={id} />;
+}
+
+function TeamApplications({ id }: { id: string }) {
   const { session } = useCaptainAuth();
+  const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const state = useLoad(async () => {
     const [team, applications, options] = await Promise.all([
@@ -35,79 +43,99 @@ export function CaptainApplications() {
   const command = useRatingCommand<Application>(`aifootball:application-create:${session!.id}:${id}`, (a) =>
     navigate(`/captain/applications/${a.id}`),
   );
+  useDocumentTitle(state.data ? `Турниры и заявки · ${state.data.team.name}` : 'Турниры и заявки');
   if (!state.data) return <Loading error={state.error} retry={state.reload} />;
   const d = state.data;
+  const applied = new Set(d.applications.map((a) => a.tournament_id));
+  const applications = d.applications
+    .filter((a) => matchesSearch(a.tournament, query))
+    .sort((a, b) => Number(b.status === 'changes_requested') - Number(a.status === 'changes_requested'));
+  const options = d.options
+    .filter((t) => !applied.has(t.id) && matchesSearch(t, query))
+    .sort((a, b) => Number(!!b.invitation_id) - Number(!!a.invitation_id));
+  const open = options.filter((t) => !closed(t));
+  const ended = options.filter(closed);
   return (
     <>
-      <Link className="breadcrumb" to={`/captain/teams/${id}`}>
-        ← {d.team.name}
-      </Link>
-      <h1>Турниры и заявки</h1>
-      <p className="muted">Состав допускает организатор. Отправка заявки не создаёт турнирную команду автоматически.</p>
-      <section className="surface">
-        <h2>Мои заявки</h2>
-        {d.applications.length ? (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Турнир</th>
-                  <th>Статус</th>
-                  <th>Версия</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.applications.map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <Link to={`/captain/applications/${a.id}`}>{a.tournament.name}</Link>
-                    </td>
-                    <td>{applicationStatuses[a.status]}</td>
-                    <td>{a.submitted_version ? `№${a.submitted_version.number}` : 'Черновик'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty>Пока нет заявок. Выберите турнир ниже.</Empty>
-        )}
-      </section>
-      <section className="surface">
-        <h2>Доступные турниры</h2>
-        <div className="captain-team-cards">
-          {d.options.map((t) => {
-            const existing = d.applications.find((a) => a.tournament_id === t.id);
-            return (
-              <article key={t.id}>
-                <h3>{t.name}</h3>
-                <p className="muted">
-                  {t.season} · {closed(t) ? 'Подача закрыта' : `Подача: ${deadline(t)}`}
-                  {t.invitation_id ? ' · Приглашение организатора' : ''}
-                </p>
-                {existing ? (
-                  <Link className="button" to={`/captain/applications/${existing.id}`}>
-                    Открыть заявку
-                  </Link>
-                ) : (
-                  <button
-                    disabled={closed(t) || d.team.archived || command.locked}
-                    onClick={() =>
-                      void command.execute(`/captain/tournaments/${t.id}/applications`, {
-                        team_id: id,
-                        ...(t.invitation_id ? { invitation_id: t.invitation_id } : {}),
-                      })
-                    }
-                  >
-                    Подготовить заявку
-                  </button>
-                )}
-              </article>
-            );
-          })}
+      <div className="page-head">
+        <div>
+          <h1>{d.team.name}</h1>
+          <p className="muted">{d.team.archived ? 'Команда в архиве' : 'Заявки рассматривает организатор турнира.'}</p>
         </div>
-        <CommandStatus command={command} />
-      </section>
+        <ListSearch label="Найти турнир" value={query} onChange={setQuery} />
+      </div>
+      <CommandStatus command={command} />
+      {!!applications.length && (
+        <section className="surface captain-team-list">
+          <h2>Мои заявки</h2>
+          {applications.map((a) => (
+            <article key={a.id} className="captain-list-row">
+              <div>
+                <h3 id={`tournament-${a.tournament_id}`}>{a.tournament.name}</h3>
+                <p className="muted">
+                  {a.tournament.season} · {a.submitted_version ? `Версия №${a.submitted_version.number}` : 'Черновик'}
+                  {a.status === 'changes_requested' && a.reason && ` · ${a.reason}`}
+                </p>
+              </div>
+              <span
+                className={`chip${a.status === 'changes_requested' ? ' warn' : a.status === 'accepted' ? ' ok' : ''}`}
+              >
+                {applicationStatuses[a.status]}
+              </span>
+              <Link
+                className="button"
+                aria-describedby={`tournament-${a.tournament_id}`}
+                to={`/captain/applications/${a.id}`}
+              >
+                Открыть заявку
+              </Link>
+            </article>
+          ))}
+        </section>
+      )}
+      {!!open.length && (
+        <section className="surface captain-team-list">
+          <h2>Доступные турниры</h2>
+          {open.map((t) => (
+            <article key={t.id} className="captain-list-row">
+              <div>
+                <h3 id={`tournament-${t.id}`}>{t.name}</h3>
+                <p className="muted">
+                  {t.season} · {t.deadline ? `Подать до ${deadline(t)}` : 'Без срока'}
+                </p>
+              </div>
+              {t.invitation_id && <span className="chip ok">Приглашение</span>}
+              <button
+                type="button"
+                aria-describedby={`tournament-${t.id}`}
+                disabled={d.team.archived || command.locked}
+                onClick={() =>
+                  void command.execute(`/captain/tournaments/${t.id}/applications`, {
+                    team_id: id,
+                    ...(t.invitation_id ? { invitation_id: t.invitation_id } : {}),
+                  })
+                }
+              >
+                Подготовить заявку
+              </button>
+            </article>
+          ))}
+        </section>
+      )}
+      {ended.length > 0 && (
+        <details className="surface captain-team-list">
+          <summary>Подача закрыта · {ended.length}</summary>
+          {ended.map((t) => (
+            <p key={t.id}>
+              {t.name} · {t.season}
+              {t.invitation_id && ' · Приглашение'}
+            </p>
+          ))}
+        </details>
+      )}
+      {!applications.length && !options.length && (
+        <Empty>{query.trim() ? 'Совпадений нет' : 'Пока нет заявок и доступных турниров.'}</Empty>
+      )}
     </>
   );
 }
@@ -119,6 +147,7 @@ export function CaptainEntryPage() {
     const team = await api<Team>(`/captain/teams/${application.team_id}`);
     return { application, team };
   }, id);
+  useDocumentTitle(state.data ? `Заявка · ${state.data.application.tournament.name}` : 'Заявка');
   return state.data ? (
     <EntryEditor
       key={`${id}:${state.data.application.revision}`}
@@ -195,7 +224,7 @@ function EntryEditor({
       </div>
       {a.reason && <div className={a.status === 'changes_requested' ? 'warning' : 'draft-banner'}>{a.reason}</div>}
       {closed(a.tournament) && <p className="warning">Подача заявок закрыта. Сохранённая версия остаётся доступной.</p>}
-      <div className="captain-application-columns">
+      <div className={a.submitted_version ? 'captain-application-columns' : undefined}>
         <section className="surface">
           <h2>Черновик заявки</h2>
           <p className="muted">Номера относятся к этому турниру. Отправленная версия сохранится в истории.</p>
@@ -279,41 +308,36 @@ function EntryEditor({
           <CommandStatus command={command} />
           {Boolean(command.error) && <button onClick={onRefresh}>Сверить свежую версию, сохранив ввод</button>}
         </section>
-        <section className="surface">
-          <h2>
-            {a.submitted_version ? `Отправленная версия №${a.submitted_version.number}` : 'Заявка ещё не отправлена'}
-          </h2>
-          {a.submitted_version ? (
-            <>
-              <p className="muted">
-                {a.accepted_version_id === a.submitted_version.id
-                  ? 'Эта версия принята организатором'
-                  : 'Изменения черновика не меняют эту версию'}
-              </p>
-              <ul className="captain-frozen-roster">
-                {a.submitted_version.payload.players.map((p) => (
-                  <li key={p.player_id}>
-                    <span>{p.display_name}</span>
-                    <b>№ {p.shirt_number ?? '—'}</b>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <p className="muted">После отправки здесь появится состав для рассмотрения.</p>
-          )}
-          {(a.versions?.length ?? 0) > 1 && (
-            <details>
-              <summary>История заявок</summary>
-              {a.versions!.map((v) => (
-                <p key={v.id}>
-                  Версия №{v.number} · Игроков: {v.payload.players.length}
-                  {v.id === a.accepted_version_id ? ' · принята' : ''}
-                </p>
+        {a.submitted_version && (
+          <section className="surface">
+            <h2>Отправленная версия №{a.submitted_version.number}</h2>
+            <p className="muted">
+              {a.accepted_version_id === a.submitted_version.id
+                ? 'Эта версия принята организатором'
+                : 'Изменения черновика не меняют эту версию'}
+            </p>
+            <ul className="captain-frozen-roster">
+              {a.submitted_version.payload.players.map((p) => (
+                <li key={p.player_id}>
+                  <span>{p.display_name}</span>
+                  <b>№ {p.shirt_number ?? '—'}</b>
+                </li>
               ))}
-            </details>
-          )}
-        </section>
+            </ul>
+
+            {(a.versions?.length ?? 0) > 1 && (
+              <details>
+                <summary>История заявок</summary>
+                {a.versions!.map((v) => (
+                  <p key={v.id}>
+                    Версия №{v.number} · Игроков: {v.payload.players.length}
+                    {v.id === a.accepted_version_id ? ' · принята' : ''}
+                  </p>
+                ))}
+              </details>
+            )}
+          </section>
+        )}
       </div>
     </>
   );

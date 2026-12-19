@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react';
+import { Plus, Users } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { all, api, post } from '../../api/client';
@@ -116,12 +116,9 @@ export function TournamentList() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Турниры</h1>
-          <p className="muted">Все сезоны и матчи вашего организатора</p>
-        </div>
+        <h1>Турниры</h1>
         <Link className="button primary" to="/tournaments/new">
-          Создать турнир
+          <Plus aria-hidden="true" /> Создать турнир
         </Link>
       </div>
       <div className="list-tools">
@@ -158,28 +155,41 @@ export function TournamentList() {
           </Empty>
         ) : (
           <div className="table-scroll">
-            <table>
+            <table aria-label="Турниры организатора">
               <thead>
                 <tr>
-                  <th>Турнир</th>
-                  <th>Сезон</th>
-                  <th>Даты</th>
-                  <th />
+                  <th scope="col">Турнир</th>
+                  <th scope="col">Сезон</th>
+                  <th scope="col">Даты</th>
+                  <th scope="col">Команды</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((t) => (
                   <tr key={t.id}>
                     <td>
-                      <Link className="strong" to={`/tournaments/${t.id}`}>
-                        {t.name}
-                      </Link>
+                      <div className="tournament-name">
+                        <Link className="strong" to={`/tournaments/${t.id}`}>
+                          {t.name}
+                        </Link>
+                        {t.archived ? (
+                          <span className="chip">В архиве</span>
+                        ) : t.visibility === 'public' ? (
+                          <span className="chip ok">На сайте</span>
+                        ) : (
+                          <span className="chip">Черновик</span>
+                        )}
+                      </div>
                     </td>
                     <td>{t.season}</td>
                     <td>{dateRange(t.starts_on, t.ends_on)}</td>
                     <td>
-                      <Link aria-label={`Открыть ${t.name}`} to={`/tournaments/${t.id}`}>
-                        <ArrowUpRight />
+                      <Link
+                        aria-label={`Команды и заявки турнира ${t.name}`}
+                        title="Команды и заявки"
+                        to={`/tournaments/${t.id}?tab=teams`}
+                      >
+                        <Users aria-hidden="true" />
                       </Link>
                     </td>
                   </tr>

@@ -1,5 +1,5 @@
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { AnalysisOverview, Match } from '../../api/domain';
 import { sections } from '../../api/domain';
@@ -82,6 +82,7 @@ export function nextStep(m: Match, analysis: AnalysisOverview | null): NextStep 
 }
 
 function NextStepCard({ match: m, analytics }: { match: Match; analytics: boolean }) {
+  const { state } = useLocation();
   // Видеоанализ читается только для Админ+ и только когда выбрана камера.
   const needed = analytics && !!m.camera_profile_id;
   const analysis = useLoad(
@@ -103,7 +104,7 @@ function NextStepCard({ match: m, analytics }: { match: Match; analytics: boolea
         <p className="muted">{step.hint}</p>
       </div>
       {step.tab ? (
-        <Link className="button primary" to={`?tab=${step.tab}`}>
+        <Link state={state} className="button primary" to={`?tab=${step.tab}`}>
           {step.action}
           <ArrowRight />
         </Link>
@@ -188,6 +189,7 @@ export function MatchOverview({
 }
 
 function Block({ title, rows }: { title: string; rows: Row[] }) {
+  const { state } = useLocation();
   return (
     <section className="surface">
       <h2>{title}</h2>
@@ -199,7 +201,13 @@ function Block({ title, rows }: { title: string; rows: Row[] }) {
               {!r.ok && <CircleAlert aria-label="Требует внимания" />}
               {r.value}
             </dd>
-            <dd>{r.fix && <Link to={`?tab=${r.fix.tab}`}>{r.fix.text}</Link>}</dd>
+            <dd>
+              {r.fix && (
+                <Link state={state} to={`?tab=${r.fix.tab}`}>
+                  {r.fix.text}
+                </Link>
+              )}
+            </dd>
           </div>
         ))}
       </dl>

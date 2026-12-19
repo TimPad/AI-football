@@ -111,3 +111,46 @@ test('explicit unknown stays in a local draft after reload and a conflicting sav
   expect(screen.getByDisplayValue('Игрока нет в списке')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Подтвердить игроков своей команды' })).toBeDisabled();
 });
+
+test('keeps partially typed reasons visible and names groups consistently while filtering', async () => {
+  const task = {
+    id: 'check',
+    team_name: 'Север',
+    opponent_name: 'Юг',
+    status: 'open',
+    revision: 1,
+    scheduled_at: '2026-10-20T16:00:00Z',
+    groups: ['1', '3,4', '5'].map((id) => ({
+      id,
+      tracks: id.split(',').map((track_id) => ({ track_id: Number(track_id), intervals: [[0, 60]] })),
+    })),
+    players: [{ player_id: 'p1', display_name: 'Иван' }],
+    draft: [{ group_id: '1', player_id: 'p1', kind: 'player', reason: '' }],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify(task))),
+  );
+  render(
+    <MemoryRouter initialEntries={['/captain/identity-tasks/check?filter=unresolved']}>
+      <Routes>
+        <Route path="/captain/identity-tasks/:taskId" element={<CaptainIdentityReview />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('heading', { name: 'Группа 2' })).toBeVisible();
+  expect(screen.getByText('Фрагментов: 4')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Игрок группы 3,4'), { target: { value: 'unknown' } });
+  const save = screen.getByRole('button', { name: 'Сохранить решения' });
+  expect(save).toBeDisabled();
+  const reason = screen.getByLabelText('Причина решения группы 3,4');
+  fireEvent.change(reason, { target: { value: 'Нет' } });
+  fireEvent.change(reason, { target: { value: 'Нет в составе' } });
+  expect(reason).toHaveValue('Нет в составе');
+  expect(save).toBeEnabled();
+  expect(screen.getByRole('progressbar', { name: 'Проверено групп' })).toHaveValue(2);
+  fireEvent.click(screen.getByRole('button', { name: /Следующая без решения/ }));
+  await screen.findByRole('heading', { name: 'Группа 3' });
+  expect(screen.getByLabelText('Игрок группы 5')).toHaveValue('');
+  expect(screen.queryByRole('button', { name: /Группа 2/ })).not.toBeInTheDocument();
+});

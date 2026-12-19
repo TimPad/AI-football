@@ -1,3 +1,4 @@
+import { Plus, Trophy, Users } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, post } from '../../api/client';
@@ -17,16 +18,10 @@ export function CaptainHome() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Мои команды</h1>
-          <p className="muted">Составы, турнирные заявки и проверка игроков</p>
-        </div>
-        <Link className="button" to="/captain/identity-tasks">
-          Проверка игроков
-        </Link>
+        <h1>Мои команды</h1>
         {teams.data?.items.length ? (
           <Link className="button primary" to="/captain/teams/new">
-            Создать команду
+            <Plus aria-hidden="true" /> Создать команду
           </Link>
         ) : null}
       </div>
@@ -40,22 +35,43 @@ export function CaptainHome() {
             увидит её в своём кабинете.
           </p>
           <Link className="button primary" to="/captain/teams/new">
-            Создать команду
+            <Plus aria-hidden="true" /> Создать команду
           </Link>
           <p className="small">
             Если организатор пригласил вас в уже созданную команду, она появится здесь после принятия приглашения.
           </p>
         </section>
       ) : (
-        <div className="captain-team-cards">
+        <section className="surface captain-team-list">
           {teams.data.items.map((t) => (
-            <Link key={t.id} className="surface" to={`/captain/teams/${t.id}`}>
-              <h2>{t.name}</h2>
-              <p className="muted">Игроков: {t.players.length}</p>
-              <b>{t.players.length ? 'Открыть команду →' : 'Добавить игроков →'}</b>
-            </Link>
+            <article key={t.id} className="captain-list-row">
+              <div>
+                <h2>{t.name}</h2>
+                <p className="muted">
+                  {t.archived ? 'В архиве · ' : ''}Игроков: {t.players.length}
+                </p>
+              </div>
+              <div className="row wrap">
+                <Link
+                  className="button"
+                  to={`/captain/teams/${t.id}`}
+                  aria-label={`${t.players.length || t.archived ? 'Состав' : 'Добавить игроков'} · ${t.name}`}
+                >
+                  <Users aria-hidden="true" />
+                  {t.players.length || t.archived ? 'Состав' : 'Добавить игроков'}
+                </Link>
+                <Link
+                  className="button"
+                  to={`/captain/teams/${t.id}/applications`}
+                  aria-label={`Турниры и заявки · ${t.name}`}
+                >
+                  <Trophy aria-hidden="true" />
+                  Турниры и заявки
+                </Link>
+              </div>
+            </article>
           ))}
-        </div>
+        </section>
       )}
     </>
   );
@@ -68,27 +84,11 @@ function TeamContent({ id }: { id?: string }) {
   const { session } = useCaptainAuth();
   const navigate = useNavigate();
   const state = useLoad(() => (id ? api<CaptainTeam>(`/captain/teams/${id}`) : Promise.resolve(null)), id ?? 'new');
+  useDocumentTitle(state.data?.name ? `Состав · ${state.data.name}` : id ? 'Состав команды' : 'Создать команду');
   if (state.data === undefined) return <Loading error={state.error} retry={state.reload} />;
   const team = state.data ?? undefined;
   return (
     <>
-      <Link className="breadcrumb" to="/captain">
-        ← Мои команды
-      </Link>
-      {team && (
-        <div className="captain-team-tools">
-          <Link className="button" to={`/captain/teams/${id}/applications`}>
-            Турниры и заявки
-          </Link>
-          <Link className="button" to="/captain/identity-tasks">
-            Проверка игроков
-          </Link>
-        </div>
-      )}
-      <p className="muted">
-        Капитан ведёт состав своей команды. Исправления общей карточки существующего игрока отправляются организатору
-        как предложение.
-      </p>
       {(team?.profile_proposals?.length ?? 0) > 0 && (
         <section className="surface">
           <h2>Предложения по игрокам</h2>
@@ -123,7 +123,7 @@ function TeamContent({ id }: { id?: string }) {
           else state.reload();
         }}
       />
-      {id && <PlayerRequest teamId={id} onSaved={state.reload} />}
+      {team && !team.archived && <PlayerRequest teamId={team.id} onSaved={state.reload} />}
     </>
   );
 }
@@ -159,8 +159,8 @@ function PlayerRequest({ teamId, onSaved }: { teamId: string; onSaved: () => voi
     <details className="surface">
       <summary>Запросить добавление игрока у организатора</summary>
       <p className="muted">
-        Если игрок уже участвовал за другую команду или импорт требует обращения, организатор проверит карточку и
-        добавит его в ваш состав.
+        Если игрок уже выступал за другую команду, организатор проверит его карточку. Изменения в общей карточке тоже
+        подтверждает организатор.
       </p>
       <form onSubmit={submit}>
         <div className="form-grid">

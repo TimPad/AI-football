@@ -1,4 +1,4 @@
-import { ArrowLeft, History } from 'lucide-react';
+import { ArrowLeft, ChevronDown, CircleAlert, History } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
@@ -36,7 +36,13 @@ const TASKS = [
   { id: 'protocol', label: 'Протокол' },
   { id: 'review', label: 'Видео и статистика' },
 ];
-const PROTOCOL_TABS = new Set(['protocol', 'info', 'lineup', 'history', 'overview']);
+const TOOLS = [
+  { id: 'overview', label: 'Готовность матча' },
+  { id: 'participation', label: 'Участие' },
+  { id: 'actions', label: 'Действия' },
+  { id: 'report', label: 'Предпросмотр' },
+  { id: 'publication', label: 'Публикация и версии' },
+];
 const ANALYTICS_ONLY = new Set(['participation', 'actions']);
 // Редактирующие задачи делят один экземпляр очереди протокола.
 const EDITING = new Set(['protocol', 'lineup', 'info', 'history']);
@@ -64,7 +70,8 @@ export function MatchWorkspace({ matchId }: { matchId: string }) {
       update({ tab }, { replace: true });
   }, [params.get('tab'), tab]);
   const [tick, setTick] = useState(0);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [openedFor, setOpenedFor] = useState<string>();
+  const toolsOpen = openedFor === location.key;
   const runParam = params.get('run_id');
   const editRun = isUuid(runParam) ? (runParam ?? undefined) : undefined;
   // Шапка перечитывается при смене задачи: правки протокола видны без общей очереди.
@@ -87,7 +94,7 @@ export function MatchWorkspace({ matchId }: { matchId: string }) {
   useDocumentTitle(m ? `${m.home.team.name} — ${m.away.team.name}` : null);
   if (!m) return <Loading error={match.error} retry={match.reload} />;
   const tz = tournament.data?.timezone ?? 'Europe/Moscow';
-  const selectTab = (value: string) => update({ tab: value });
+  const selectedTool = TOOLS.find(({ id }) => id === tab);
   const report = (run?: AnalysisRun) => (
     <MatchReportTab match={m} tournament={tournament.data ?? null} analytics={analytics} run={run} />
   );
@@ -126,13 +133,48 @@ export function MatchWorkspace({ matchId }: { matchId: string }) {
           </a>
         </div>
       </header>
-      <SectionNavigation
-        label="Задачи матча"
-        items={TASKS}
-        selected={PROTOCOL_TABS.has(tab) ? 'protocol' : 'review'}
-        onSelect={selectTab}
-        href={(value) => `?${new URLSearchParams({ tab: value })}`}
-      />
+      <div className="match-switch">
+        <SectionNavigation
+          label="Задачи матча"
+          items={TASKS}
+          selected={tab}
+          onSelect={(value) => update({ tab: value })}
+        />
+        <nav className="match-setup" aria-label="Подготовка матча">
+          <Link
+            state={location.state}
+            to="?tab=lineup"
+            title={!m.lineup.length ? 'Состав не заполнен' : undefined}
+            aria-current={tab === 'lineup' ? 'page' : undefined}
+          >
+            Состав
+            {!m.lineup.length && <CircleAlert className="lineup-missing" aria-hidden="true" size={16} />}
+          </Link>
+          <Link state={location.state} to="?tab=info" aria-current={tab === 'info' ? 'page' : undefined}>
+            Сведения
+          </Link>
+        </nav>
+        <button
+          type="button"
+          className="match-tools-toggle"
+          aria-expanded={toolsOpen}
+          aria-controls="match-tools"
+          onClick={() => setOpenedFor(toolsOpen ? undefined : location.key)}
+        >
+          <span className="match-tools-caption">
+            <span>Другие </span>настройки<span> матча</span>
+          </span>
+          {selectedTool && !toolsOpen && <strong>{selectedTool.label}</strong>}
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+        <nav className="match-tools" id="match-tools" aria-label="Другие настройки матча" hidden={!toolsOpen}>
+          {TOOLS.filter(({ id }) => analytics || !ANALYTICS_ONLY.has(id)).map(({ id, label }) => (
+            <Link key={id} state={location.state} to={`?tab=${id}`} aria-current={id === tab ? 'page' : undefined}>
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </div>
       <div className="match-task">
         {tab === 'overview' && <MatchOverview match={m} timezone={tz} analytics={analytics} />}
         {EDITING.has(tab) && <EditingTask tab={tab} />}
@@ -204,36 +246,6 @@ export function MatchWorkspace({ matchId }: { matchId: string }) {
           />
         )}
       </div>
-      <details className="match-extra" open={moreOpen} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
-        <summary>Другие настройки матча</summary>
-        <div className="row">
-          <Link state={location.state} to="?tab=overview">
-            Готовность матча
-          </Link>
-          <Link state={location.state} to="?tab=info">
-            Сведения
-          </Link>
-          <Link state={location.state} to="?tab=lineup">
-            Состав
-          </Link>
-          <Link state={location.state} to="?tab=report">
-            Предпросмотр
-          </Link>
-          <Link state={location.state} to="?tab=publication">
-            Публикация и версии
-          </Link>
-          {analytics && (
-            <Link state={location.state} to="?tab=participation">
-              Участие
-            </Link>
-          )}
-          {analytics && (
-            <Link state={location.state} to="?tab=actions">
-              Действия
-            </Link>
-          )}
-        </div>
-      </details>
     </div>
   );
   // На вкладках протокола сессия ввода охватывает и шапку: единственный счёт матча меняется вместе с вводом.
@@ -257,13 +269,7 @@ function HeaderScore({ score }: { score: Match['projection']['effective_score'] 
 
 function EditingTask({ tab }: { tab: string }) {
   const state = useProtocolSession();
-  if (tab === 'protocol')
-    return (
-      <>
-        {state.queue?.view.protocol.draft && <ProtocolSetup />}
-        <ProtocolEditor />
-      </>
-    );
+  if (tab === 'protocol') return <ProtocolEditor />;
   return state.queue ? <SessionTask tab={tab} /> : <Loading error={state.error} />;
 }
 function SessionTask({ tab }: { tab: string }) {
@@ -276,27 +282,4 @@ function SessionTask({ tab }: { tab: string }) {
     history: <HistoryPanel match={m} />,
   };
   return <SessionChrome>{() => content[tab]}</SessionChrome>;
-}
-
-function ProtocolSetup() {
-  const { queue } = useProtocolSession();
-  const m = queue!.view;
-  const { dispatch } = useSessionDispatch();
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <details
-      className="surface match-extra"
-      onToggle={(e) => {
-        if (e.currentTarget.open) setExpanded(true);
-      }}
-    >
-      <summary>Составы и сведения{!m.lineup.length ? ' · составы не заполнены' : ''}</summary>
-      {expanded && (
-        <div className="match-task">
-          <Lineups match={m} dispatch={dispatch} />
-          <MatchInfo match={m} dispatch={dispatch} />
-        </div>
-      )}
-    </details>
-  );
 }
