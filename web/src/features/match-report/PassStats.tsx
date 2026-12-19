@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { type ComponentProps, useState } from 'react';
 import type { TeamActionStats } from '../../api/domain';
 import { PassMap } from '../../components/pitch/PassMap';
 import { PassNetwork } from '../../components/pitch/PassNetwork';
 import { useSortable } from '../../components/sortable';
+import { ATTACK_KINDS, ATTACK_LABELS, type AttackKind, attackMetrics } from './attack';
 import {
   ALL_PASSES,
   accuracy,
@@ -15,6 +16,7 @@ import {
   orientPasses,
   type PassFilter,
   type PassPlayer,
+  type PassPoint,
   passNetwork,
   REVIEWED_ACCURACY_HINT,
   type Side,
@@ -25,6 +27,7 @@ import {
   VIDEO_RED_HINT,
   videoAccuracyHint,
 } from './passes';
+import './attack-map.css';
 
 type Name = (id: string | null | undefined) => string | null;
 // «≈» — пока есть передачи из видео без проверки человеком и у проверки, не опубликованной как действия матча:
@@ -119,6 +122,60 @@ function PlayerRows({
         </tbody>
       </table>
     </div>
+  );
+}
+
+function AttackPassMap({
+  stats,
+  passes,
+  name,
+  note,
+  warnFailures,
+  ...map
+}: Omit<ComponentProps<typeof PassMap>, 'passes'> & {
+  stats: TeamActionStats;
+  passes: PassPoint[];
+  name: Name;
+  warnFailures?: boolean;
+}) {
+  const [selected, setSelected] = useState<AttackKind | null>(null);
+  // Направление берём до разворота карты, а счётчики — после фильтров команды, игрока и исхода.
+  const { passIds } = attackMetrics(stats);
+  const groups = ATTACK_KINDS.map((kind) => ({ kind, items: passes.filter((p) => passIds[kind].has(p.id)) }));
+  const active = groups.find((group) => group.kind === selected && group.items.length > 0);
+  const shown = active?.items ?? passes;
+  return (
+    <>
+      {groups.some((group) => group.items.length > 0) && (
+        <fieldset className="chips attack-map-filters" aria-label="Передачи в атаке">
+          <button type="button" aria-pressed={!active} onClick={() => setSelected(null)}>
+            Все на карте <span className="num">{passes.length}</span>
+          </button>
+          {groups.map(({ kind, items }) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={!items.length}
+              aria-pressed={kind === active?.kind}
+              onClick={() => setSelected(kind)}
+            >
+              {ATTACK_LABELS[kind]} <span className="num">{items.length}</span>
+            </button>
+          ))}
+        </fieldset>
+      )}
+      <PassMap
+        {...map}
+        passes={toArrows(shown, name, stats.source.clock_basis === 'video')}
+        note={[
+          note,
+          active && 'Только точные передачи.',
+          warnFailures && shown.some((p) => p.success === false && !p.verified) && VIDEO_RED_HINT,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      />
+    </>
   );
 }
 
@@ -240,16 +297,19 @@ export function PassStats({
           )}
         </p>
       )}
-      <PassMap
-        passes={toArrows(shown, name, stats.source.clock_basis === 'video')}
+      <AttackPassMap
+        key={`${stats.source.kind}:${stats.period}:${filter.outcome}`}
+        stats={stats}
+        passes={shown}
+        name={name}
+        warnFailures={unchecked && !caveat}
         lengthM={L}
         widthM={W}
         homeName={homeName}
         awayName={awayName}
         note={[
           ORIENTATION_NOTE[oriented.orientation],
-          unchecked && !caveat && shown.some((p) => p.success === false && !p.verified) ? VIDEO_RED_HINT : null,
-          unplaced > 0 ? `Без точек на поле и не на карте: ${unplaced}` : null,
+          unplaced > 0 ? `Всего передач без координат — ${unplaced}.` : null,
         ]
           .filter(Boolean)
           .join(' ')}
@@ -308,8 +368,11 @@ export function PlayerPasses({
           {stats.pass_players.some((p) => p.verified < p.total) ? videoAccuracyHint(stats) : REVIEWED_ACCURACY_HINT}
         </p>
       )}
-      <PassMap
-        passes={toArrows(own, name, stats.source.clock_basis === 'video')}
+      <AttackPassMap
+        key={`${stats.source.kind}:${stats.period}:${playerId}`}
+        stats={stats}
+        passes={own}
+        name={name}
         lengthM={L}
         widthM={W}
         homeName={homeName}

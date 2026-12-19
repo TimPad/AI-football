@@ -1359,3 +1359,28 @@
 .match-report.with-aside:has(.player-inspector:not(.modal)) {
   grid-template-columns: minmax(0, 1fr) clamp(340px, 31vw, 468px);
 }
+
+.attack-sides {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.attack-sides span:last-child {
+  text-align: right;
+}
+.attack-method summary {
+  color: var(--link);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 8px;
+}
+.attack-method p {
+  margin: 4px 0 8px;
+  text-align: left;
+  line-height: 1.5;
+  font-size: 13px;
+}

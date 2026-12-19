@@ -2,6 +2,7 @@ import type { PublicAnalysis, PublicMatch, PublicProtocol, TeamActionStats } fro
 import { PassNetwork } from '../../components/pitch/PassNetwork';
 import { type Shot, ShotMap } from '../../components/pitch/ShotMap';
 import { useSortable } from '../../components/sortable';
+import { AttackComparison } from './AttackComparison';
 import { videoAliases } from './adapters';
 import { boardGoals } from './board';
 import { matchFlow } from './flow';
@@ -179,6 +180,8 @@ export function MatchStats({
   const flow = period === 'all' ? matchFlow(cv, actions, protocol) : [];
   const points = period === 'all' && model.points && ready(model.points);
   const shots: Shot[] = actions ? actions.shots.map((s) => ({ ...s, player: name(s.player_id ?? null) })) : [];
+  const showShots =
+    !!actions?.pitch && (shots.length > 0 || actions.rows.some((r) => r.category === 'shots' && r.source === 'manual'));
   const passes = actions?.pitch && actions.rows.some((r) => r.category === 'passes') && actions.pass_players.length > 0;
   // «Главное» здесь не повторяется: каждая строка уже есть в своей карточке, голы — вместе с дисциплиной.
   const discipline = protocol ? protocolLines(protocol, period) : [];
@@ -227,27 +230,33 @@ export function MatchStats({
                 />
               </StatCard>
             )}
-            {actions &&
-              actions.pitch &&
-              (shots.length > 0 || actions.rows.some((r) => r.category === 'shots' && r.source === 'manual')) && (
-                <StatCard
-                  title="Карта ударов"
-                  footer={
-                    actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')
-                      ? 'Авто по видео · только найденные кандидаты'
-                      : undefined
-                  }
-                >
-                  <ShotMap
-                    videoTime={actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')}
-                    shots={shots}
-                    lengthM={actions.pitch.length_m}
-                    widthM={actions.pitch.width_m}
-                    homeName={match.home_name}
-                    awayName={match.away_name}
-                  />
-                </StatCard>
-              )}
+            {actions?.pitch && showShots && (
+              <StatCard
+                title="Карта ударов"
+                footer={
+                  actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')
+                    ? 'Авто по видео · только найденные кандидаты'
+                    : undefined
+                }
+              >
+                <ShotMap
+                  videoTime={actions.rows.some((r) => r.category === 'shots' && r.source === 'cv_auto')}
+                  shots={shots}
+                  lengthM={actions.pitch.length_m}
+                  widthM={actions.pitch.width_m}
+                  homeName={match.home_name}
+                  awayName={match.away_name}
+                />
+              </StatCard>
+            )}
+            {actions?.period === period && actions.pitch && (
+              <AttackComparison
+                stats={actions}
+                homeName={match.home_name}
+                awayName={match.away_name}
+                wide={!showShots}
+              />
+            )}
             {passes && (
               <StatCard title="Передачи: карта и точность" wide>
                 <PassStats

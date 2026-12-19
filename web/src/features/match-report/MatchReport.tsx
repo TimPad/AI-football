@@ -20,7 +20,7 @@ import type { PlayerSelection, ReportModel, Resource } from './model';
 import { PlayerPasses } from './PassStats';
 import { PlayerPortrait } from './PlayerPortrait';
 import { PlayerTable } from './PlayerTable';
-import { ActivityRadar, PlayerMap, RoleRadar } from './PlayerVisuals';
+import { ActivityRadar, PlayerMap, PlayerProgression, RoleRadar } from './PlayerVisuals';
 import { playerShots, videoTiles } from './playerCard';
 import { ID_MOVEMENT_NOTE, isPreliminary, isVideoPreview, labels, matchPlayers, type PlayerStats } from './playerStats';
 import { StatRow } from './StatBlocks';
@@ -159,6 +159,7 @@ function VideoActions({ player }: { player: PlayerStats }) {
 
 function Inspector({
   players,
+  progressionFirst,
   onPeriod,
   row,
   origin,
@@ -171,6 +172,7 @@ function Inspector({
   audience,
 }: {
   players: PlayerStats[];
+  progressionFirst: boolean;
   onPeriod: (period: string) => void;
   row: RosterRow | null;
   origin: PlayerSelection['origin'];
@@ -265,6 +267,7 @@ function Inspector({
         </section>
       )}
       {ratingStatus && <p className="muted">{ratingStatus}</p>}
+      {progressionFirst && <PlayerProgression player={player} />}
       {row.videoAlias && model.actions.status === 'ready' && <VideoActions player={player} />}
       {overall && (origin === 'rating' || overall.display_rating != null) ? (
         <section className="inspector-rating">
@@ -382,6 +385,7 @@ function Inspector({
           )}
         </div>
       )}
+      {!progressionFirst && <PlayerProgression player={player} />}
       {actions && (
         <PlayerPasses
           stats={actions}
@@ -772,6 +776,7 @@ export function MatchReport({
   const inspector = selection && (
     <Inspector
       players={players}
+      progressionFirst={section === 'stats' && requestedGroup === 'progression'}
       onPeriod={onPeriod}
       row={selectedRow}
       origin={selection.origin}

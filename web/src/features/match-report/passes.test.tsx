@@ -5,6 +5,7 @@ import { playerName } from './MatchStats';
 import type { ReportModel } from './model';
 import { PassNetworkStats, PassStats, PlayerPasses } from './PassStats';
 import { accuracy, defaultThreshold, formatAccuracy, orientPasses, type PassPoint, passNetwork } from './passes';
+import { passStatsFixture as stats } from './passFixtures';
 
 const P1 = '11111111-1111-4111-8111-111111111111',
   P2 = '22222222-2222-4222-8222-222222222222',
@@ -28,46 +29,6 @@ const pass = (over: Partial<PassPoint>): PassPoint => ({
   verified: false,
   ...over,
 });
-
-function stats(passes: PassPoint[], over: Partial<TeamActionStats> = {}): TeamActionStats {
-  return {
-    source: {
-      kind: 'cv_auto',
-      action_version_id: null,
-      run_id: null,
-      run_published: true,
-      revision: 1,
-      status: 'confirmed',
-      published: true,
-      clock_basis: 'video',
-      analysis_scope: 'full_match',
-    },
-    periods: [{ key: 'all', label: 'Весь матч' }],
-    period: 'all',
-    untimed: 0,
-    coverage: { passes: 'partial' },
-    rows: [
-      {
-        key: 'passes_total',
-        label: 'Передачи',
-        group: 'passes',
-        category: 'passes',
-        unit: 'count',
-        coverage: 'partial',
-        source: 'cv_auto',
-        home: { value: 0, numerator: null, denominator: null, unknown: 0 },
-        away: { value: 0, numerator: null, denominator: null, unknown: 0 },
-      },
-    ],
-    shots: [],
-    passes,
-    pass_players: [],
-    positions: [],
-    positions_orientation: null,
-    pitch: { length_m: 40, width_m: 20 },
-    ...over,
-  };
-}
 
 describe('orientPasses', () => {
   it('turns the second half when the attack direction is unknown: teams change ends at half time', () => {
@@ -149,7 +110,7 @@ it('draws passes as arrows, failed ones red, and filters by team, outcome and pl
   fireEvent.click(screen.getByRole('button', { name: 'Север: Иванов, 10 м, точная' }));
   expect(screen.getByText('1:05 видео · Иванов → Петров · 10 м · точная')).toBeInTheDocument();
   expect(screen.getByText(/второй тайм развёрнут/)).toBeInTheDocument();
-  expect(screen.getByText(/Без точек на поле и не на карте: 5/)).toBeInTheDocument();
+  expect(screen.getByText(/Всего передач без координат — 5/)).toBeInTheDocument();
 
   // Замеренная погрешность видео: в подсказке процента, под картой при красных стрелках и в примечании.
   expect(within(teams).getByText('≈86%')).toHaveAttribute('title', expect.stringContaining('расхождение до 17 п.п.'));
@@ -172,6 +133,68 @@ it('draws passes as arrows, failed ones red, and filters by team, outcome and pl
   // У Петрова одна передача: процента нет, только «1 / 1».
   const petrov = screen.getByRole('button', { name: 'Петров' }).closest('tr')!;
   expect(within(petrov).getByTitle('Процент — от 5 передач с исходом')).toHaveTextContent('1 / 1');
+});
+
+describe('attacking pass maps', () => {
+  const matchStats = stats(
+    [
+      pass({ attacking_direction: 'left', start_xy: [20, 10], end_xy: [13, 10] }),
+      pass({ attacking_direction: 'left', start_xy: [20, 10], end_xy: [4, 10], success: false }),
+      pass({ attacking_direction: 'left', player_id: P2, start_xy: [14, 10], end_xy: [13, 10] }),
+      pass({ attacking_direction: 'right', player_id: P3, side: 'away', start_xy: [20, 10], end_xy: [34, 10] }),
+    ],
+    {
+      pass_players: [
+        { side: 'home', player_id: P1, total: 2, accurate: 1, known: 2, length_m: 11.5, verified: 0 },
+        { side: 'home', player_id: P2, total: 1, accurate: 1, known: 1, length_m: 1, verified: 0 },
+        { side: 'away', player_id: P3, total: 1, accurate: 1, known: 1, length_m: 14, verified: 0 },
+      ],
+    },
+  );
+  const button = (label: string) => screen.getByRole('button', { name: label });
+  const map = (size: number) => screen.getByRole('img', { name: `Карта передач: ${size}` });
+
+  it('links accurate attacking passes to the rotated arrows and recomputes counts by team, player and outcome', () => {
+    render(<PassStats stats={matchStats} homeName="Север" awayName="Юг" name={name} />);
+    expect(button('Все на карте 4')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button('Продвигающие 2'));
+    expect(map(2).querySelector('g.pass.failure')).toBeNull();
+    expect(screen.queryByText(/Неточные из видео чаще ошибочны/)).toBeNull();
+    expect(map(2).querySelector('g.pass.home .pass-hit')).toHaveAttribute('x2', '27');
+    fireEvent.click(button('К воротам 1'));
+    expect(map(1).querySelector('g.pass.away .pass-hit')).toHaveAttribute('x2', '6');
+    fireEvent.click(button('В финальную треть 3'));
+    fireEvent.click(button('Север'));
+    expect(button('В финальную треть 2')).toHaveAttribute('aria-pressed', 'true');
+    expect(button('К воротам 0')).toBeDisabled();
+    expect(map(2).querySelectorAll('g.pass.home')).toHaveLength(2);
+    fireEvent.click(button('Иванов'));
+    expect(button('В финальную треть 1')).toHaveAttribute('aria-pressed', 'true');
+    expect(map(1)).toBeVisible();
+    fireEvent.click(button('Неточные'));
+    expect(screen.queryByRole('group', { name: 'Передачи в атаке' })).toBeNull();
+    expect(map(1).querySelector('g.pass.failure')).toBeInTheDocument();
+    fireEvent.click(button('Все'));
+    expect(button('Все на карте 2')).toHaveAttribute('aria-pressed', 'true');
+    expect(map(2)).toBeVisible();
+  });
+
+  it('keeps player counts separate and omits the filter when no attack direction is available', () => {
+    const card = (data: TeamActionStats, id: string) => (
+      <PlayerPasses stats={data} playerId={id} homeName="Север" awayName="Юг" name={name} />
+    );
+    const { rerender } = render(card(matchStats, P1));
+    fireEvent.click(button('Продвигающие 1'));
+    expect(map(1)).toBeVisible();
+    fireEvent.click(button('Все на карте 2'));
+    expect(map(2)).toBeVisible();
+    rerender(card(matchStats, P2));
+    expect(button('Продвигающие 0')).toBeDisabled();
+    expect(button('В финальную треть 1')).toBeEnabled();
+    rerender(card(match(), P1));
+    expect(screen.queryByRole('group', { name: 'Передачи в атаке' })).toBeNull();
+    expect(map(2)).toBeVisible();
+  });
 });
 
 it('marks only video passes as approximate', () => {

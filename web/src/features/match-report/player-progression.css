@@ -1,0 +1,11 @@
+.player-progression {
+  display: grid;
+  gap: 8px;
+}
+.player-progression .card-tiles {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+}
+.player-progression .card-tile:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}

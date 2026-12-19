@@ -1,5 +1,6 @@
 import type { MatchPoints, PublicAnalysis, PublicProtocol, TeamActionStats } from '../../api/domain';
 import type { RosterRow } from './adapters';
+import { ATTACK_LABELS, attackMetrics } from './attack';
 import type { StatGroup } from './facts';
 import { accuracy, MIN_PASSES_FOR_PERCENT } from './passes';
 
@@ -77,6 +78,7 @@ export function matchPlayers(
   const video = new Map(stats?.video_players?.map((a) => [a.player_id, a]));
   const byPlayer = new Map(!stats?.video_players ? stats?.player_actions?.map((a) => [a.player_id, a]) : []);
   const passes = new Map(stats?.pass_players.map((p) => [p.player_id, p]));
+  const attack = stats && attackMetrics(stats).players;
   const scores = new Map(points?.items.map((p) => [p.player_id, p]));
   return roster.map((row) => {
     const id = row.playerId;
@@ -96,6 +98,8 @@ export function matchPlayers(
     const videoGoals = goals == null ? videoCount(finishes?.goals) : null;
     const videoAssists = assists == null ? videoCount(finishes?.assists) : null;
     const pass = passes.get(id);
+    const observed = attack?.get(id);
+    const progress = observed?.side === row.side ? observed : undefined;
     const score = scores.get(id);
     const metrics = periodMetrics(row.videoAlias ?? row.cv, period);
     const position = stats?.positions?.find(
@@ -125,6 +129,11 @@ export function matchPlayers(
         accurate: pass?.known ? pass.accurate : replay?.completed,
         accuracy: pass && accuracy([pass], MIN_PASSES_FOR_PERCENT).percent,
         length: pass?.length_m,
+        progressive: progress?.progressive,
+        third: progress?.third,
+        thirdAttempts: progress?.thirdAttempts,
+        danger: progress?.danger,
+        received: progress?.received,
         duels: action?.duels_won,
         duelAttempts: action?.duels_known,
         carries: replay?.carry,
@@ -149,6 +158,11 @@ export function matchPlayers(
 }
 export type PlayerStats = ReturnType<typeof matchPlayers>[number];
 
+export function thirdPasses({ values: { third, thirdAttempts } }: PlayerStats) {
+  if (third == null) return '—';
+  return thirdAttempts ? `${third} из ${thirdAttempts}` : String(third);
+}
+
 export function finishSource(players: PlayerStats[]) {
   const source = (key: 'goals' | 'assists') => {
     const video = players.some((p) => p.fromVideo[key]);
@@ -170,11 +184,13 @@ export const columns: Record<StatGroup, ValueKey[]> = {
   summary: ['rating', 'goals', 'assists', 'shots', 'passes', 'recoveries', 'interceptions', 'saves', 'distance_m'],
   shots: ['shots', 'target'],
   passes: ['passes', 'accurate', 'accuracy', 'length', 'carries'],
+  progression: ['progressive', 'third', 'danger', 'received'],
   defense: ['recoveries', 'interceptions', 'tackles', 'pickups', 'blocks', 'duels', 'duelAttempts', 'losses'],
   goalkeepers: ['saves', 'distribution', 'distributionAttempts'],
   movement: ['observed_s', 'distance_m', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms'],
 };
 export const labels: Record<ValueKey, string> = {
+  ...ATTACK_LABELS,
   goals: 'Голы',
   assists: 'Ассисты',
   rating: 'Оценка',

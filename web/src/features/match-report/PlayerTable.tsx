@@ -5,9 +5,18 @@ import { num, roles } from '../ratings/types';
 import { factLabel, formatFact, GROUP_FACTS, STAT_GROUPS, type StatGroup } from './facts';
 import type { PlayerSelection } from './model';
 import { autoPasses } from './PassStats';
+import { ProgressionHelp } from './PlayerVisuals';
 import { MIN_PASSES_FOR_PERCENT } from './passes';
 import { clock } from './playerCard';
-import { columns, finishSource, ID_MOVEMENT_NOTE, labels, type PlayerStats, type ValueKey } from './playerStats';
+import {
+  columns,
+  finishSource,
+  ID_MOVEMENT_NOTE,
+  labels,
+  type PlayerStats,
+  thirdPasses,
+  type ValueKey,
+} from './playerStats';
 
 type RatingRow = MatchRatingsView['items'][number];
 type Select = (s: PlayerSelection) => void;
@@ -185,6 +194,7 @@ export function PlayerTable(props: Props) {
   const useEdition = !!forEdition && (!active.keys.length || pinned);
   const rows = players.filter((p) => active.keys.some((k) => p.values[k] != null));
   if (group === 'summary') rows.sort((a, b) => (b.values.rating ?? -1) - (a.values.rating ?? -1));
+  if (group === 'progression') rows.sort((a, b) => (b.values.progressive ?? -1) - (a.values.progressive ?? -1));
   const both = rows.some((p) => p.row.side === 'home') && rows.some((p) => p.row.side === 'away');
   const visible = both && side !== 'all' ? rows.filter((p) => p.row.side === side) : rows;
   const note = coverageNote(actions, group, both ? side : 'all', visible);
@@ -211,6 +221,7 @@ export function PlayerTable(props: Props) {
         approximate={approximate}
       />
       {note && <p className="small muted player-source">{note}</p>}
+      {group === 'progression' && <ProgressionHelp />}
       {active.keys.includes('distance_m') && visible.some((p) => p.row.videoAlias && p.values.distance_m != null) && (
         <p className="small muted player-source">{ID_MOVEMENT_NOTE}</p>
       )}
@@ -223,6 +234,7 @@ export function PlayerTable(props: Props) {
                 active.keys.includes('rating') &&
                 (preliminary ? 'Оценка предварительная' : 'Оценка матча'),
               group === 'summary' && active.keys.includes('distance_m') && 'Дистанция по видео',
+              group === 'progression' && 'Только передачи с координатами, известным исходом и направлением атаки',
               actions?.source.kind === 'cv_auto'
                 ? 'Автоматически по видео · возможны пропуски'
                 : actions && 'По разметке действий',
@@ -291,6 +303,7 @@ function MatchTable({
     const v = p.values[k];
     if (v == null) return '—';
     if (k === 'observed_s') return clock(v);
+    if (k === 'third') return thirdPasses(p);
     if (k === 'rating')
       return (
         <b className={'player-score ' + (v >= 7 ? 'high' : v >= 6 ? 'mid' : 'low')}>{v.toFixed(1).replace('.', ',')}</b>

@@ -1,0 +1,29 @@
+.attack-map-filters.chips {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+@container (max-width: 750px) {
+  fieldset.attack-map-filters.chips button {
+    border-radius: 12px;
+    flex-direction: column-reverse;
+    gap: 2px;
+    font-size: 12px;
+    line-height: 1.15;
+    padding: 6px 2px;
+    overflow-wrap: anywhere;
+  }
+  fieldset.attack-map-filters.chips button .num {
+    font-size: 15px;
+    font-weight: 650;
+  }
+}
+@container (max-width: 540px) {
+  fieldset.attack-map-filters.chips button {
+    grid-column: span 2;
+  }
+}

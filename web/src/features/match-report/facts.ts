@@ -2,11 +2,12 @@ import type { components } from '../../api/types';
 import { metrics, num, reason } from '../ratings/types';
 
 type Fact = components['schemas']['MetricFactView'];
-export type StatGroup = 'summary' | 'shots' | 'passes' | 'defense' | 'goalkeepers' | 'movement';
+export type StatGroup = 'summary' | 'shots' | 'passes' | 'progression' | 'defense' | 'goalkeepers' | 'movement';
 export const STAT_GROUPS: { id: StatGroup; label: string }[] = [
   { id: 'summary', label: 'Главное' },
   { id: 'shots', label: 'Удары' },
   { id: 'passes', label: 'Передачи' },
+  { id: 'progression', label: 'Продвижение' },
   { id: 'defense', label: 'Защита' },
   { id: 'goalkeepers', label: 'Вратари' },
   { id: 'movement', label: 'Перемещения' },
@@ -15,6 +16,8 @@ export const STAT_GROUPS: { id: StatGroup; label: string }[] = [
 export const GROUP_FACTS: Record<Exclude<StatGroup, 'movement' | 'summary'>, string[]> = {
   shots: ['npg_count', 'npg_rate10', 'shots_on_target_pct'],
   passes: ['assists_count', 'assists_rate10', 'key_pass_rate10', 'pass_completion_pct', 'progression_rate10'],
+  // Входы передачами считаются по координатам текущего матча, отдельно от progression_rate10.
+  progression: [],
   defense: [
     'recoveries_count',
     'recoveries_rate10',

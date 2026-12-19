@@ -3,10 +3,44 @@ import type { PublicAnalysis, TeamActionStats } from '../../api/domain';
 import { cellStep, sharedHeatmapMax, validMatrix } from '../../components/pitch/heatmap';
 import { PitchLines, PitchMap } from '../../components/pitch/PitchMap';
 import { num } from '../ratings/types';
+import { ATTACK_NOTE } from './attack';
 import { ORIENTATION_NOTE } from './passes';
 import { clock, heatmapCenter } from './playerCard';
-import type { PlayerStats, ValueKey } from './playerStats';
+import { columns, labels, type PlayerStats, thirdPasses, type ValueKey } from './playerStats';
 import './player-visuals.css';
+import './player-progression.css';
+
+export function ProgressionHelp() {
+  return (
+    <details className="additional-stats small">
+      <summary>Как считаем по игрокам</summary>
+      <p className="muted">{ATTACK_NOTE}</p>
+      <p className="muted">
+        Если не удалось определить автора передачи или получателя мяча, сумма по игрокам может быть меньше командного
+        итога.
+      </p>
+    </details>
+  );
+}
+
+export function PlayerProgression({ player }: { player: PlayerStats }) {
+  const keys = columns.progression.filter((k) => player.values[k] != null);
+  if (!keys.length) return null;
+  return (
+    <section className="player-progression" aria-label="Продвижение мяча">
+      <h3>Продвижение мяча</h3>
+      <div className="card-tiles">
+        {keys.map((k) => (
+          <div className="card-tile" key={k}>
+            <span className="muted small">{labels[k]}</span>
+            <b className="num">{k === 'third' ? thirdPasses(player) : num(player.values[k], 0)}</b>
+          </div>
+        ))}
+      </div>
+      <ProgressionHelp />
+    </section>
+  );
+}
 
 type Axis = { label: string; value: number; max: number; unit: string; median?: number; count?: number };
 const components: Record<string, string> = {
