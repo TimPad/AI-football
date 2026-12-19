@@ -1,7 +1,7 @@
 import base64
 import math
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -279,6 +279,25 @@ def ball_events(
     if share < EVENTS_MIN_BALL_SHARE:
         return None, f'Передачи не рассчитаны: мяч найден лишь в {share:.0%} кадров — модель мяча не подходит записи'
     events, candidates, interceptions = [], [], []
+    reconstruct = None
+    if possession_video is not None and tracks is not None and own and registration is not None and models:
+        from aifootball.perception.ball_detect import yolo_predict
+        from aifootball.perception.kick_in import CROP, kick_in_track
+
+        @lru_cache(maxsize=1)
+        def detector():
+            # Only use the original weights in the operator's models directory.
+            try:
+                weights = ball_model_path(models, name)
+            except ExchangeError:
+                return None
+            if not weights.resolve().is_relative_to(Path(models).resolve()) or file_hash(weights) != sha:
+                return None
+            return yolo_predict(weights, CROP, venue.conf_ball, 'cpu')
+
+        reconstruct = partial(
+            kick_in_track, possession_video, raw=raw, registration=registration, venue=venue, get_detector=detector
+        )
     replays = (meta.get('camera_registration') or {}).get('replays', [])
     for span in spans:
         part = in_period(state, [span])
@@ -303,7 +322,16 @@ def ball_events(
         pass_changes = []
         if possession_video is not None and tracks is not None:
             span_events, owners, pass_changes = review_passes(
-                possession_video, span_ball, part, owners, tracks, registration, venue, span_events, [*stops, *replays]
+                possession_video,
+                span_ball,
+                part,
+                owners,
+                tracks,
+                registration,
+                venue,
+                span_events,
+                [*stops, *replays],
+                reconstruct=reconstruct,
             )
         if ownership_log is not None:
             audit = possession_audit(span, span_ball, owners, changes, span_events, [*stops, *replays])
@@ -598,7 +626,7 @@ def package_result(
     )
     if ownership_log:
         report['possession_review'] = {
-            'method': 'pressure-v3',
+            'method': 'pressure-v4',
             'periods': ownership_log,
             'caveat': 'Владение оценено по времени игры с известной командой мяча. Выигранные единоборства требуют видеопроверки.',
         }

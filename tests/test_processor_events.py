@@ -243,7 +243,7 @@ def test_package_with_ball_is_contract_3(venue, tmp_path, experiment):
     assert ('possession_review' in result.report) == experiment
     if experiment:
         [review] = result.report['possession_review']['periods']
-        assert result.report['possession_review']['method'] == 'pressure-v3'
+        assert result.report['possession_review']['method'] == 'pressure-v4'
         assert review['pass_changes'] == []
         assert review['changes'] == [] and review['positions'] > 0
     assert result.manifest['contract_version'] == '3' and result.manifest['processor']['ball_model'] == 'ball/best.pt'

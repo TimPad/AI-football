@@ -456,3 +456,106 @@ def test_control_must_remain_linked_to_the_touch_in_both_directions(reverse):
     assert obtain([], {})
     assert not obtain(indices[3:7], {})
     assert not obtain([], {indices[4]: 9})
+
+
+def test_kick_in_requires_set_ball_before_play():
+    ts = np.arange(12) / 25
+    xy = np.column_stack([np.ones(len(ts)), np.zeros(len(ts))])
+    assert review._set_ball(ts, xy, list(range(10)), 20)
+    assert not review._set_ball(ts, xy, list(range(8)), 20)
+    assert not review._set_ball(ts, xy + [0, 0.6], list(range(10)), 20)
+    assert not review._set_ball(ts, xy + np.column_stack([ts * 3, ts * 0]), list(range(10)), 20)
+
+
+def _kick_in_case(monkeypatch, case):
+    # The base trace has a good pair of control intervals but no video
+    # confirmation on the flight. The second pass has to find the ball again.
+    ball, players, tracks, owners = scene()
+    monkeypatch.setattr(review, 'flight_evidence', lambda *args: (set(), {}))
+    if case == 'third':
+        players = players.with_columns(y_m=pl.lit(0.0))
+        tracks = tracks.with_columns(y2=pl.lit(540.0))
+    if case == 'short':
+        owners = owners.filter(pl.col('frame_id') > 3)
+    if case == 'wrong_team':
+        players = players.with_columns(team=pl.when(pl.col('track_id') == 2).then(pl.lit('B')).otherwise('team'))
+    stops = [(0.51, 0.53)] if case == 'pause' else []
+    events = [dict(kind='pass', start_s=0.52, end_s=0.86, success=False)] if case == 'overlap' else []
+
+    def reconstruct(segment):
+        if case in ('third', 'short', 'wrong_team', 'pause', 'overlap'):
+            pytest.fail('A blocked or incomplete pass must not call the extra detector')
+        frames = set(segment['frame_id'].to_list())
+        local = segment.with_columns(interpolated=pl.lit(False))
+        found = {f: 0.65 for f in (12, 13, 14)}
+        if case == 'no_det':
+            return None
+        if case == 'no_new':
+            found = {}
+        if case == 'edge':
+            found[9] = 0.99
+        if case == 'moving':
+            local = local.with_columns(y_m=pl.lit(0.8))
+        if case == 'gap':
+            frames -= {12, 13, 14}
+        if case == 'repeated':
+            frames -= {0, 1, 2, 3}
+        if case == 'speed':
+            local = local.with_columns(x_m=pl.when(pl.col('frame_id') == 14).then(0.5).otherwise('x_m'))
+        signs = dict.fromkeys(frames, 1)
+        if case == 'contrast':
+            signs.update(dict.fromkeys(range(19, 29), -1))
+        if case == 'only_one_rim':
+            signs = {j: 1 for j in frames if j >= 9}
+        if case == 'wrong_disk':
+            signs.update(dict.fromkeys(found, -1))
+        return local, frames, signs, found
+
+    result, after, log = review.review_passes(
+        'clip',
+        ball,
+        players,
+        owners,
+        tracks,
+        pl.DataFrame(),
+        SimpleNamespace(frame_width=1920, frame_height=1080, calib=None, width_m=20),
+        events,
+        stops,
+        reconstruct=reconstruct,
+    )
+    if not log:
+        assert owners.equals(after)
+        assert events == result
+    return result, after, log
+
+
+def test_local_kick_in_recheck_removes_flight_only(monkeypatch):
+    [event], owners, [change] = _kick_in_case(monkeypatch, 'ok')
+    assert (event['start_s'], event['end_s'], event['track_id'], event['recipient_track_id']) == (0.45, 0.95, 1, 2)
+    assert change['released'] == 9
+    assert owners['frame_id'].to_list() == [*range(10), *range(19, 29)]
+    assert [row['frame_id'] for row in change['kick_in']['redetected']] == [12, 13, 14]
+
+
+@pytest.mark.parametrize(
+    'bad',
+    [
+        'third',
+        'short',
+        'wrong_team',
+        'pause',
+        'overlap',
+        'edge',
+        'moving',
+        'no_det',
+        'no_new',
+        'gap',
+        'repeated',
+        'speed',
+        'contrast',
+        'only_one_rim',
+        'wrong_disk',
+    ],
+)
+def test_kick_in_cannot_bypass_regular_checks(monkeypatch, bad):
+    assert not _kick_in_case(monkeypatch, bad)[2]

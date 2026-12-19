@@ -8,6 +8,7 @@ import polars as pl
 
 from aifootball.analytics.events import DUEL_RADIUS_M, MIN_PASS_FLIGHT_S
 from aifootball.perception.ball import KEEP_RADIUS_M, MAX_PASS_FLIGHT_S, TAKE_RADIUS_M, TEAMS
+from aifootball.perception.ball_scale import R
 from aifootball.perception.pressure import MAX_GAP, MIN_OBS, MIN_SPAN, _contacts, flight_evidence
 
 MIN_PASS_SPEED = 2.7
@@ -276,7 +277,7 @@ def _receipt_pairs(ball, players, owners, anchors, contacts, events, excluded):
         yield ((s, [low]), (g, [high])), before, after, h
 
 
-def _control_proof(ts, indices, hits, optical, signs, sign):
+def _control_proof(ts, indices, hits, optical, signs, sign, *, accept=None):
     """Measure a separate control interval, never setting an edge by interpolation.
 
     The first two contacts pin down release or reception. A later (earlier
@@ -295,7 +296,7 @@ def _control_proof(ts, indices, hits, optical, signs, sign):
                 continue
             a, b = sorted((segment[0], segment[-1]))
             observed = sorted(segment + [i for i in optical if a < i < b and signs.get(i) == sign])
-            if _sustained(ts, observed):
+            if _sustained(ts, observed) and (accept is None or accept(observed)):
                 return dict(
                     start_s=float(ts[a]), end_s=float(ts[b]), direct=len(segment), measured=len(observed) - len(segment)
                 )
@@ -365,7 +366,127 @@ def _receipts(video, ball, players, owners, tracks, registration, venue, events,
             yield e, flight
 
 
-def review_passes(video, ball, players, owners, tracks, registration, venue, events, excluded):
+def _set_ball(ts, xy, indices, width):
+    """Require a stationary spell at a touchline, not just a wide pass."""
+    for k, i in enumerate(indices):
+        if min(abs(xy[i, 1]), abs(width - xy[i, 1])) > 2 * R:
+            continue
+        run = []
+        for j in indices[k:]:
+            if np.linalg.norm(xy[j] - xy[i]) > R or min(abs(xy[j, 1]), abs(width - xy[j, 1])) > 2 * R:
+                break
+            run.append(j)
+            if _sustained(ts, run):
+                return True
+    return False
+
+
+def _kick_in_proof(trial, a, b, width):
+    """Check that the re-detected ball belongs to the confirmed control or flight."""
+    local, visible, rims, confirmed = trial
+    frames = local['frame_id'].to_list()
+    t = local['ts'].to_numpy()
+    xy = local.select('x_m', 'y_m').to_numpy()
+    l, h = a[-1], b[0]
+    signs = {j: rims[f] for j, f in enumerate(frames) if f in rims}
+    possible = []
+
+    # The shortest proof may start just after the ball began moving.
+    # Extend inside the same control run until it also proves the setup.
+    def ready(run):
+        return run[-1] == l and _set_ball(t, xy, run, width)
+
+    for sign in (-1, 1):
+        if sum(signs.get(j) == sign for j in range(l + 1, h)) < 2:
+            continue
+        before = _control_proof(t, a[::-1], set(a), set(), signs, sign, accept=ready)
+        after = _control_proof(t, b, set(b), set(), signs, sign)
+        if before and after:
+            possible.append((sign, before, after))
+    if len(possible) != 1:
+        return None
+    sign, before, after = possible[0]
+    if before['end_s'] != t[l] or after['start_s'] != t[h]:
+        return None
+    proof = _flight(t, ~local['interpolated'].to_numpy(), frames, visible, rims, l, h, sign)
+    if not proof:
+        return None
+    # Keep at least five original contacts on each side. The re-detection
+    # must contribute to a confirmed stage, not just fall in its time range.
+    pre = [i for i in a if before['start_s'] <= t[i]]
+    post = [i for i in b if t[i] <= after['end_s']]
+    if any(sum(frames[i] not in confirmed for i in run) < MIN_OBS for run in (pre, post)):
+        return None
+    support = [*pre, *range(l + 1, h), *post]
+    refreshed = [
+        dict(
+            frame_id=frames[i],
+            ts=float(t[i]),
+            confidence=round(confirmed[frames[i]], 6),
+            x_m=round(float(xy[i, 0]), 4),
+            y_m=round(float(xy[i, 1]), 4),
+        )
+        for i in support
+        if frames[i] in confirmed
+    ]
+    if not any(rims.get(row['frame_id']) == sign for row in refreshed):
+        return None
+    proof['kick_in'] = dict(sender=before, receiver=after, redetected=refreshed, polarity=sign)
+    return proof
+
+
+def _kick_ins(ball, players, owners, tracks, venue, events, excluded, candidates, reconstruct):
+    ts = ball['ts'].to_numpy()
+    y = ball['y_m'].to_numpy()
+    for e, left, right in candidates:
+        # Keep the original tracking and event gates in addition to the local recheck.
+        if min(y[left].min(), venue.width_m - y[left].max()) > TAKE_RADIUS_M:
+            continue
+        if any(
+            x['kind'] in ('shot', 'duel', 'pass', 'recovery')
+            and x['start_s'] <= ts[right[-1]]
+            and x.get('end_s', x['start_s']) >= ts[left[0]]
+            for x in events
+        ):
+            continue
+        first = next(j for j in left if ts[left[-1]] - ts[j] <= MAX_PASS_FLIGHT_S)
+        last = next(j for j in reversed(right) if ts[j] - ts[right[0]] <= MAX_PASS_FLIGHT_S)
+        segment = ball.slice(first, last - first + 1)
+        if not segment['interpolated'].any():
+            continue
+        trial = reconstruct(segment)
+        if trial is None:
+            continue
+        local, visible, _, confirmed = trial
+        if not confirmed:
+            continue
+        frames = local['frame_id'].to_list()
+        t = local['ts'].to_numpy()
+        sides = (e['track_id'], e['team']), (e['recipient_track_id'], e['team'])
+        anchors, contacts = _controls(local, players, tracks, owners, excluded)
+        for (s, sender), (g, receiver) in pairwise(anchors):
+            if (s, g) != sides:
+                continue
+            l0, h0 = left[-1] - first, right[0] - first
+            # Re-detection can fill a hole but cannot supply either boundary.
+            a = [j for j in sender if j <= l0 and frames[j] in visible]
+            b = [j for j in receiver if j >= h0 and frames[j] in visible]
+            if not a or not b or frames[a[-1]] in confirmed or frames[b[0]] in confirmed:
+                continue
+            l, h = a[-1], b[0]
+            if t[l0] - t[l] > MAX_GAP or t[h] - t[h0] > MAX_GAP:
+                continue
+            pair = ((s, [l]), (g, [h]))
+            item = next(_candidates(local, players, tracks, events, excluded, contacts, [pair]), None)
+            if item is None:
+                continue
+            proof = _kick_in_proof(trial, a, b, venue.width_m)
+            if proof:
+                yield item[0], proof
+                break
+
+
+def review_passes(video, ball, players, owners, tracks, registration, venue, events, excluded, *, reconstruct=None):
     if (
         registration is None
         or venue.calib is not None
@@ -389,6 +510,9 @@ def review_passes(video, ball, players, owners, tracks, registration, venue, eve
         accepted.extend(
             _receipts(video, ball, players, owners, tracks, registration, venue, occupied, excluded, anchors, contacts)
         )
+    if reconstruct is not None and candidates:
+        occupied = events + [e for e, _ in accepted]
+        accepted.extend(_kick_ins(ball, players, owners, tracks, venue, occupied, excluded, candidates, reconstruct))
     for e, proof in accepted:
         # Do not award the travel time to either player or to a passer-by.
         flight = pl.col('ts').is_between(e['start_s'], e['end_s'], closed='none')

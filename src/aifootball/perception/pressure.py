@@ -70,7 +70,7 @@ def _tiles(video, times, centers, local_motion=False):
     return tiles, fresh
 
 
-def _fit_rims(video, ts, uv, radius, ix, *, local_motion=False):
+def _fit_rims(video, ts, uv, radius, ix, *, local_motion=False, fixed=False):
     """Refine the selected pixel centres in place, keeping the native and half-scale tests identical."""
     tiles, fresh = _tiles(video, ts[ix], uv[ix], local_motion)
     fit = np.zeros(len(ts))
@@ -88,7 +88,7 @@ def _fit_rims(video, ts, uv, radius, ix, *, local_motion=False):
                 images = np.stack([cv2.resize(tile, (48, 48), interpolation=cv2.INTER_AREA) for tile in tiles[at]])
                 local = (uv[j] - uv[j].round() + 47.5) / 2
             center, size, _, _, rim[j], polarity[j] = ring(
-                images, local, radius[j] / factor, fixed=False, with_polarity=True
+                images, local, radius[j] / factor, fixed=fixed, with_polarity=True
             )
             fit[j] = size * factor
             uv[j] += (center - local) * factor
