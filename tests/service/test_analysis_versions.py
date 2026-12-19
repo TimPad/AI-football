@@ -103,6 +103,54 @@ def test_public_team_missing_data_retains_quality(admin_client, analytics_match)
     assert public['scoreboard']['goals'] == [{'side': 'left', 'period': 1, 'elapsed_s': 70.0}]
 
 
+def test_player_maps_use_only_assigned_fragments_from_the_selected_half(admin_client, analytics_match):
+    from test_analysis_exchange import _with_fragment
+
+    from .test_analysis_assignments import assignments
+
+    def halves(m, r, t, c):
+        _with_fragment()(m, r, t, c)
+        full = r['periods'][0]
+        first, second, other = full['players']
+        first['heatmap_s'][5][5] = 60.0
+        second['heatmap_s'][32][6] = 120.0
+        other['heatmap_s'][32][6] = 100.0
+        r['periods'].extend(
+            [
+                {**full, 'key': 'h1', 'spans': [[0, 120]], 'duration_s': 120, 'players': [first]},
+                {
+                    **full,
+                    'key': 'h2',
+                    'spans': [[120, 240]],
+                    'duration_s': 120,
+                    'players': [second, other],
+                    'fragments': [],
+                },
+            ]
+        )
+
+    run = import_run(admin_client, analytics_match, halves)
+    values = assignments(run)
+    values.append({'track_id': 4, 'player_id': values[0]['player_id']})
+    saved = save_assignments(admin_client, analytics_match, run, values).json()
+    confirmed = command(admin_client, analytics_match, saved, 'confirm').json()
+    assert command(admin_client, analytics_match, confirmed, 'publish').is_success
+    with TestClient(admin_client.app) as guest:
+        players = guest.get(f'/api/v1/public/matches/{analytics_match["id"]}/analysis').json()['players']
+    home = next(p for p in players if p['side'] == 'home')
+    preview = next(p for p in confirmed['players'] if p['side'] == 'home')
+    assert home['period_metrics'] == preview['period_metrics']
+    assert home['metrics']['distance_m'] == 230
+    first, second = home['period_metrics']['1'], home['period_metrics']['2']
+    assert first['distance_m'] == 140 and first['observed_s'] == 69
+    assert first['heatmap_s'][5][5] == 69 and first['heatmap_s'][32][6] == 0
+    assert second['distance_m'] == 90 and second['observed_s'] == 120
+    assert second['heatmap_s'][5][5] == 0 and second['heatmap_s'][32][6] == 120
+    assert 'track_id' not in str(players) and 'metric_notes' not in str(players)
+    away = next(p for p in players if p['side'] == 'away')
+    assert set(away['period_metrics']) == {'2'}
+
+
 def _review_after(client, match, change):
     """Подтверждённая версия → правка матча после импорта → новая проверка из неё; ответ на подтверждение проверки."""
     from sqlalchemy.orm import Session

@@ -3,7 +3,7 @@ from collections import Counter
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
-from aifootball.service.analysis.aggregation import restored_movement
+from aifootball.service.analysis.aggregation import player_halves, public_metrics, restored_movement
 from aifootball.service.analysis.group_edits import BREAKS_KEY, JOINS_KEY
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun, PlayerMatchMetric
 from aifootball.service.common import get_entity
@@ -59,6 +59,7 @@ def run_view(db, run, attachment_root=None):
         .order_by(PlayerMatchMetric.side, PlayerMatchMetric.player_id)
     ).all()
     movement = restored_movement(run, job, attachment_root, metrics)
+    halves = player_halves(run, job, attachment_root, metrics)
     return jsonable_encoder(
         {
             **run_summary(run),
@@ -82,7 +83,10 @@ def run_view(db, run, attachment_root=None):
                 {'track_id': a.track_id, 'player_id': a.player_id, 'excluded_reason': a.excluded_reason}
                 for a in assigned
             ],
-            'players': [metric_view(row, movement.get(row.player_id)) for row in metrics],
+            'players': [
+                {**metric_view(row, movement.get(row.player_id)), 'period_metrics': halves.get(row.player_id, {})}
+                for row in metrics
+            ],
             'auto_sources': auto_sources_view(db, run) if run.status == 'confirmed' else None,
         }
     )
@@ -171,20 +175,18 @@ def get_public_analysis(db, match_id, attachment_root=None):
         .order_by(PlayerMatchMetric.side, PlayerMatchMetric.player_id)
     ).all()
     movement = restored_movement(run, job, attachment_root, rows)
+    halves = player_halves(run, job, attachment_root, rows)
     players = []
     for row in rows:
         source = movement.get(row.player_id, row.metrics)
-        values = {
-            key: source.get(key)
-            for key in ['distance_m', 'observed_s', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms', 'heatmap_s']
-        }
         players.append(
             {
                 'player_id': row.player_id,
                 'display_name': row.display_name,
                 'shirt_number': row.shirt_number,
                 'side': row.side,
-                'metrics': values,
+                'metrics': public_metrics(source),
+                'period_metrics': halves.get(row.player_id, {}),
             }
         )
     periods = []

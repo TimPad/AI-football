@@ -217,6 +217,30 @@ def test_guest_sees_confirmed_tagging_before_actions_are_published(admin_client,
     # Передачи остаются из видео; на карте ударов — удар с отмеченной точкой.
     assert _row(stats, 'passes_total')['source'] == 'cv_auto'
     assert [(s['x'], s['y'], s['on_target'], s['player_id']) for s in stats['shots']] == [(30.0, 10.0, True, home[0])]
+    # Две отметки без исполнителя остаются только в командной сводке.
+    assert len(stats['player_actions']) == 1
+    shooter = stats['player_actions'][0]
+    assert (shooter['player_id'], shooter['shots_total'], shooter['shots_on_target']) == (home[0], 1, 1)
+
+
+def test_confirmed_shot_review_replaces_player_counts_including_removed_author(
+    admin_client, analytics_match, send_command
+):
+    match, _ = _protocol(admin_client, analytics_match, send_command)
+    _, home, away = _run(admin_client, match, candidates=[SHOT_BY])
+    url = f'/api/v1/public/matches/{match["id"]}/action-stats'
+    before = admin_client.get(url).json()['player_actions']
+    assert [r['player_id'] for r in before] == [home[0]]
+    actions, links = _tags(home, away, keeper=away[0], blocker=away[0])
+    actions[0]['player_id'] = None
+    for action in actions[:2]:
+        action.update(start_ms=125000, end_ms=125000)
+    _save(admin_client, match, actions, links, status='review')
+    assert admin_client.get(url).json()['player_actions'] == before
+    _save(admin_client, match, actions, links)
+    after = {r['player_id']: r for r in admin_client.get(url).json()['player_actions']}
+    assert set(after) == {away[0]}
+    assert after[away[0]]['saves'] == after[away[0]]['shot_blocks'] == 1
 
 
 def test_tagged_goal_links_to_the_protocol_goal(admin_client, analytics_match, send_command):

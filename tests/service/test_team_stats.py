@@ -147,6 +147,13 @@ def test_team_stats_count_outcomes_keep_unknown_and_skip_undeclared(admin_client
     assert stats['pass_players'] == [
         {'side': 'home', 'player_id': home[0], 'total': 4, 'accurate': 2, 'known': 3, 'length_m': None, 'verified': 4}
     ]
+    # Удар без координат учтён, заблокированный удар не приписан защитнику как собственный.
+    by_id = {p['player_id']: p for p in stats['player_actions']}
+    assert (by_id[home[1]]['shots_total'], by_id[home[1]]['shots_on_target']) == (3, 1)
+    assert by_id[home[0]]['shots_total'] == 1 and by_id[home[0]]['saves'] is None
+    away = next(p for p in by_id.values() if p['side'] == 'away')
+    assert (away['duels_won'], away['duels_known'], away['shot_blocks'], away['saves']) == (1, 1, 1, 1)
+    assert away['shots_total'] is None and away['turnovers'] is None
 
 
 def _passes_with_points(home, away):
@@ -204,8 +211,58 @@ def test_period_filter_and_invalid_period(admin_client, analytics_match, send_co
     second = admin_client.get(f'/api/v1/matches/{match["id"]}/action-stats', params={'period': '2'}).json()
     assert _row(first, 'shots_total')['home']['value'] == 3 and _row(second, 'shots_total')['home']['value'] == 1
     assert _row(second, 'duels_won')['away']['value'] == 100.0 and all(r['key'] != 'duels_won' for r in first['rows'])
+    home = next(p for p in second['player_actions'] if p['side'] == 'home')
+    assert (home['shots_total'], home['shots_on_target']) == (1, 0)
+    assert all(p['duels_known'] is None for p in first['player_actions'])
     assert admin_client.get(f'/api/v1/matches/{match["id"]}/action-stats', params={'period': '7'}).status_code == 422
     assert admin_client.get(f'/api/v1/matches/{match["id"]}/action-stats', params={'period': 'x'}).status_code == 422
+
+
+def test_video_actions_use_their_own_run_halves_and_count_boundaries_once():
+    from types import SimpleNamespace
+
+    from aifootball.service.ratings.team_stats import auto_action_stats, team_action_stats
+
+    player = str(uuid4())
+    run = SimpleNamespace(
+        id=uuid4(),
+        revision=1,
+        status='confirmed',
+        checks={},
+        side_map={'A': 'home', 'B': 'away'},
+        manifest={'primary_period_key': 'all'},
+        report={
+            'pitch': {'length_m': 40, 'width_m': 20},
+            'periods': [
+                {'key': 'all', 'spans': [[30, 240]]},
+                {'key': 'h1', 'spans': [[30, 120]]},
+                {'key': 'h2', 'spans': [[120, 240]]},
+            ],
+        },
+        events={'candidates': [{'team': 'A', 'track_id': 1, 'start_s': 120, 'on_target': None}]},
+    )
+    people = ({1: player}, {player: 'home'})
+    assert auto_action_stats(run, published=True, period='1', people=people)['player_actions'] == []
+    second = auto_action_stats(run, published=True, period='2', people=people)
+    assert second['shots'] == []  # Координат нет, автор известен.
+    assert second['player_actions'] == [{'side': 'home', 'player_id': player, 'shots_total': 1}]
+    version = SimpleNamespace(
+        id=uuid4(),
+        revision=1,
+        status='confirmed',
+        source_analysis_run_id=run.id,
+        document={'clock_basis': 'video', 'duration_ms': 240000},
+        provenance={},
+        canonical_actions=[
+            {'kind': 'turnover', 'side': 'home', 'player_id': player, 'start_ms': ms, 'clock_basis': 'video'}
+            for ms in (120000, 135000)
+        ],
+    )
+    assert team_action_stats(version, published=True, run=run, period='1')['player_actions'] == []
+    manual = team_action_stats(version, published=True, run=run, period='2')
+    assert manual['player_actions'] == [{'side': 'home', 'player_id': player, 'turnovers': 2}]
+    version.source_analysis_run_id = uuid4()
+    assert [p['key'] for p in team_action_stats(version, published=True, run=run)['periods']] == ['all']
 
 
 def test_guest_sees_only_published_action_version(admin_client, analytics_match, send_command):
@@ -221,6 +278,7 @@ def test_guest_sees_only_published_action_version(admin_client, analytics_match,
     public = admin_client.get(path)
     assert public.status_code == 200, public.text
     assert public.json()['source']['published'] is True and _row(public.json(), 'shots_total')['home']['value'] == 4
+    assert sum(p['shots_total'] or 0 for p in public.json()['player_actions']) == 4
     assert admin_client.get(f'/api/v1/matches/{match["id"]}/action-stats').status_code in (401, 403)
 
 
@@ -395,6 +453,7 @@ def test_manual_passes_win_and_auto_fills_only_missing_categories(admin_client, 
         and stats['source']['run_published'] is True
     )
     assert _row(stats, 'shots_total')['source'] == 'manual' and _row(stats, 'passes_total')['source'] == 'cv_auto'
+    assert sum(p['shots_total'] or 0 for p in stats['player_actions']) == 2
     assert stats['coverage']['passes'] == 'partial' and stats['video_ball'] == 'ball_model'
     assert len(stats['passes']) == 2 and {p['source'] for p in stats['passes']} == {'cv_auto'}
 
@@ -486,11 +545,17 @@ def test_model_shots_preview_and_publication(admin_client, analytics_match):
     assert _row(data, 'shots_on_target')['source'] == 'cv_auto'
     assert len(data['shots']) == 1 and data['shots'][0]['player_id'] is not None
     assert data['shots'][0]['x'] == 8 and not data['shots'][0]['goal']
+    assert len(data['player_actions']) == 1
+    player = data['player_actions'][0]
+    assert player['player_id'] == data['shots'][0]['player_id']
+    assert (player['shots_total'], player['shots_on_target'], player['saves']) == (1, 1, None)
     url = f'/api/v1/public/matches/{mid}/action-stats'
     assert admin_client.get(url).status_code == 404
     published = command(admin_client, analytics_match, run, 'publish')
     assert published.status_code == 200, published.text
-    assert _row(admin_client.get(url).json(), 'shots_total')['away']['value'] == 1
+    public = admin_client.get(url).json()
+    assert _row(public, 'shots_total')['away']['value'] == 1
+    assert public['player_actions'] == data['player_actions']
 
 
 def test_model_interceptions_are_available_for_review_and_publish_as_partial_stats(admin_client, analytics_match):
@@ -514,3 +579,5 @@ def test_model_interceptions_are_available_for_review_and_publish_as_partial_sta
     row = _row(stats, 'interceptions')
     assert (row['source'], row['coverage']) == ('cv_auto', 'partial')
     assert (row['home']['value'], row['away']['value']) == (0, 1)
+    assert len(stats['player_actions']) == 1
+    assert (stats['player_actions'][0]['side'], stats['player_actions'][0]['interceptions']) == ('away', 1)

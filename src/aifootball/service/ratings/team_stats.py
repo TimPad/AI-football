@@ -54,8 +54,12 @@ def _coverage(doc, category):
     return 'partial' if any(i['status'] in ('complete', 'partial') for i in items) else 'unknown'
 
 
-def _periods(version):
+def _periods(version, run):
     if version.document.get('clock_basis') != 'game':
+        # У часов записи начало тайма не совпадает с временем по регламенту.
+        # Нельзя использовать разбиение из другой версии видеоанализа.
+        if run is not None and version.source_analysis_run_id == run.id:
+            return _cv_periods(run)[1:]
         return []
     rules = (version.provenance or {}).get('regulation') or {}
     regular = list(rules.get('periods_s') or [])
@@ -74,9 +78,16 @@ def _period_of(record, bounds):
     if record.get('period') is not None:
         return str(record['period'])
     start = record.get('start_ms')
-    if start is None or record.get('clock_basis', 'game') != 'game':
+    if start is None:
         return None
-    return next((b['key'] for b in bounds if b['start_ms'] <= start < b['end_ms']), None)
+    if record.get('clock_basis') == 'video':
+        return next((b['key'] for b in bounds if _in_video(start / 1000, b.get('spans', []))), None)
+    return next((b['key'] for b in bounds if 'start_ms' in b and b['start_ms'] <= start < b['end_ms']), None)
+
+
+def _in_video(t, spans):
+    # Так же, как при построении карт: при общей границе событие попадает только во второй тайм.
+    return any(a <= t < b for a, b in spans)
 
 
 def _count(items):
@@ -179,6 +190,65 @@ def _pass_players(records):
     )
 
 
+# Категории заменяются целиком так же, как в командной сводке, даже когда
+# после проверки у конкретного игрока не осталось ни одной отметки.
+PLAYER_FIELDS = {
+    'shots': ('shots_total', 'shots_on_target'),
+    'duels': ('duels_won', 'duels_known'),
+    'distribution': ('distribution_accurate', 'distribution_known'),
+    'interceptions': ('interceptions',),
+    'recoveries': ('recoveries',),
+    'shot_blocks': ('shot_blocks',),
+    'turnovers': ('turnovers',),
+    'saves': ('saves',),
+}
+
+
+def _player_actions(records, coverage, previous=()):
+    """По исполнителям с UUID, до отбора точек для карты. Передачи уже есть в pass_players."""
+    replaced = {field for c in coverage for field in PLAYER_FIELDS.get(c, ())}
+    out = {
+        (r['side'], r['player_id']): {
+            k: v for k, v in r.items() if k not in replaced and k not in ('side', 'player_id')
+        }
+        for r in previous
+    }
+    groups = {}
+    for r in records:
+        if r.get('player_id') and r.get('side') in SIDES:
+            groups.setdefault((r['side'], str(r['player_id'])), []).append(r)
+    for identity, items in groups.items():
+        counts = out.setdefault(identity, {})
+        shots = [r for r in items if r.get('counts_as_shot')]
+        if shots and 'shots' in coverage:
+            counts['shots_total'] = len(shots)
+            targets = sum(_on_target(r) for r in shots)
+            resolved = all(
+                r.get('on_target') is not None or r.get('outcome') in ('goal', 'saved', 'off_target') for r in shots
+            )
+            if targets or (coverage['shots'] == 'complete' and resolved):
+                counts['shots_on_target'] = targets
+        for kind, category in [('duel', 'duels'), ('distribution', 'distribution')]:
+            ratio = _ratio([r for r in items if r['kind'] == kind])
+            if category in coverage and ratio['denominator']:
+                good, known = PLAYER_FIELDS[category]
+                counts[good], counts[known] = ratio['numerator'], ratio['denominator']
+        for kind, category in [
+            ('interception', 'interceptions'),
+            ('recovery', 'recoveries'),
+            ('shot_block', 'shot_blocks'),
+            ('turnover', 'turnovers'),
+            ('save', 'saves'),
+        ]:
+            if category in coverage and (n := sum(r['kind'] == kind for r in items)):
+                counts[category] = n
+    return [
+        {'side': side, 'player_id': player, **counts}
+        for (side, player), counts in sorted(out.items(), key=lambda item: (SIDES.index(item[0][0]), item[0][1]))
+        if counts
+    ]
+
+
 # Вид события по мячу -> категория полноты строк сводки.
 AUTO_CATEGORY = {'pass': 'passes'}
 
@@ -195,6 +265,7 @@ def _cv_periods(run):
 def _interception_values(doc, inside, side_map, people):
     assigned, sides = people
     values = {side: _count([]) for side in SIDES}
+    identified = []
     for e in doc['interceptions']:
         side = side_map.get(e['team'])
         if side not in SIDES or not inside(e):
@@ -203,37 +274,41 @@ def _interception_values(doc, inside, side_map, people):
         opponent = sides.get(assigned.get(e['opponent_track_id']))
         if defender == side and opponent in SIDES and opponent != side:
             values[side]['value'] += 1
+            identified.append({'kind': 'interception', 'side': side, 'player_id': assigned[e['track_id']]})
         elif defender is None or opponent is None:
             values[side]['unknown'] += 1
     for value in values.values():
         if value['value'] == 0 and value['unknown']:
             value['value'] = None
-    return values
+    return values, identified
 
 
 def _auto_rows(run, period, shots, people):
-    """Строки из событий прогона CV: стороны по side_map. None — для периода нет данных видеоанализа."""
+    """Командные строки и действия игроков по видео. Нет тайма — пустые списки."""
     bounds = next((p for p in _cv_periods(run) if p['key'] == period), None)
     if bounds is None:
-        return None
+        return [], []
     doc = run.events or {}
     categories = {AUTO_CATEGORY[k] for k in doc.get('kinds', []) if k in AUTO_CATEGORY}
-    inside = lambda e: any(a <= e['start_s'] <= b for a, b in bounds['spans'])
+    inside = lambda e: _in_video(e['start_s'], bounds['spans'])
     records = [
         {'kind': e['kind'], 'success': e['success'], 'side': run.side_map.get(e['team'])}
         for e in doc.get('events', [])
         if inside(e)
     ]
     values = {side: _values([r for r in records if r['side'] == side], set()) for side in SIDES}
+    actions = [{**shot, 'kind': 'shot', 'counts_as_shot': True} for shot in shots]
     if 'interceptions' in doc:
         categories.add('interceptions')
-        for side, value in _interception_values(doc, inside, run.side_map, people).items():
+        interceptions, identified = _interception_values(doc, inside, run.side_map, people)
+        actions.extend(identified)
+        for side, value in interceptions.items():
             values[side]['interceptions'] = value
     for side in SIDES:
         own = [shot for shot in shots if shot['side'] == side]
         values[side]['shots_total'] = _count(own)
         values[side]['shots_on_target'] = _count([shot for shot in own if shot['on_target']])
-    return [
+    rows = [
         {
             'key': key,
             'label': label,
@@ -248,6 +323,7 @@ def _auto_rows(run, period, shots, people):
         for key, label, group, category, unit in ROWS
         if category in categories or (key in ('shots_total', 'shots_on_target') and 'candidates' in doc)
     ]
+    return rows, actions
 
 
 def _cv_shots(run, period, people):
@@ -262,9 +338,9 @@ def _cv_shots(run, period, people):
     for i, shot in enumerate((run.events or {}).get('candidates', [])):
         time = shot['start_s']
         side = run.side_map.get(shot['team'])
-        if side not in SIDES or not any(a <= time <= b for a, b in bounds['spans']):
+        if side not in SIDES or not _in_video(time, bounds['spans']):
             continue
-        half = next((p['key'] for p in periods[1:] if any(a <= time <= b for a, b in p['spans'])), None)
+        half = next((p['key'] for p in periods[1:] if _in_video(time, p['spans'])), None)
         pos = shot.get('start_xy')
         player = assigned.get(shot.get('track_id'))
         shots.append(
@@ -396,7 +472,6 @@ def _auto_passes(run, period, people):
     halves = [p for p in periods if p['key'] != 'all']
     pitch = run.report['pitch']
     attack = _cv_attack(run)
-    inside = lambda t, spans: any(a <= t <= b for a, b in spans)
     clip = lambda xy: [
         min(max(float(xy[0]), 0.0), float(pitch['length_m'])),
         min(max(float(xy[1]), 0.0), float(pitch['width_m'])),
@@ -404,14 +479,14 @@ def _auto_passes(run, period, people):
     records = []
     for index, e in enumerate((run.events or {}).get('events', [])):
         side = run.side_map.get(e.get('team'))
-        if e['kind'] != 'pass' or side not in SIDES or not inside(e['start_s'], bounds['spans']):
+        if e['kind'] != 'pass' or side not in SIDES or not _in_video(e['start_s'], bounds['spans']):
             continue
         author = assigned.get(e['track_id'])
         author = author if author is not None and sides.get(author) == side else None
         recipient = assigned.get(e.get('recipient_track_id')) if e['success'] else None
         if recipient is not None and (recipient == author or sides.get(recipient) != side):
             recipient = None
-        half = next((h['key'] for h in halves if inside(e['start_s'], h['spans'])), None)
+        half = next((h['key'] for h in halves if _in_video(e['start_s'], h['spans'])), None)
         records.append(
             {
                 # Тот же UUID, что у передачи в автоматической версии действий (ratings.auto.actions_document).
@@ -462,15 +537,14 @@ def _reviewed_passes(version, run, period):
     halves = [p for p in _cv_periods(run) if p['key'] != 'all']
     attack = _cv_attack(run)
     team_of = {side: team for team, side in run.side_map.items()}
-    inside = lambda t, spans: any(a <= t <= b for a, b in spans)
     records = []
     for r in version.canonical_actions or []:
         if r['kind'] != 'pass' or r.get('side') not in SIDES or r.get('start_ms') is None:
             continue
         t = r['start_ms'] / 1000
-        if not inside(t, bounds['spans']):
+        if not _in_video(t, bounds['spans']):
             continue
-        half = next((h['key'] for h in halves if inside(t, h['spans'])), None)
+        half = next((h['key'] for h in halves if _in_video(t, h['spans'])), None)
         direction = r.get('attacking_direction') or 'unknown'
         if direction == 'unknown':
             direction = attack.get(_report_key(run, half), {}).get(team_of.get(r['side']), 'unknown')
@@ -526,7 +600,6 @@ def _tagged_records(version, run, period):
         return []
     halves = [p for p in periods if p['key'] != 'all']
     regular = (((version.provenance or {}).get('regulation') or {}).get('periods_s')) or []
-    inside = lambda t, spans: any(a <= t <= b for a, b in spans)
     records = []
     for r in version.canonical_actions or []:
         if r['kind'] not in TAGGED_KINDS or r.get('side') not in SIDES:
@@ -537,9 +610,9 @@ def _tagged_records(version, run, period):
                 records.append({**r, 'period': half, 'match_ms': None})
             continue
         t = r['start_ms'] / 1000
-        if not inside(t, bounds['spans']):
+        if not _in_video(t, bounds['spans']):
             continue
-        index = next((i for i, h in enumerate(halves) if inside(t, h['spans'])), None)
+        index = next((i for i, h in enumerate(halves) if _in_video(t, h['spans'])), None)
         match_ms = None
         if index is not None:
             start = min(a for a, _ in halves[index]['spans'])
@@ -559,6 +632,7 @@ def _with_tagging(stats, version, run):
     blocked = {r.get('shot_id') for r in records if r['kind'] == 'shot_block' and r.get('shot_id')}
     values = {side: _values([r for r in records if r['side'] == side], blocked) for side in SIDES}
     coverage = {c: _coverage(version.document, c) for c in categories}
+    actions = list(records)
     if 'recoveries' in categories and 'interceptions' in (run.events or {}):
         marked = {
             a['id']
@@ -568,6 +642,7 @@ def _with_tagging(stats, version, run):
         if marked or coverage['recoveries'] == 'complete':
             categories.append('interceptions')
             coverage['interceptions'] = coverage['recoveries']
+            actions.extend({**r, 'kind': 'interception'} for r in records if r['id'] in marked)
             for side in SIDES:
                 values[side]['interceptions'] = _count([r for r in records if r['side'] == side and r['id'] in marked])
     rows = [r for r in stats['rows'] if r['category'] not in categories]
@@ -589,6 +664,7 @@ def _with_tagging(stats, version, run):
     order = {row[0]: i for i, row in enumerate(ROWS)}
     stats['rows'] = sorted(rows, key=lambda r: order.get(r['key'], len(order)))
     stats['coverage'] = {**stats['coverage'], **coverage}
+    stats['player_actions'] = _player_actions(actions, coverage, stats['player_actions'])
     if 'shots' in categories:
         stats['shots'] = [
             {
@@ -618,7 +694,7 @@ def _public_tagging(db, match_id, stats, run):
 def _with_events(stats, run, published, people):
     """Добавляет автоматические строки в категории, которых нет в ручной версии."""
     shots = _cv_shots(run, stats['period'], people)
-    rows = _auto_rows(run, stats['period'], shots, people)
+    rows, actions = _auto_rows(run, stats['period'], shots, people)
     if not rows:
         return stats
     have = {r['category'] for r in stats['rows']}
@@ -626,7 +702,9 @@ def _with_events(stats, run, published, people):
     if not extra:
         return stats
     stats['rows'] = stats['rows'] + extra
-    stats['coverage'] = {**stats['coverage'], **{r['category']: 'partial' for r in extra}}
+    coverage = {r['category']: 'partial' for r in extra}
+    stats['coverage'] = {**stats['coverage'], **coverage}
+    stats['player_actions'] = _player_actions(actions, coverage, stats['player_actions'])
     stats['source'] = {**stats['source'], 'kind': 'mixed', 'run_id': run.id, 'run_published': published}
     if any(r['category'] == 'shots' for r in extra):
         stats['shots'] = [shot for shot in shots if shot['x'] is not None]
@@ -644,7 +722,8 @@ def auto_action_stats(run, *, published, period='all', people=({}, {})):
     периоды странице задаёт протокол."""
     periods = _cv_periods(run)
     shots = _cv_shots(run, period, people)
-    rows = _auto_rows(run, period, shots, people) or []
+    rows, actions = _auto_rows(run, period, shots, people)
+    coverage = {r['category']: 'partial' for r in rows}
     pitch = run.report['pitch']
     records = _auto_passes(run, period, people) if any(r['category'] == 'passes' for r in rows) else []
     positions, orientation = _cv_positions(run, period, people)
@@ -663,11 +742,12 @@ def auto_action_stats(run, *, published, period='all', people=({}, {})):
         'periods': [{'key': p['key'], 'label': p['label']} for p in periods],
         'period': period,
         'untimed': 0,
-        'coverage': {r['category']: 'partial' for r in rows},
+        'coverage': coverage,
         'rows': rows,
         'shots': [shot for shot in shots if shot['x'] is not None],
         'passes': _pass_points(records, lambda r: r['period'], 'cv_auto'),
         'pass_players': _pass_players(records),
+        'player_actions': _player_actions(actions, coverage),
         'positions': positions,
         'positions_orientation': orientation,
         'pitch': {'length_m': pitch['length_m'], 'width_m': pitch['width_m']},
@@ -675,10 +755,10 @@ def auto_action_stats(run, *, published, period='all', people=({}, {})):
     }
 
 
-def team_action_stats(version, *, published, period='all'):
+def team_action_stats(version, *, published, period='all', run=None):
     doc = version.document
     records = version.canonical_actions or []
-    bounds = _periods(version)
+    bounds = _periods(version, run)
     keys = {'all', *(b['key'] for b in bounds)}
     if period not in keys:
         raise DomainError('validation', 'Такого периода нет в версии действий', status=422)
@@ -749,6 +829,7 @@ def team_action_stats(version, *, published, period='all'):
         'shots': shots,
         'passes': _pass_points(passes, lambda r: _period_of(r, bounds), 'manual'),
         'pass_players': _pass_players(passes),
+        'player_actions': _player_actions(selected, coverage),
         'positions': [],
         'positions_orientation': None,
         'pitch': {'length_m': pitch['length_m'], 'width_m': pitch['width_m']} if pitch else None,
@@ -816,7 +897,7 @@ def run_action_stats(db, match_id, run, version=None, *, published=False, period
     if version is None:
         stats = auto_action_stats(run, published=published, period=period, people=people)
     else:
-        stats = team_action_stats(version, published=True, period=period)
+        stats = team_action_stats(version, published=True, period=period, run=run)
         stats = _with_events(stats, run, published, people)
         stats = _with_positions(stats, run, db)
     stats = _public_review(db, match_id, stats, run)
@@ -859,7 +940,10 @@ def private_action_stats(db, match_id, period='all'):
     if version is None:
         return auto_action_stats(run, published=run_published, period=period, people=_people(db, run))
     pub = db.scalar(select(RatingMatchPublication).where(RatingMatchPublication.match_id == match_id))
-    stats = team_action_stats(version, published=bool(pub and pub.action_version_id == version.id), period=period)
+    active = run or _analysis_run(db, match.active_analysis_run_id)
+    stats = team_action_stats(
+        version, published=bool(pub and pub.action_version_id == version.id), period=period, run=active
+    )
     if run:
         stats = _with_events(stats, run, run_published, _people(db, run))
-    return _with_positions(stats, run or _analysis_run(db, match.active_analysis_run_id), db)
+    return _with_positions(stats, active, db)

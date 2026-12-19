@@ -245,6 +245,20 @@ class MetricValues(BaseModel):
     missing_track_ids: list[int] = Field(default_factory=list)
 
 
+class PublicMetrics(BaseModel):
+    distance_m: float | None
+    observed_s: float | None
+    m_per_min: float | None
+    hsr_m: float | None
+    sprints: int | None
+    vmax_ms: float | None
+    heatmap_s: list[list[float]] | None
+
+
+class PeriodMetrics(PublicMetrics):
+    heatmap_partial: bool = False
+
+
 class PlayerMetric(BaseModel):
     player_id: UUID
     display_name: str
@@ -252,6 +266,7 @@ class PlayerMetric(BaseModel):
     side: Literal['home', 'away']
     track_ids: list[int]
     metrics: MetricValues
+    period_metrics: dict[str, PeriodMetrics] = Field(default_factory=dict)
 
 
 class AutoSources(BaseModel):
@@ -313,22 +328,14 @@ class PlayerHistoryView(BaseModel):
     matches: list[HistoryMatch]
 
 
-class PublicMetrics(BaseModel):
-    distance_m: float | None
-    observed_s: float | None
-    m_per_min: float | None
-    hsr_m: float | None
-    sprints: int | None
-    vmax_ms: float | None
-    heatmap_s: list[list[float]] | None
-
-
 class PublicPlayer(BaseModel):
     player_id: UUID
     display_name: str
     shirt_number: str | None
     side: Literal['home', 'away']
     metrics: PublicMetrics
+    # Таймы в системе ключей action-stats (1, 2). Общий итог остаётся в metrics.
+    period_metrics: dict[str, PeriodMetrics] = Field(default_factory=dict)
 
 
 class MomentGoal(BaseModel):

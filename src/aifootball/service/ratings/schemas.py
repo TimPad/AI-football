@@ -419,6 +419,24 @@ class PassPlayerStats(BaseModel):
     verified: int  # из них проверено человеком
 
 
+class PlayerActionStats(BaseModel):
+    """Действия с известным автором, включая записи без координат. Пропуск не означает ноль."""
+
+    side: Literal['home', 'away']
+    player_id: UUID
+    shots_total: int | None = None
+    shots_on_target: int | None = None
+    duels_won: int | None = None
+    duels_known: int | None = None
+    interceptions: int | None = None
+    recoveries: int | None = None
+    shot_blocks: int | None = None
+    turnovers: int | None = None
+    saves: int | None = None
+    distribution_accurate: int | None = None
+    distribution_known: int | None = None
+
+
 class PlayerPosition(BaseModel):
     """Средняя позиция игрока за период по видео, метры площадки (развёрнута по positions_orientation)."""
 
@@ -461,6 +479,7 @@ class TeamActionStats(BaseModel):
     shots: list[ShotPoint]
     passes: list[PassPoint]
     pass_players: list[PassPlayerStats]
+    player_actions: list[PlayerActionStats] = Field(default_factory=list)
     positions: list[PlayerPosition]
     # attack — хозяева атакуют вправо; halves — чётные таймы повёрнуты к первому; camera — как на видео.
     positions_orientation: Literal['attack', 'halves', 'camera'] | None

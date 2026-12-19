@@ -7,12 +7,14 @@ and the same approved match and video may be used. No private ledger is copied.
 import json
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
-from scripts.eval_action_ledger import replay
+from scripts.eval_action_ledger import replay, verified_tracks
 
 from aifootball.analytics.exchange import validate_result
-from aifootball.service.analysis.schemas import PublicMetrics
+from aifootball.service.analysis.aggregation import player_halves
+from aifootball.service.analysis.schemas import PeriodMetrics, PublicMetrics
 from aifootball.service.ratings.schemas import MatchPointsView, TeamActionStats
 from aifootball.service.ratings.team_stats import _pass_players, _pass_points, _ratio
 from aifootball.static_site import static_file
@@ -120,6 +122,8 @@ def view(summary, events, match_id):
             shots=shots,
             passes=_pass_points(passes, lambda p: p['period'], 'cv_auto'),
             pass_players=_pass_players(passes),
+            # The replay has its own video_players. Never inherit manually tagged author counts.
+            player_actions=[],
             untimed=0,
         )
     )
@@ -217,17 +221,89 @@ def project(root: Path, source: Path, package: Path, frozen: Path, players_on_pi
     return mid
 
 
+def _periods(analysis):
+    return {p['key'][1:] for p in analysis.get('periods', []) if p['key'].startswith('h') and p['key'][1:].isdigit()}
+
+
+def restore_public_halves(analysis, source, snapshot, *, attachment_root=None, cv_files=None):
+    """Enrich an in-memory copy of a public analysis from an older static release.
+
+    Only original tracking observations may be reused. Checking the published
+    full-match grid also rejects swapped identities within the same side.
+    """
+    public = {p['player_id']: p for p in analysis['players']}
+    spans = lambda report: {p['key']: p['spans'] for p in report['periods']}
+    if (
+        not public
+        or len(public) != len(analysis['players'])
+        or any(analysis[k] != snapshot[k] for k in ('match_id', 'run_id', 'side_map'))
+        or analysis['pitch'] != source.report['pitch']
+        or analysis['primary_period_key'] != source.manifest['primary_period_key']
+        or spans(analysis) != spans(source.report)
+        or source.manifest['source_video'] != snapshot['video']
+    ):
+        raise ValueError('Different published analysis or periods')
+    verified_tracks(source, snapshot)
+    lineup = {p['player_id']: p['side'] for p in snapshot['lineup']}
+    tracks = {str(t['track_id']): t for t in snapshot['tracks']}
+    grouped = {pid: [] for pid in public}
+    for tid, pid in snapshot['assigned'].items():
+        side = analysis['side_map'].get(tracks.get(tid, {}).get('team'))
+        if pid not in public or side != public[pid]['side'] or side != lineup.get(pid):
+            raise ValueError('Unpublished or conflicting participant')
+        grouped[pid].append(int(tid))
+    run = SimpleNamespace(
+        report=source.report,
+        tracks={'tracks': snapshot['tracks']},
+        storage_key=f'{source.manifest["run_id"]}-{source.content_hash[:16]}.zip',
+    )
+    rows = [SimpleNamespace(player_id=pid, track_ids=ids) for pid, ids in grouped.items()]
+    measured = player_halves(run, SimpleNamespace(cv_files=cv_files or {}), attachment_root, rows)
+    pending = {}
+    for pid, periods in measured.items():
+        player = public[pid]
+        if player.get('period_metrics'):
+            continue
+        grid = player['metrics'].get('heatmap_s')
+        if not grid:
+            continue
+        maps = [p['heatmap_s'] for p in periods.values() if p['heatmap_s']]
+        if not maps:
+            continue
+        # Compare every cell before adding anything. Maps store seconds rounded to 0.01.
+        if any(list(map(len, m)) != list(map(len, grid)) for m in maps):
+            raise ValueError('Different published heatmap dimensions')
+        for i, col in enumerate(grid):
+            for j, seconds in enumerate(col):
+                if abs(sum(m[i][j] for m in maps) - seconds) > 0.011:
+                    raise ValueError('Half maps disagree with published player')
+        pending[pid] = {k: PeriodMetrics.model_validate(v).model_dump(mode='json') for k, v in periods.items()}
+    for pid, periods in pending.items():
+        public[pid]['period_metrics'] = periods
+
+
 def retain_public_movement(current, previous):
     """Use a prior public release only for absent movement data from the same publication."""
     if {k: v for k, v in current.items() if k != 'players'} != {k: v for k, v in previous.items() if k != 'players'}:
         raise ValueError('Different published analysis')
     before = {p['player_id']: p for p in previous['players']}
-    if set(before) != {p['player_id'] for p in current['players']}:
+    if (
+        len(before) != len(previous['players'])
+        or len(before) != len(current['players'])
+        or set(before) != {p['player_id'] for p in current['players']}
+    ):
         raise ValueError('Different published participants')
+    identity = lambda p: {k: v for k, v in p.items() if k not in ('metrics', 'period_metrics')}
+    periods = _periods(current)
     for player in current['players']:
         prior = before[player['player_id']]
-        if {k: v for k, v in player.items() if k != 'metrics'} != {k: v for k, v in prior.items() if k != 'metrics'}:
+        if identity(player) != identity(prior):
             raise ValueError('Player identity changed')
+        for key, values in prior.get('period_metrics', {}).items():
+            if key in periods and key not in player.get('period_metrics', {}):
+                player.setdefault('period_metrics', {})[key] = PeriodMetrics.model_validate(values).model_dump(
+                    mode='json'
+                )
         metrics = player['metrics']
         if metrics['distance_m'] is not None or prior['metrics']['distance_m'] is None:
             continue
@@ -238,6 +314,37 @@ def retain_public_movement(current, previous):
         player['metrics'] = saved.model_dump(mode='json')
 
 
+def _restore_from_manifest(analysis, snapshot, source_path, base, options):
+    """Reconstruct periods from the original observations, never from the action replay window."""
+    if not isinstance(options, dict) or set(options) - {'archive', 'attachment_root', 'venue_yaml'}:
+        raise ValueError('Invalid restore_halves options')
+    source = validate_result(source_path)
+    if archive := options.get('archive'):
+        # A reviewed copy may have the original state.parquet, or per-fragment
+        # measurements absent in an older package. Its tracking must be identical.
+        saved = validate_result(base / archive)
+        signature = lambda package: {
+            t['track_id']: (t['team'], t['role'], t['intervals']) for t in package.tracks['tracks']
+        }
+        if (
+            saved.manifest['match_id'] != source.manifest['match_id']
+            or saved.manifest['source_video'] != source.manifest['source_video']
+            or signature(saved) != signature(source)
+            or (saved.manifest['run_id'] != snapshot['run_id'] and saved.report != source.report)
+        ):
+            raise ValueError('Incompatible movement archive')
+        source = saved
+    root = options.get('attachment_root')
+    venue = options.get('venue_yaml')
+    restore_public_halves(
+        analysis,
+        source,
+        snapshot,
+        attachment_root=base / root if root else None,
+        cv_files={'venue.yaml': (base / venue).read_text(encoding='utf-8')} if venue else None,
+    )
+
+
 def add_video_results(out: Path, manifest: Path):
     """Update a fresh local static export only after each listed fixture has passed checks."""
     pointer = out / 'static-api/current.json'
@@ -246,19 +353,27 @@ def add_video_results(out: Path, manifest: Path):
     if root.parent != out / 'static-api' or not root.is_dir() or data.get('video_matches'):
         raise ValueError('Expected a new local static export')
     ids = []
+    analyses = {}
     matches = {m['id'] for m in json.loads((root / 'matches.json').read_bytes())}
     for record in json.loads(manifest.read_bytes()):
         paths = [manifest.parent / record[k] for k in ('source', 'package', 'frozen')]
-        mid = json.loads(paths[-1].read_bytes())['match_id']
+        snapshot = json.loads(paths[-1].read_bytes())
+        mid = snapshot['match_id']
         if mid not in matches or mid in ids:
             raise ValueError('Unknown or duplicate published match')
-        ids.append(project(root, *paths, players_on_pitch=record['players_on_pitch']))
-        if previous := record.get('previous_public_analysis'):
+        previous = record.get('previous_public_analysis')
+        if previous or 'restore_halves' in record:
             target = root / static_file(f'/public/matches/{mid}/analysis').lstrip('/')
             current = json.loads(target.read_bytes())
-            retain_public_movement(current, json.loads((manifest.parent / previous).read_bytes()))
-            target.write_text(json.dumps(current, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+            if previous:
+                retain_public_movement(current, json.loads((manifest.parent / previous).read_bytes()))
+            if 'restore_halves' in record:
+                _restore_from_manifest(current, snapshot, paths[0], manifest.parent, record['restore_halves'])
+            analyses[target] = json.dumps(current, ensure_ascii=False, allow_nan=False)
+        ids.append(project(root, *paths, players_on_pitch=record['players_on_pitch']))
     if not ids:
         raise ValueError('Empty video manifest')
+    for target, body in analyses.items():
+        target.write_text(body, encoding='utf-8')
     pointer.write_text(json.dumps(dict(data, video_matches=ids)), encoding='utf-8')
     return ids

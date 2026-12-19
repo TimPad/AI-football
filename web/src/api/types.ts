@@ -5226,6 +5226,10 @@ export interface components {
             /** Track Ids */
             track_ids: number[];
             metrics: components["schemas"]["MetricValues"];
+            /** Period Metrics */
+            period_metrics?: {
+                [key: string]: components["schemas"]["PeriodMetrics"];
+            };
             /**
              * Match Id
              * Format: uuid
@@ -6898,12 +6902,72 @@ export interface components {
              */
             kind: "period_end" | "period_start";
         };
+        /** PeriodMetrics */
+        PeriodMetrics: {
+            /** Distance M */
+            distance_m: number | null;
+            /** Observed S */
+            observed_s: number | null;
+            /** M Per Min */
+            m_per_min: number | null;
+            /** Hsr M */
+            hsr_m: number | null;
+            /** Sprints */
+            sprints: number | null;
+            /** Vmax Ms */
+            vmax_ms: number | null;
+            /** Heatmap S */
+            heatmap_s: number[][] | null;
+            /**
+             * Heatmap Partial
+             * @default false
+             */
+            heatmap_partial?: boolean;
+        };
         /** PitchSize */
         PitchSize: {
             /** Length M */
             length_m: number;
             /** Width M */
             width_m: number;
+        };
+        /**
+         * PlayerActionStats
+         * @description Действия с известным автором, включая записи без координат. Пропуск не означает ноль.
+         */
+        PlayerActionStats: {
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "home" | "away";
+            /**
+             * Player Id
+             * Format: uuid
+             */
+            player_id: string;
+            /** Shots Total */
+            shots_total?: number | null;
+            /** Shots On Target */
+            shots_on_target?: number | null;
+            /** Duels Won */
+            duels_won?: number | null;
+            /** Duels Known */
+            duels_known?: number | null;
+            /** Interceptions */
+            interceptions?: number | null;
+            /** Recoveries */
+            recoveries?: number | null;
+            /** Shot Blocks */
+            shot_blocks?: number | null;
+            /** Turnovers */
+            turnovers?: number | null;
+            /** Saves */
+            saves?: number | null;
+            /** Distribution Accurate */
+            distribution_accurate?: number | null;
+            /** Distribution Known */
+            distribution_known?: number | null;
         };
         /** PlayerCreate */
         PlayerCreate: {
@@ -6962,6 +7026,10 @@ export interface components {
             /** Track Ids */
             track_ids: number[];
             metrics: components["schemas"]["MetricValues"];
+            /** Period Metrics */
+            period_metrics?: {
+                [key: string]: components["schemas"]["PeriodMetrics"];
+            };
         };
         /** PlayerParticipation */
         "PlayerParticipation-Input": {
@@ -7733,6 +7801,10 @@ export interface components {
              */
             side: "home" | "away";
             metrics: components["schemas"]["PublicMetrics"];
+            /** Period Metrics */
+            period_metrics?: {
+                [key: string]: components["schemas"]["PeriodMetrics"];
+            };
         };
         /** PublicPlayerProfile */
         PublicPlayerProfile: {
@@ -9575,6 +9647,8 @@ export interface components {
             passes: components["schemas"]["PassPoint"][];
             /** Pass Players */
             pass_players: components["schemas"]["PassPlayerStats"][];
+            /** Player Actions */
+            player_actions?: components["schemas"]["PlayerActionStats"][];
             /** Positions */
             positions: components["schemas"]["PlayerPosition"][];
             /** Positions Orientation */

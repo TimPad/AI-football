@@ -15,13 +15,33 @@ from aifootball.service.ratings.ledger import auto_ledger
 from aifootball.service.ratings.schemas import ActionLedgerView
 
 
+def verified_tracks(source, snapshot):
+    """Reproduce the cuts on the original package before reusing any recorded identity."""
+    if (
+        source.manifest['match_id'] != snapshot['match_id']
+        or source.manifest['source_video']['sha256'] != snapshot['video']['sha256']
+    ):
+        raise ValueError('Different match or source video')
+    original = SimpleNamespace(tracks=source.tracks, understanding=None, report={'periods': []}, checks={}, events=None)
+    for cut in snapshot['splits']:
+        split_track(original, **cut)
+
+    def signature(tracks):
+        return {t['track_id']: (t.get('split_from'), t['intervals']) for t in tracks}
+
+    tracks = signature(snapshot['tracks'])
+    if len(tracks) != len(snapshot['tracks']) or signature(original.tracks['tracks']) != tracks:
+        raise ValueError('Stale identity snapshot or splits')
+    return original.tracks
+
+
 def replay(source, result, snapshot, players_on_pitch):
-    for package in (source, result):
-        if (
-            package.manifest['match_id'] != snapshot['match_id']
-            or package.manifest['source_video']['sha256'] != snapshot['video']['sha256']
-        ):
-            raise ValueError('Different match or source video')
+    verified_tracks(source, snapshot)
+    if (
+        result.manifest['match_id'] != snapshot['match_id']
+        or result.manifest['source_video']['sha256'] != snapshot['video']['sha256']
+    ):
+        raise ValueError('Different match or source video')
     current = {t['track_id']: t for t in result.tracks['tracks']}
     # A wider processing window can extend a track, never extend the saved identity with it.
     for t in source.tracks['tracks']:
@@ -30,15 +50,6 @@ def replay(source, result, snapshot, players_on_pitch):
             for a, b in t['intervals']
         ):
             raise ValueError('Incompatible track intervals')
-    original = SimpleNamespace(tracks=source.tracks, understanding=None, report={'periods': []}, checks={}, events=None)
-    for cut in snapshot['splits']:
-        split_track(original, **cut)
-
-    def signature(tracks):
-        return {t['track_id']: (t.get('split_from'), t['intervals']) for t in tracks}
-
-    if signature(original.tracks['tracks']) != signature(snapshot['tracks']):
-        raise ValueError('Stale identity snapshot or splits')
     view = auto_ledger(
         run_id=result.manifest['run_id'],
         ledger=result.events['ledger'],
