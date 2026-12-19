@@ -7,7 +7,7 @@ import type { PlayerSelection } from './model';
 import { autoPasses } from './PassStats';
 import { MIN_PASSES_FOR_PERCENT } from './passes';
 import { clock } from './playerCard';
-import { columns, finishSource, labels, type PlayerStats, type ValueKey } from './playerStats';
+import { columns, finishSource, ID_MOVEMENT_NOTE, labels, type PlayerStats, type ValueKey } from './playerStats';
 
 type RatingRow = MatchRatingsView['items'][number];
 type Select = (s: PlayerSelection) => void;
@@ -211,6 +211,9 @@ export function PlayerTable(props: Props) {
         approximate={approximate}
       />
       {note && <p className="small muted player-source">{note}</p>}
+      {active.keys.includes('distance_m') && visible.some((p) => p.row.videoAlias && p.values.distance_m != null) && (
+        <p className="small muted player-source">{ID_MOVEMENT_NOTE}</p>
+      )}
       <p className="muted small player-source">
         {group === 'movement'
           ? 'По времени в кадре · перемещения не влияют на оценку.'

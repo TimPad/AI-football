@@ -195,6 +195,36 @@ describe('individual statistics', () => {
     expect(players('2')[0].values).toMatchObject({ goals: null, distance_m: undefined });
     expect(players('2')[0].metrics).toBeUndefined();
   });
+  it('keeps ID movement local to the source, team and period with observations', () => {
+    const alias = {
+      player_id: 'abcdef00-0000-5000-8888-000000000000',
+      display_name: 'Игрок ID-ABCDEF',
+      side: 'away',
+      period_metrics: { '2': { ...cv.players[0].metrics, distance_m: 0, observed_s: 2 } },
+    };
+    const points = { items: [], video_preview: true, video_aliases: [alias] } as unknown as MatchPoints;
+    const lineup = mergeRoster({ protocol: null, cv: null, ratings: null, points });
+    const pos = { player_id: alias.player_id, side: 'away' as const, x: 10, y: 7, observed_s: 2 };
+    const second = {
+      ...video,
+      period: '2',
+      positions: [{ ...pos, side: 'home' as const, x: 7 }, { ...pos, observed_s: 0 }, pos],
+    };
+    const player = (period: string) => matchPlayers(lineup, period, null, second, points)[0];
+    expect(player('2').position).toEqual(pos);
+    expect(player('2').values).toMatchObject({ distance_m: 0, observed_s: 2 });
+    for (const period of ['1', 'all']) {
+      expect(player(period).position).toBeUndefined();
+      expect(player(period).metrics).toBeUndefined();
+    }
+    const reviewed = mergeRoster({
+      protocol: null,
+      cv: null,
+      ratings: null,
+      points: { ...points, video_preview: false } as MatchPoints,
+    });
+    expect(reviewed).toHaveLength(0);
+  });
   it('does not turn a team goal without an author into a zero for every player', () => {
     const game = {
       ...protocol,

@@ -213,13 +213,24 @@ describe('public match page', () => {
     const user = userEvent.setup();
     const alias = { player_id: 'aabbcc00-0000-5000-8888-000000000000', side: 'away', display_name: 'Игрок ID-AABBCC' };
     const placeholder = { player_id: P2, side: 'away', display_name: 'Юг · игрок 1', shirt_number: null };
+    const metrics = { ...analysis.players[0].metrics, observed_s: 310, distance_m: 940, hsr_m: null, sprints: null };
+    const first = {
+      ...metrics,
+      observed_s: 120,
+      distance_m: 315,
+      heatmap_s: [
+        [1, 0],
+        [0, 0],
+      ],
+      heatmap_partial: true,
+    };
     const points = {
       model_version: 'match-points-v2',
       ready: true,
       ready_sides: ['home', 'away'],
       complete: false,
       video_preview: true,
-      video_aliases: [alias],
+      video_aliases: [{ ...alias, metrics, period_metrics: { '1': first } }],
       best_player_id: alias.player_id,
       items: [{ ...alias, rating: 7.6, parts: [{ key: 'goal', count: 1, points: 1 }] }],
       missing: { goals_total: 1, goals_without_author: 0, goalkeeper_unknown: [], partial_categories: [] },
@@ -239,7 +250,20 @@ describe('public match page', () => {
           source: { kind: 'cv_auto', clock_basis: 'video' },
           coverage: {},
           rows: [],
-          positions: [],
+          pitch: analysis.pitch,
+          positions_orientation: 'attack',
+          positions:
+            period === '2'
+              ? []
+              : [
+                  {
+                    player_id: alias.player_id,
+                    side: alias.side,
+                    x: period === 'all' ? 18 : 7,
+                    y: 3,
+                    observed_s: period === 'all' ? 310 : 120,
+                  },
+                ],
           shots: [],
           passes: [],
           pass_players: [],
@@ -268,13 +292,26 @@ describe('public match page', () => {
     expect(await screen.findByText(/получили ID только для этого матча/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Авто по видео' })).toHaveAttribute('aria-pressed', 'true');
     const table = () => within(screen.getByRole('table', { name: 'Показатели игроков' }));
-    expect(table().getByRole('row', { name: /ID-AABBCC/ })).toHaveTextContent('7,6');
+    const aliasRow = () => within(table().getByRole('row', { name: /ID-AABBCC/ }));
+    expect(aliasRow().getByText('7,6')).toBeVisible();
+    expect(aliasRow().getByText('940')).toBeVisible();
+    const groups = within(screen.getByRole('group', { name: 'Группа показателей' }));
+    await user.click(groups.getByRole('button', { name: 'Перемещения' }));
+    expect(aliasRow().getByText('5:10')).toBeVisible();
+    expect(aliasRow().getByText('940')).toBeVisible();
+    expect(screen.getByText(/Реальная дистанция может быть больше/)).toBeVisible();
     await user.click(table().getByRole('button', { name: alias.display_name }));
     const card = within(screen.getByRole('dialog', { name: alias.display_name }));
     expect(card.queryByRole('link')).toBeNull();
     expect(card.getByText('Временный ID этого матча · имя не подтверждено')).toBeVisible();
     expect(card.getByText('7,6')).toBeVisible();
     expect(card.getByText('23')).toBeVisible();
+    expect(card.getByText('940 м')).toBeVisible();
+    expect(card.getByText(/Реальная дистанция может быть больше/)).toBeVisible();
+    expect(card.queryByText('Спринты')).toBeNull();
+    expect(card.getByRole('img', { name: /ID-AABBCC: время наблюдения/ })).toBeVisible();
+    await user.click(card.getByRole('button', { name: 'Средняя позиция' }));
+    expect(card.getByRole('img', { name: /ID-AABBCC · 18 × 3 м/ })).toBeVisible();
     expect(card.getByText('Ведения').parentElement).toHaveTextContent('Ведения8');
     expect(card.getByText('Возвраты').parentElement).toHaveTextContent('Возвраты3');
     await user.click(card.getByText('За что начислены баллы'));
@@ -282,12 +319,28 @@ describe('public match page', () => {
     await user.click(card.getByRole('button', { name: '1-й тайм' }));
     expect(await card.findByText('12')).toBeVisible();
     expect(card.queryByText('23')).toBeNull();
+    expect(aliasRow().getByText('315')).toBeVisible();
+    expect(card.getByText('315 м')).toBeVisible();
+    // За тайм точка должна совпадать с центром карты, даже если сеть передач развёрнута.
+    expect(card.getByRole('img', { name: /ID-AABBCC · 10,3 × 3,9 м/ })).toBeVisible();
+    await user.click(card.getByRole('button', { name: 'Тепловая карта' }));
+    expect(card.getByRole('img', { name: /ID-AABBCC: время наблюдения.*10,3 × 3,9 м/ })).toBeVisible();
+    expect(card.getByText(/В карте есть пропуски/)).toBeVisible();
     expect(card.queryByText('7,6')).toBeNull();
     await user.click(card.getByRole('button', { name: '2-й тайм' }));
     expect(await card.findByText(/За этот период действий с таким ID не найдено/)).toBeVisible();
+    expect(card.getByText('Нет наблюдений игрока за этот тайм.')).toBeVisible();
+    expect(card.queryByRole('img', { name: /ID-AABBCC/ })).toBeNull();
+    expect(card.queryByRole('region', { name: 'Физика по видео' })).toBeNull();
     await user.click(card.getByRole('button', { name: 'Весь матч' }));
     expect(await card.findByText('23')).toBeVisible();
+    expect(card.getByText('940 м')).toBeVisible();
     await user.click(card.getByRole('button', { name: 'Закрыть карточку игрока' }));
+    const field = within(screen.getByRole('img', { name: 'Средние позиции · Юг' }));
+    await user.click(field.getByRole('button', { name: 'Игрок ID-AABBCC · в кадре 5:10' }));
+    const fromMap = within(screen.getByRole('dialog', { name: alias.display_name }));
+    expect(fromMap.getByText('940 м')).toBeVisible();
+    await user.click(fromMap.getByRole('button', { name: 'Закрыть карточку игрока' }));
     await user.click(screen.getByRole('link', { name: 'Составы' }));
     expect(await screen.findByRole('button', { name: alias.display_name })).toBeVisible();
     expect(screen.queryByText(placeholder.display_name)).toBeNull();

@@ -2,7 +2,15 @@ import { useId } from 'react';
 import { PitchLines } from './PitchMap';
 import './pitch.css';
 
-export type NetworkDot = { id: string; x: number; y: number; touches: number; number: string | null; label: string };
+export type NetworkDot = {
+  id: string;
+  x: number;
+  y: number;
+  touches: number;
+  number: string | null;
+  label: string;
+  caption?: string;
+};
 export type NetworkLink = { from: string; to: string; count: number };
 
 // Радиус узла по числу касаний (передачи и приёмы), метры поля: корень — чтобы площадь росла как число.
@@ -89,6 +97,7 @@ export function PassNetwork({
         })}
         {dots.map((d) => {
           const r = radius(d.touches);
+          const title = d.caption ? `${d.label} · ${d.caption}` : `${d.label}: касаний ${d.touches}`;
           return (
             <g
               key={d.id}
@@ -96,7 +105,7 @@ export function PassNetwork({
               role="button"
               tabIndex={0}
               aria-pressed={d.id === selected}
-              aria-label={`${d.label}: касаний ${d.touches}`}
+              aria-label={title}
               onClick={() => onSelect(d.id === selected ? null : d.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -105,7 +114,7 @@ export function PassNetwork({
                 }
               }}
             >
-              <title>{`${d.label}: касаний ${d.touches}`}</title>
+              <title>{title}</title>
               <circle cx={d.x} cy={d.y} r={r} />
               {/* На поле — только номер: полные имена в плотной середине поля наезжают друг на друга, они есть
                   в списке под полем и в подсказке. Без номера — фамилия или ID матча. */}

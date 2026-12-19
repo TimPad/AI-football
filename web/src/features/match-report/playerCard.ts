@@ -18,9 +18,9 @@ const value = (x: number | null | undefined, format: Intl.NumberFormat, unit: st
   x == null ? DASH : `${format.format(x)}${unit}`;
 
 // HSR — дистанция быстрее 4 м/с (analytics.report_data.HSR_MS).
-export function videoTiles(m: Metrics | null | undefined): Tile[] | null {
+export function videoTiles(m: Metrics | null | undefined, hideMissing = false): Tile[] | null {
   if (!m) return null;
-  return [
+  const tiles = [
     {
       label: 'В кадре',
       value: m.observed_s == null ? DASH : clock(m.observed_s),
@@ -32,6 +32,7 @@ export function videoTiles(m: Metrics | null | undefined): Tile[] | null {
     { label: 'Спринты', value: m.sprints == null ? DASH : String(m.sprints) },
     { label: 'Макс. скорость', value: value(m.vmax_ms, tenth, ' м/с') },
   ];
+  return hideMissing ? tiles.filter((t) => t.value !== DASH) : tiles;
 }
 
 export function playerShots(stats: TeamActionStats | null, playerId: string, name: string | null): Shot[] {

@@ -95,7 +95,7 @@ describe('roster adapter', () => {
       'Иван',
       'Б · игрок 1',
     ]);
-    expect(rows.filter((p) => p.temporary)).toHaveLength(1);
+    expect(rows.flatMap((p) => p.videoAlias ?? [])).toEqual([aliases[0]]);
     expect(rows[3]).toMatchObject({ playerId: aliases[0].player_id, side: 'home', cv: null, rating: null });
     expect(mergeRoster(original)).toHaveLength(6);
   });

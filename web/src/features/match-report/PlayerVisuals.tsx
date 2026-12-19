@@ -154,7 +154,7 @@ export function PlayerMap({
   actions: TeamActionStats | null;
 }) {
   const [average, setAverage] = useState(false);
-  const position = actions?.positions.find((p) => p.player_id === player.row.playerId && p.observed_s > 0);
+  const { position } = player;
   const pitch = cv?.pitch as { length_m: number; width_m: number; cell_m?: number; orientation?: string } | undefined;
   const cells = validMatrix(player.metrics?.heatmap_s);
   const max = sharedHeatmapMax([cells]);

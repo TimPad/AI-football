@@ -402,6 +402,20 @@ def _report_key(run, period):
 
 
 def _cv_positions(run, period, people):
+    assigned, sides = people
+
+    def maps(report_period):
+        for row in period_fragments(report_period, run.report['pitch']).values():
+            team = row.get('team')
+            side = run.side_map.get(team)
+            player = assigned.get(row['track_id'])
+            if player is not None and side in SIDES and sides.get(player) == side:
+                yield team, player, row.get('heatmap_s')
+
+    return positions_from_maps(run, period, maps)
+
+
+def positions_from_maps(run, period, maps):
     """Средние позиции игроков по видео за период и как они развёрнуты.
 
     Позиция — средняя точка тепловых карт треков игрока в таймах отчёта (взвешена секундами). Если направление
@@ -409,7 +423,6 @@ def _cv_positions(run, period, people):
     иначе в чётных таймах поле повёрнуто на 180°: в перерыве команды меняются воротами ('halves').
     Без деления на таймы и без направления — координаты как на видео ('camera').
     """
-    assigned, sides = people
     periods = {p['key']: p for p in run.report['periods']}
     halves = sorted((k for k in periods if k[:1] == 'h' and k[1:].isdigit()), key=lambda k: int(k[1:]))
     if period == 'all':
@@ -426,13 +439,9 @@ def _cv_positions(run, period, people):
     sums = {}
     for key in keys:
         number = int(key[1:]) if key in halves else 1
-        for row in period_fragments(periods[key], pitch).values():
-            team = row.get('team')
-            side = run.side_map.get(team)
-            player = assigned.get(row['track_id'])
-            if player is None or side not in SIDES or sides.get(player) != side:
-                continue
-            center = _centroid(row.get('heatmap_s'), pitch.get('cell_m', 1), length, width)
+        for team, player, heatmap in maps(periods[key]):
+            side = run.side_map[team]
+            center = _centroid(heatmap, pitch.get('cell_m', 1), length, width)
             if center is None:
                 continue
             x, y, seconds = center

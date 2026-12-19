@@ -5,11 +5,13 @@ import json
 from copy import deepcopy
 from uuid import UUID
 
+import polars as pl
 import pytest
-from scripts.watch_opponents import extend_rating, replay_opponents
+from scripts.watch_opponents import add_opponent_positions, extend_rating, replay_opponents
 from scripts.watch_video import _opponent_events, add_video_results
 
 from aifootball.analytics.kit_identity import make_identities
+from aifootball.analytics.opponent_movement import movement_report
 from aifootball.analytics.opponent_stats import opponent_stats
 from aifootball.service.ratings.schemas import MatchPointsView
 from test_opponent_stats import HOME, event, game  # noqa: F401
@@ -52,9 +54,9 @@ def report(game, tmp_path):
     )
     path = tmp_path / 'private.json'
 
-    def read():
+    def read(**kwargs):
         path.write_text(json.dumps(report))
-        return replay_opponents(package, frozen, raw, 5, 'away', path)
+        return replay_opponents(package, frozen, raw, 5, 'away', path, **kwargs)
 
     original = opponent_stats(package, frozen, [], side='away', players_on_pitch=5)['rating']
     baseline = MatchPointsView.model_validate(original).model_dump(mode='json')
@@ -153,7 +155,13 @@ def test_publication_does_not_replace_an_existing_rating_or_override_the_gate(re
 
 
 @pytest.mark.parametrize(
-    'option', [{}, {'side': 'both', 'file': 'bad'}, {'side': 'away', 'file': 'site/static-api/data/private.json'}]
+    'option',
+    [
+        {},
+        {'side': 'both', 'file': 'bad'},
+        {'side': 'away', 'file': 'site/static-api/data/private.json'},
+        {'side': 'away', 'file': 'private.json', 'artifacts': 'site/static-api/data'},
+    ],
 )
 def test_no_private_inputs_in_public_tree_or_implicit_side(tmp_path, option):
     root = tmp_path / 'site/static-api/data'
@@ -179,3 +187,46 @@ def test_no_private_inputs_in_public_tree_or_implicit_side(tmp_path, option):
     with pytest.raises(ValueError):
         add_video_results(tmp_path / 'site', manifest)
     assert 'video_matches' not in pointer.read_text()
+
+
+def test_movement_replayed_only_for_active_ids_using_published_halves(game, report, tmp_path):
+    package, frozen = game
+    private, read, baseline = report
+    package.manifest['camera_profile_id'] = 'camera'
+    meta = dict(source_sha256='v', camera_profile_id='camera', target_fps=2, context_hash='context')
+    (tmp_path / 'meta.json').write_text(json.dumps(meta))
+    spans = [[0, 29], [31, 60]]
+    periods = [dict(key='all', spans=spans)] + [dict(key=f'h{i}', spans=[span]) for i, span in enumerate(spans, 1)]
+    analysis = dict(
+        primary_period_key='all', periods=periods, pitch=package.report['pitch'], side_map=frozen['side_map']
+    )
+    state = pl.DataFrame(
+        [
+            (tid, t, x, 3, False)
+            for tid in (2, 5)
+            for t, x in [(1.0, 4), (1.5, 5), (29.0, 20), (29.5, 21), (32.0, 32), (32.5, 33), (33.0, 34)]
+        ],
+        schema=['track_id', 'ts', 'x_m', 'y_m', 'interpolated'],
+        orient='row',
+    )
+    state.write_parquet(tmp_path / 'state.parquet')
+    private['movement'] = movement_report(state, tmp_path, meta, package, private['evidence']['bindings'], spans)
+    assert len(private['movement']['players']) == 2
+    current, active = read(artifacts=tmp_path, analysis=analysis)
+    scoring = extend_rating(baseline, current, active, 'away')
+    [alias] = scoring['video_aliases']
+    assert alias['metrics']['distance_m'] == 3 and alias['metrics']['observed_s'] == 1.5
+    assert alias['period_metrics']['2']['distance_m'] == 2
+    assert not any('metrics' in item for item in scoring['items'])
+    stats = dict(period='all', positions=[], positions_orientation='halves')
+    add_opponent_positions(stats, analysis, [alias])
+    [pos] = stats['positions']
+    assert pos == dict(player_id=alias['player_id'], side='away', x=5.83, y=12.17, observed_s=1.5)
+    with pytest.raises(ValueError, match='orientation'):
+        add_opponent_positions(dict(stats, positions_orientation='attack'), analysis, [alias])
+    with pytest.raises(ValueError, match='periods'):
+        read(artifacts=tmp_path, analysis=dict(analysis, periods=periods[:-1]))
+    private['movement']['players'][alias['player_id']]['metrics']['distance_m'] = 9999
+    with pytest.raises(ValueError, match='does not match'):
+        read(artifacts=tmp_path, analysis=analysis)
+    assert 'metrics' not in next(iter(read()[1].values()))

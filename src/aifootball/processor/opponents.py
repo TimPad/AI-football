@@ -15,6 +15,7 @@ import polars as pl
 
 from aifootball.analytics.exchange import load_json, validate_result
 from aifootball.analytics.kit_identity import make_identities, pitch_guard, propose
+from aifootball.analytics.opponent_movement import movement_report
 from aifootball.analytics.opponent_stats import opponent_stats
 from aifootball.perception.appearance import TimmEmbedder
 from aifootball.perception.frames import FrameReader
@@ -222,6 +223,7 @@ def analyse(config, source, base, extra, readings):
         team=config['team'],
         side=side,
         evidence=evidence,
+        movement=movement_report(state, config['artifacts'], meta, result, evidence['bindings'], spans),
         view=view,
         diagnostics=dict(
             model=model,

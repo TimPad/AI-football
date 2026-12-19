@@ -9,10 +9,15 @@ import json
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
+
+import polars as pl
 
 from aifootball.analytics.kit_identity import make_identities
+from aifootball.analytics.opponent_movement import movement_report
 from aifootball.analytics.opponent_stats import opponent_stats
 from aifootball.service.ratings.schemas import MatchPointsView
+from aifootball.service.ratings.team_stats import positions_from_maps
 
 
 def _aliases(evidence, snapshot, run, side):
@@ -52,7 +57,47 @@ def _aliases(evidence, snapshot, run, side):
     return [generated[p['player_id']] for p in private]
 
 
-def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, path):
+def _replay_movement(package, analysis, data, artifacts):
+    """Use published halves, even when the automatic ledger covers a longer recording."""
+    periods = {p['key']: p['spans'] for p in analysis['periods']}
+    spans = periods[analysis['primary_period_key']]
+    meta = json.loads((artifacts / 'meta.json').read_bytes())
+    if (
+        len(spans) != 2
+        or periods.get('h1') != spans[:1]
+        or periods.get('h2') != spans[1:]
+        or analysis['pitch'] != package.report['pitch']
+        or meta.get('source_sha256') != package.manifest['source_video']['sha256']
+        or meta.get('camera_profile_id') != package.manifest['camera_profile_id']
+    ):
+        raise ValueError('Incompatible opponent movement source or periods')
+    state = pl.read_parquet(artifacts / 'state.parquet')
+    replay = movement_report(state, artifacts, meta, package, data['evidence']['bindings'], spans)
+    if replay != data.get('movement'):
+        raise ValueError('Opponent movement does not match the reviewed observations')
+    return replay['players']
+
+
+def add_opponent_positions(stats, analysis, aliases):
+    """Rotate both teams by the same rule, using the published team heatmaps."""
+    run = SimpleNamespace(report=analysis, manifest=analysis, side_map=analysis['side_map'])
+    teams = {side: team for team, side in run.side_map.items()}
+
+    def maps(period):
+        for alias in aliases:
+            values = alias.get('period_metrics', {}).get(period['key'][1:])
+            if values:
+                yield teams[alias['side']], alias['player_id'], values['heatmap_s']
+
+    positions, orientation = positions_from_maps(run, stats['period'], maps)
+    if positions:
+        if stats['positions_orientation'] not in (None, orientation):
+            raise ValueError('Inconsistent pitch orientation for opponent positions')
+        stats['positions_orientation'] = orientation
+        stats['positions'].extend(positions)
+
+
+def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, path, *, artifacts=None, analysis=None):
     data = json.loads(Path(path).read_bytes())
     run = package.manifest['run_id']
     if (
@@ -76,6 +121,10 @@ def replay_opponents(package, snapshot, frozen_bytes, players_on_pitch, side, pa
     active = {p['player_id']: p for p in aliases if p['player_id'] in current['players']}
     if not active:
         raise ValueError('No anonymous players with recorded actions')
+    if artifacts is not None:
+        movement = _replay_movement(package, analysis, data, artifacts)
+        for pid, alias in active.items():
+            alias.update(movement.get(pid, {}))
     return current, active
 
 
@@ -109,7 +158,7 @@ def extend_rating(original, current, active, side):
         if pid in active:
             if row['side'] != side or side not in scoring['ready_sides']:
                 raise ValueError('Unexpected opponent rating')
-            items.append(row | active[pid])
+            items.append(row | {'display_name': active[pid]['display_name']})
         elif pid not in before and (row['side'] != side or pid in current['players'] or row['parts']):
             raise ValueError('Unexpected rated participant')
     # A legacy placeholder can have a base score from a brief observation with no actions.

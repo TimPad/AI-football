@@ -21,7 +21,7 @@ import { PlayerPasses } from './PassStats';
 import { PlayerTable } from './PlayerTable';
 import { ActivityRadar, PlayerMap, RoleRadar } from './PlayerVisuals';
 import { playerShots, videoTiles } from './playerCard';
-import { isPreliminary, isVideoPreview, labels, matchPlayers, type PlayerStats } from './playerStats';
+import { ID_MOVEMENT_NOTE, isPreliminary, isVideoPreview, labels, matchPlayers, type PlayerStats } from './playerStats';
 import { StatRow } from './StatBlocks';
 import type { StatLine } from './stats';
 import './report.css';
@@ -200,11 +200,11 @@ function Inspector({
   const overall: RatingRow | undefined =
     ratings?.overall?.find((r) => r.player_id === row.playerId) ?? (rows.length === 1 ? rows[0] : undefined);
   const side = row.side === 'home' ? match.home_name : row.side === 'away' ? match.away_name : 'Команда не установлена';
-  const cvPlayer = cv?.players.find((p) => p.player_id === row.playerId) ?? null;
-  const showMap = canAttachCurrentCv({ ...model.context, cvRunId: cv?.run_id ?? null }, origin) && cvPlayer;
+  const hasMovement = !!(row.cv || row.videoAlias?.metrics || row.videoAlias?.period_metrics);
+  const showMap = canAttachCurrentCv({ ...model.context, cvRunId: cv?.run_id ?? null }, origin) && hasMovement;
 
   const share = overall ? formatFact('pass_completion_pct', overall.facts) : null;
-  const tiles = videoTiles(origin !== 'rating' ? player.metrics : null);
+  const tiles = videoTiles(origin !== 'rating' ? player.metrics : null, !!row.videoAlias);
   const marks = player.marks;
   const { goals, assists, shots: shotTotal, target } = player.values;
   const shotData = shotTotal != null;
@@ -215,7 +215,7 @@ function Inspector({
       <p className="inspector-meta num">
         {row.shirtNumber ? `№ ${row.shirtNumber} · ` : ''}
         {side}
-        {row.temporary ? (
+        {row.videoAlias ? (
           <span className="small">Временный ID этого матча · имя не подтверждено</span>
         ) : (
           <Link
@@ -259,7 +259,7 @@ function Inspector({
         </section>
       )}
       {ratingStatus && <p className="muted">{ratingStatus}</p>}
-      {row.temporary && model.actions.status === 'ready' && <VideoActions player={player} />}
+      {row.videoAlias && model.actions.status === 'ready' && <VideoActions player={player} />}
       {overall && (origin === 'rating' || overall.display_rating != null) ? (
         <section className="inspector-rating">
           <div>
@@ -303,7 +303,7 @@ function Inspector({
       {origin === 'rating' ? (
         <div className="map-absent">
           <p>Для этой оценки карты нет</p>
-          {cvPlayer && (
+          {hasMovement && (
             <button
               type="button"
               className="btn-link"
@@ -315,15 +315,10 @@ function Inspector({
         </div>
       ) : (
         <>
-          {(showMap || actions?.positions.some((p) => p.player_id === row.playerId)) && (
-            <PlayerMap key={row.playerId} player={player} cv={cv} actions={actions} />
+          {(showMap || player.position) && <PlayerMap key={row.playerId} player={player} cv={cv} actions={actions} />}
+          {period !== 'all' && !player.metrics && hasMovement && !player.position && (
+            <p className="muted small">Нет наблюдений игрока за этот тайм.</p>
           )}
-          {period !== 'all' &&
-            !player.metrics &&
-            cvPlayer &&
-            !actions?.positions.some((p) => p.player_id === row.playerId) && (
-              <p className="muted small">Нет наблюдений игрока за этот тайм.</p>
-            )}
           <ActivityRadar player={player} peers={players} />
         </>
       )}
@@ -331,6 +326,7 @@ function Inspector({
       {tiles && (
         <section aria-label="Физика по видео">
           <h3>Физика · видео</h3>
+          {row.videoAlias && <p className="small muted">{ID_MOVEMENT_NOTE}</p>}
           <div className="card-tiles">
             {tiles.map((t) => (
               <div key={t.label} className="card-tile" title={t.hint}>
@@ -341,7 +337,7 @@ function Inspector({
           </div>
         </section>
       )}
-      {!row.temporary && (marked || marks || shotData) && (
+      {!row.videoAlias && (marked || marks || shotData) && (
         <div className="card-tiles" aria-label="Голы и удары">
           {marked && (
             <div className="card-tile">

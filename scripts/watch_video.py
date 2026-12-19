@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 from scripts.eval_action_ledger import replay, verified_tracks
-from scripts.watch_opponents import extend_rating, replay_opponents
+from scripts.watch_opponents import add_opponent_positions, extend_rating, replay_opponents
 
 from aifootball.analytics.exchange import validate_result
 from aifootball.service.analysis.aggregation import player_halves
@@ -261,6 +261,7 @@ def project(
     *,
     video_preview_sides=None,
     opponents=None,
+    opponent_artifacts=None,
 ):
     def read(path):
         return json.loads((root / static_file(path).lstrip('/')).read_bytes())
@@ -309,7 +310,16 @@ def project(
     finish_sides = set(video_preview_sides or ())
     if opponents is not None:
         side, report = opponents
-        current, active = replay_opponents(result, snapshot, frozen_bytes, players_on_pitch, side, report)
+        current, active = replay_opponents(
+            result,
+            snapshot,
+            frozen_bytes,
+            players_on_pitch,
+            side,
+            report,
+            artifacts=opponent_artifacts,
+            analysis=analysis,
+        )
         if active.keys() & (allowed.keys() | {p['player_id'] for p in protocol['lineup']}):
             raise ValueError('Video alias collides with published player')
         scoring = extend_rating(scoring, current, active, side)
@@ -361,6 +371,8 @@ def project(
                     },
                 )
             )
+        if opponents is not None and opponent_artifacts is not None:
+            add_opponent_positions(output, analysis, scoring['video_aliases'])
         output['video_players'] = people
         files[base + '&source=video'] = output
     for route, payload in files.items():
@@ -518,15 +530,23 @@ def add_video_results(out: Path, manifest: Path):
             if 'restore_halves' in record:
                 _restore_from_manifest(current, snapshot, paths[0], manifest.parent, record['restore_halves'])
             analyses[target] = json.dumps(current, ensure_ascii=False, allow_nan=False)
-        opponents = None
+        opponents = opponent_artifacts = None
         if 'video_opponents' in record:
             option = record['video_opponents']
-            if not isinstance(option, dict) or set(option) != {'file', 'side'} or option['side'] not in SIDES:
+            if (
+                not isinstance(option, dict)
+                or set(option) - {'artifacts'} != {'file', 'side'}
+                or option['side'] not in SIDES
+            ):
                 raise ValueError('Invalid video_opponents option')
             report = (manifest.parent / option['file']).resolve()
             if report.is_relative_to(out.resolve()):
                 raise ValueError('Keep the private opponent report outside the public export')
             opponents = option['side'], report
+            if 'artifacts' in option:
+                opponent_artifacts = (manifest.parent / option['artifacts']).resolve()
+                if opponent_artifacts.is_relative_to(out.resolve()):
+                    raise ValueError('Keep opponent observations outside the public export')
         ids.append(
             project(
                 root,
@@ -534,6 +554,7 @@ def add_video_results(out: Path, manifest: Path):
                 players_on_pitch=record['players_on_pitch'],
                 video_preview_sides=record.get('video_preview_sides'),
                 opponents=opponents,
+                opponent_artifacts=opponent_artifacts,
             )
         )
     if not ids:

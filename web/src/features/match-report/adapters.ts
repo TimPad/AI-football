@@ -8,7 +8,7 @@ type CvPlayer = PublicAnalysis['players'][number];
 type RatingRow = MatchRatingsView['items'][number];
 export type RosterRow = {
   playerId: string;
-  temporary?: boolean;
+  videoAlias?: VideoAlias;
   name: string;
   shirtNumber: string | null;
   side: Side | null;
@@ -26,7 +26,8 @@ export function periodLabel(key: string, name: string, partial: boolean): string
   return key === 'all' && partial ? 'Обработанный фрагмент' : name;
 }
 
-type VideoAlias = { player_id: string; side: Side; display_name: string };
+type VideoAlias = Pick<CvPlayer, 'player_id' | 'display_name' | 'side'> &
+  Partial<Pick<CvPlayer, 'metrics' | 'period_metrics'>>;
 
 // Псевдонимы есть только в отдельном статическом расчёте. По одному имени в протоколе их не определяем.
 export function videoAliases(points?: MatchPoints | null): VideoAlias[] {
@@ -104,7 +105,7 @@ export function mergeRoster({
     }
     for (const a of aliases) {
       const value = row(a.player_id, a.display_name, a.side);
-      value.temporary = true;
+      value.videoAlias = a;
       value.sources.push('cv');
     }
   }

@@ -9,6 +9,7 @@ import { MatchFlow } from './MatchFlow';
 import { breakdown, decimal, missingNotes, type PointsItem } from './matchPoints';
 import type { ReportModel, Resource } from './model';
 import { PassNetworkStats, PassStats } from './PassStats';
+import { clock } from './playerCard';
 import { isPreliminary, isVideoPreview } from './playerStats';
 import { AUTO_HINT, StatCard } from './StatBlocks';
 import { actionLines, cvLines, cvPeriodKey, cvThirds, protocolLines, type StatLine } from './stats';
@@ -288,6 +289,7 @@ export function MatchStats({
                         touches: 0,
                         number: number(p.player_id),
                         label: name(p.player_id) ?? 'Игрок',
+                        caption: `в кадре ${clock(p.observed_s)}`,
                       }));
                     return (
                       <div key={side}>

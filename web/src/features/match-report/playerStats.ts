@@ -30,7 +30,7 @@ export const isPreliminary = (points: MatchPoints | null) => !!points && (!point
 
 type CvPlayer = PublicAnalysis['players'][number];
 export const periodMetrics = (
-  p: CvPlayer | null,
+  p: Partial<Pick<CvPlayer, 'metrics' | 'period_metrics'>> | null,
   period: string,
 ): NonNullable<CvPlayer['period_metrics']>[string] | undefined =>
   period === 'all' ? p?.metrics : p?.period_metrics?.[period];
@@ -97,7 +97,10 @@ export function matchPlayers(
     const videoAssists = assists == null ? videoCount(finishes?.assists) : null;
     const pass = passes.get(id);
     const score = scores.get(id);
-    const metrics = periodMetrics(row.cv, period);
+    const metrics = periodMetrics(row.videoAlias ?? row.cv, period);
+    const position = stats?.positions?.find(
+      (p) => p.player_id === id && p.observed_s > 0 && (!row.videoAlias || p.side === row.side),
+    );
     const marksForPlayer = stats?.shots.filter((s) => s.player_id === id) ?? [];
     const onTarget = marksForPlayer.filter((s) => s.goal || s.on_target).length;
     const knownShots = marksForPlayer.length && marksForPlayer.every((s) => s.outcome !== 'unknown');
@@ -106,6 +109,7 @@ export function matchPlayers(
       marks: marksOf,
       fromVideo: { goals: videoGoals != null, assists: videoAssists != null },
       metrics,
+      position,
       pass,
       values: {
         goals: goals ?? videoGoals,
@@ -157,6 +161,9 @@ export function finishSource(players: PlayerStats[]) {
   if (goals === assists) return goals && `Голы и ассисты ${goals}`;
   return [goals && `Голы ${goals}`, assists && `Ассисты ${assists}`].filter(Boolean).join(' · ');
 }
+
+export const ID_MOVEMENT_NOTE =
+  'Для игроков с ID учтены только фрагменты, где удалось проследить их движение. Реальная дистанция может быть больше.';
 
 export type ValueKey = keyof PlayerStats['values'];
 export const columns: Record<StatGroup, ValueKey[]> = {

@@ -17,11 +17,13 @@ from test_processor_job import job_package
 
 
 @pytest.fixture
-def case(tmp_path, venue):
+def case(tmp_path, venue, monkeypatch):
+    # The movement check rejects missing frames, so positions and detections need the same cadence.
+    monkeypatch.setattr('report_fixtures.FPS', 15.0)
     job, contract = job_package(venue, tmp_path)
-    video = write_video(tmp_path / 'clip.mp4', n_frames=140, fps=2, size=(400, 200))
+    video = write_video(tmp_path / 'clip.mp4', n_frames=1050, fps=15, size=(400, 200))
     state, tracks = synthetic_match(seconds=65, sprint=False)
-    work = _artifacts(tmp_path, _pass, seconds=65)
+    work = _artifacts(tmp_path, _pass, seconds=65, fps=15)
     schemas.write(state, work / 'state.parquet', 'state')
     schemas.write(tracks, work / 'tracks.parquet', 'tracks')
     meta = json.loads((work / 'meta.json').read_bytes())
@@ -92,7 +94,7 @@ def test_processor_binds_private_ids_to_the_staged_zip_and_replays_identically(c
 
     def windows(tracks, **kw):
         assert {1, 2, 3} <= tracks.keys()
-        return [dict(track_id=i, start_ms=i * 1000, end_ms=i * 1000 + 500, mode=1) for i in [1, 2, 3]], {}
+        return [dict(track_id=i, start_ms=i * 1000, end_ms=i * 1000 + 900, mode=1) for i in [1, 2, 3]], {}
 
     monkeypatch.setattr(cv, 'run_cv', cv_run)
     monkeypatch.setattr(opponents, '_infer', fake_features)
@@ -123,6 +125,10 @@ def test_processor_binds_private_ids_to_the_staged_zip_and_replays_identically(c
     assert doc['players_on_pitch'] == 5
     assert doc['view']['run_id'] == doc['evidence']['run_id'] == doc['run_id']
     [alias] = doc['evidence']['aliases']
+    assert doc['movement']['state_sha256'] == sha256((work / 'state.parquet').read_bytes()).hexdigest()
+    movement = doc['movement']['players'][alias['player_id']]
+    assert movement['metrics']['observed_s'] == pytest.approx(2.6, abs=0.005)
+    assert movement['period_metrics']['1']['distance_m'] > 0
     assert alias['side'] == 'away' and alias['display_name'].startswith('Игрок ID-')
     assert all(alias['player_id'].encode() not in raw for raw in result.files.values())
     assert private.stat().st_mode & 0o077 == 0
