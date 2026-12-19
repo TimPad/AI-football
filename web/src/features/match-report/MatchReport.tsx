@@ -21,7 +21,7 @@ import { PlayerPasses } from './PassStats';
 import { PlayerTable } from './PlayerTable';
 import { ActivityRadar, PlayerMap, RoleRadar } from './PlayerVisuals';
 import { playerShots, videoTiles } from './playerCard';
-import { isPreliminary, isVideoPreview, matchPlayers, type PlayerStats } from './playerStats';
+import { isPreliminary, isVideoPreview, labels, matchPlayers, type PlayerStats } from './playerStats';
 import { StatRow } from './StatBlocks';
 import type { StatLine } from './stats';
 import './report.css';
@@ -120,6 +120,42 @@ function Readiness({ model }: { model: ReportModel }) {
   );
 }
 
+// Для временного ID нет страницы истории. Все наблюдаемые действия доступны прямо в панели матча.
+function VideoActions({ player }: { player: PlayerStats }) {
+  const values = player.values;
+  const keys = [
+    'goals',
+    'assists',
+    'shots',
+    'target',
+    'passes',
+    'accurate',
+    'carries',
+    'recoveries',
+    'interceptions',
+    'tackles',
+    'pickups',
+    'blocks',
+    'losses',
+    'saves',
+  ] as const;
+  const data = keys.filter((k) => values[k] != null);
+  if (!data.length) return <p className="muted small">За этот период действий с таким ID не найдено.</p>;
+  return (
+    <section aria-label="Действия по видео">
+      <h3>Действия по видео</h3>
+      <div className="card-tiles">
+        {data.map((k) => (
+          <div className="card-tile" key={k}>
+            <span className="muted small">{k === 'accurate' ? 'Точные пасы' : labels[k]}</span>
+            <b className="num">{values[k]}</b>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Inspector({
   players,
   onPeriod,
@@ -179,17 +215,21 @@ function Inspector({
       <p className="inspector-meta num">
         {row.shirtNumber ? `№ ${row.shirtNumber} · ` : ''}
         {side}
-        <Link
-          className="history-link"
-          to={historyHref(row.playerId)}
-          state={
-            audience === 'public'
-              ? publicForward(location.state, 'match', location.pathname + location.search)
-              : undefined
-          }
-        >
-          {audience === 'public' ? 'Карточка игрока и история →' : 'История турнира →'}
-        </Link>
+        {row.temporary ? (
+          <span className="small">Временный ID этого матча · имя не подтверждено</span>
+        ) : (
+          <Link
+            className="history-link"
+            to={historyHref(row.playerId)}
+            state={
+              audience === 'public'
+                ? publicForward(location.state, 'match', location.pathname + location.search)
+                : undefined
+            }
+          >
+            {audience === 'public' ? 'Карточка игрока и история →' : 'История турнира →'}
+          </Link>
+        )}
       </p>
       {origin !== 'rating' && (
         <PeriodChips options={periodOptions(model)} value={period} onChange={onPeriod} label="Период игрока" />
@@ -219,6 +259,7 @@ function Inspector({
         </section>
       )}
       {ratingStatus && <p className="muted">{ratingStatus}</p>}
+      {row.temporary && model.actions.status === 'ready' && <VideoActions player={player} />}
       {overall && (origin === 'rating' || overall.display_rating != null) ? (
         <section className="inspector-rating">
           <div>
@@ -300,7 +341,7 @@ function Inspector({
           </div>
         </section>
       )}
-      {(marked || marks || shotData) && (
+      {!row.temporary && (marked || marks || shotData) && (
         <div className="card-tiles" aria-label="Голы и удары">
           {marked && (
             <div className="card-tile">
@@ -416,7 +457,9 @@ export function MatchReport({
   aside,
   showAll = false,
 }: Props) {
+  const points = model.points ? ready(model.points) : null;
   const roster = mergeRoster({
+    points,
     protocol: ready(model.protocol),
     cv: ready(model.cv),
     ratings: ready(model.ratings),
@@ -432,7 +475,6 @@ export function MatchReport({
   const period = model.context.periodKey || 'all';
   const protocol = ready(model.protocol);
   // Рейтинг матча по действиям: значок у игрока, расшифровка — по нажатию.
-  const points = model.points ? ready(model.points) : null;
   const pointsOf = pointsIndex(points);
   const [openPoints, setOpenPoints] = useState<string | null>(null);
   const ratings = ready(model.ratings);

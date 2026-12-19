@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { TeamActionStats } from '../../api/domain';
+import { playerName } from './MatchStats';
+import type { ReportModel } from './model';
 import { PassNetworkStats, PassStats, PlayerPasses } from './PassStats';
 import { accuracy, defaultThreshold, formatAccuracy, orientPasses, type PassPoint, passNetwork } from './passes';
 
@@ -343,4 +345,26 @@ it('opens the network of the team that has one and keeps the team switch', () =>
   fireEvent.click(screen.getByRole('button', { name: 'Север' }));
   expect(screen.getByText('Для сети нужны точные передачи с известным адресатом.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Юг' })).toBeInTheDocument();
+});
+
+it('labels temporary players with distinct IDs in passing maps and the network', () => {
+  const aliases = [P1, P2].map((player_id) => ({
+    player_id,
+    side: 'home',
+    display_name: `Игрок ID-${player_id.slice(0, 6)}`,
+  }));
+  const absent = { status: 'absent' };
+  const names = playerName({
+    protocol: absent,
+    cv: absent,
+    ratings: absent,
+    points: { status: 'ready', value: { video_preview: true, video_aliases: aliases } },
+  } as unknown as ReportModel);
+  const data = stats([pass({ recipient_id: P2 })], {
+    pass_players: [{ side: 'home', player_id: P1, total: 1, accurate: 1, known: 1, length_m: 10, verified: 0 }],
+  });
+  render(<PassNetworkStats stats={data} homeName="Север" awayName="Юг" name={names} number={() => null} />);
+  expect(screen.getByText('ID-111111')).toBeVisible();
+  expect(screen.getByText('ID-222222')).toBeVisible();
+  expect(screen.getByRole('button', { name: /Игрок ID-111111: касаний/ })).toBeVisible();
 });

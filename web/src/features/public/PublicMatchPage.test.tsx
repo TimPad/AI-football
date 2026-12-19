@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as site from '../../api/static';
 import { PublicMatchPage } from './PublicMatchPage';
 
 const A = '11111111-1111-4111-8111-111111111111',
@@ -196,9 +197,109 @@ const show = (entry: string) =>
       </Routes>
     </MemoryRouter>,
   );
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('public match page', () => {
+  it('opens temporary IDs in the default video view, keeps halves separate and restores the official roster', async () => {
+    vi.spyOn(site, 'STATIC_SITE', 'get').mockReturnValue(true);
+    vi.spyOn(site, 'snapshotInfo').mockResolvedValue({
+      root: '/static-api/test',
+      generated_at: '',
+      video_matches: [A],
+    });
+    const user = userEvent.setup();
+    const alias = { player_id: 'aabbcc00-0000-5000-8888-000000000000', side: 'away', display_name: 'Игрок ID-AABBCC' };
+    const placeholder = { player_id: P2, side: 'away', display_name: 'Юг · игрок 1', shirt_number: null };
+    const points = {
+      model_version: 'match-points-v2',
+      ready: true,
+      ready_sides: ['home', 'away'],
+      complete: false,
+      video_preview: true,
+      video_aliases: [alias],
+      best_player_id: alias.player_id,
+      items: [{ ...alias, rating: 7.6, parts: [{ key: 'goal', count: 1, points: 1 }] }],
+      missing: { goals_total: 1, goals_without_author: 0, goalkeeper_unknown: [], partial_categories: [] },
+      policy: { base: 6, min: 3, max: 10, goal_authors_min: 0.8, pass_cap: 0.4, points: { pass: 0.01 } },
+    };
+    const paths = stub((p) => {
+      if (p.endsWith('/protocols/pp1'))
+        return { status: 200, body: { ...protocol, lineup: [...protocol.lineup, placeholder] } };
+      if (p.endsWith('/match-rating?source=video')) return { status: 200, body: points };
+      if (!p.includes('/action-stats') || !p.endsWith('&source=video')) return standard(p);
+      const period = new URL(p, 'https://test.invalid').searchParams.get('period');
+      const pass = period === 'all' ? 23 : 12;
+      return {
+        status: 200,
+        body: {
+          period,
+          source: { kind: 'cv_auto', clock_basis: 'video' },
+          coverage: {},
+          rows: [],
+          positions: [],
+          shots: [],
+          passes: [],
+          pass_players: [],
+          video_players:
+            period === '2'
+              ? []
+              : [
+                  {
+                    player_id: alias.player_id,
+                    side: alias.side,
+                    goals: 1,
+                    assists: 1,
+                    pass,
+                    completed: 7,
+                    carry: 8,
+                    recovery: 3,
+                    shot: 5,
+                    on_target: 2,
+                    save: 1,
+                  },
+                ],
+        },
+      };
+    });
+    show(`/watch/matches/${A}?tab=stats`);
+    expect(await screen.findByText(/получили ID только для этого матча/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Авто по видео' })).toHaveAttribute('aria-pressed', 'true');
+    const table = () => within(screen.getByRole('table', { name: 'Показатели игроков' }));
+    expect(table().getByRole('row', { name: /ID-AABBCC/ })).toHaveTextContent('7,6');
+    await user.click(table().getByRole('button', { name: alias.display_name }));
+    const card = within(screen.getByRole('dialog', { name: alias.display_name }));
+    expect(card.queryByRole('link')).toBeNull();
+    expect(card.getByText('Временный ID этого матча · имя не подтверждено')).toBeVisible();
+    expect(card.getByText('7,6')).toBeVisible();
+    expect(card.getByText('23')).toBeVisible();
+    expect(card.getByText('Ведения').parentElement).toHaveTextContent('Ведения8');
+    expect(card.getByText('Возвраты').parentElement).toHaveTextContent('Возвраты3');
+    await user.click(card.getByText('За что начислены баллы'));
+    expect(card.getByText('Гол ×1 +1,0')).toBeVisible();
+    await user.click(card.getByRole('button', { name: '1-й тайм' }));
+    expect(await card.findByText('12')).toBeVisible();
+    expect(card.queryByText('23')).toBeNull();
+    expect(card.queryByText('7,6')).toBeNull();
+    await user.click(card.getByRole('button', { name: '2-й тайм' }));
+    expect(await card.findByText(/За этот период действий с таким ID не найдено/)).toBeVisible();
+    await user.click(card.getByRole('button', { name: 'Весь матч' }));
+    expect(await card.findByText('23')).toBeVisible();
+    await user.click(card.getByRole('button', { name: 'Закрыть карточку игрока' }));
+    await user.click(screen.getByRole('link', { name: 'Составы' }));
+    expect(await screen.findByRole('button', { name: alias.display_name })).toBeVisible();
+    expect(screen.queryByText(placeholder.display_name)).toBeNull();
+    expect(screen.getByRole('button', { name: /Рейтинг матча Игрок ID-AABBCC: 7,6/ })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: alias.display_name }));
+    await user.click(screen.getByRole('button', { name: 'С разметкой' }));
+    expect(await screen.findByText(placeholder.display_name)).toBeVisible();
+    expect(screen.queryByText(alias.display_name)).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(new URLSearchParams(location).has('player_id')).toBe(false);
+    expect(paths.some((p) => p.includes(alias.player_id))).toBe(false);
+  });
   it('shows individual actions without a tournament rating and keeps the selected player when switching halves', async () => {
     const user = userEvent.setup();
     const paths = stub((p) => {

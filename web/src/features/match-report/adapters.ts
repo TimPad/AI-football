@@ -1,11 +1,14 @@
-import type { AnalysisRun, MatchRatingsView, PublicAnalysis, PublicProtocol } from '../../api/domain';
+import type { AnalysisRun, MatchPoints, MatchRatingsView, PublicAnalysis, PublicProtocol } from '../../api/domain';
+import { isUuid } from '../navigation/query';
 import type { PlayerOrigin, ReportContext } from './model';
+import { isVideoPreview } from './playerStats';
 
 type Side = 'home' | 'away';
 type CvPlayer = PublicAnalysis['players'][number];
 type RatingRow = MatchRatingsView['items'][number];
 export type RosterRow = {
   playerId: string;
+  temporary?: boolean;
   name: string;
   shirtNumber: string | null;
   side: Side | null;
@@ -23,15 +26,32 @@ export function periodLabel(key: string, name: string, partial: boolean): string
   return key === 'all' && partial ? 'Обработанный фрагмент' : name;
 }
 
+type VideoAlias = { player_id: string; side: Side; display_name: string };
+
+// Псевдонимы есть только в отдельном статическом расчёте. По одному имени в протоколе их не определяем.
+export function videoAliases(points?: MatchPoints | null): VideoAlias[] {
+  if (!points || !isVideoPreview(points) || !('video_aliases' in points) || !Array.isArray(points.video_aliases))
+    return [];
+  return points.video_aliases.filter(
+    (p) =>
+      typeof p?.player_id === 'string' &&
+      isUuid(p.player_id) &&
+      (p.side === 'home' || p.side === 'away') &&
+      p.display_name === `Игрок ID-${p.player_id.slice(0, 6).toUpperCase()}`,
+  );
+}
+
 // Соединение только по UUID; имя и номер — подписи выбранного источника.
 export function mergeRoster({
   protocol,
   cv,
   ratings,
+  points,
   teams,
 }: {
   protocol: PublicProtocol | null;
   cv: PublicAnalysis | null;
+  points?: MatchPoints | null;
 } & (
   | { ratings: null; teams?: { home: string; away: string } }
   | { ratings: MatchRatingsView | null; teams: { home: string; away: string } }
@@ -62,6 +82,31 @@ export function mergeRoster({
     value.rating = r;
     value.sources.push('rating');
     if (!value.sources.includes('protocol')) value.name = r.display_name;
+  }
+  const aliases = videoAliases(points).filter((a) => !rows.has(a.player_id));
+  if (aliases.length) {
+    // Условные строки «Команда · игрок N» не описывают дополнительных людей в видеосоставе.
+    // Сохраняем заполненные строки и любые ссылки из официальных событий.
+    const active = new Set(points?.items.map((item) => item.player_id));
+    for (const e of protocol?.protocol.events ?? []) {
+      if ('player_id' in e && e.player_id) active.add(e.player_id);
+      if (e.kind === 'goal' && e.assist_id) active.add(e.assist_id);
+    }
+    for (const r of rows.values()) {
+      if (
+        aliases.some((a) => a.side === r.side) &&
+        / · игрок [0-9]+$/u.test(r.name) &&
+        !r.shirtNumber &&
+        !r.rating &&
+        !active.has(r.playerId)
+      )
+        rows.delete(r.playerId);
+    }
+    for (const a of aliases) {
+      const value = row(a.player_id, a.display_name, a.side);
+      value.temporary = true;
+      value.sources.push('cv');
+    }
   }
   const order = { home: 0, away: 1 };
   return [...rows.values()].sort((a, b) => (a.side ? order[a.side] : 2) - (b.side ? order[b.side] : 2));

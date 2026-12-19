@@ -2,6 +2,7 @@ import type { PublicAnalysis, PublicMatch, PublicProtocol, TeamActionStats } fro
 import { PassNetwork } from '../../components/pitch/PassNetwork';
 import { type Shot, ShotMap } from '../../components/pitch/ShotMap';
 import { useSortable } from '../../components/sortable';
+import { videoAliases } from './adapters';
 import { boardGoals } from './board';
 import { matchFlow } from './flow';
 import { MatchFlow } from './MatchFlow';
@@ -18,6 +19,7 @@ const ready = <T,>(r: Resource<T>) => (r.status === 'ready' ? r.value : null);
 // Имя игрока по UUID: протокол, затем видеоанализ и оценки — у матча без протокола имена есть только там.
 export function playerName(model: ReportModel) {
   const names = new Map<string, string>();
+  for (const a of videoAliases(model.points && ready(model.points))) names.set(a.player_id, a.display_name);
   for (const r of ready(model.ratings)?.items ?? []) names.set(r.player_id, r.display_name);
   for (const p of ready(model.cv)?.players ?? []) names.set(p.player_id, p.display_name);
   for (const l of ready(model.protocol)?.lineup ?? []) names.set(l.player_id, l.display_name);
@@ -325,8 +327,9 @@ export function MatchStats({
                 {points.items.length > 0 && (
                   <RatingPointsTable
                     items={[...points.items].sort((a, b) => b.rating - a.rating)}
-                    name={(p) => p.display_name ?? name(p.player_id) ?? 'Игрок'}
+                    playerName={name}
                     reasons={(p) => breakdown(p).join(' · ') || 'Базовая оценка'}
+                    onOpenPlayer={onOpenPlayer}
                   />
                 )}
                 {!points.items.length && <p className="muted">Пока недостаточно данных для расчёта оценок.</p>}
@@ -398,13 +401,16 @@ type PointsRow = PointsItem;
 
 function RatingPointsTable({
   items,
-  name,
+  playerName,
   reasons,
+  onOpenPlayer,
 }: {
   items: PointsRow[];
-  name: (row: PointsRow) => string;
+  playerName: (id: string) => string | null;
   reasons: (row: PointsRow) => string;
+  onOpenPlayer?: (id: string) => void;
 }) {
+  const name = (p: PointsRow) => p.display_name ?? playerName(p.player_id) ?? 'Игрок';
   const table = useSortable(items, { name, rating: (p) => p.rating, reasons });
   return (
     <div className="table-scroll">
@@ -419,7 +425,15 @@ function RatingPointsTable({
         <tbody>
           {table.rows.map((p) => (
             <tr key={p.player_id}>
-              <td>{name(p)}</td>
+              <td>
+                {onOpenPlayer && playerName(p.player_id) ? (
+                  <button className="link-button" type="button" onClick={() => onOpenPlayer(p.player_id)}>
+                    {name(p)}
+                  </button>
+                ) : (
+                  name(p)
+                )}
+              </td>
               <td className="num">{decimal(p.rating)}</td>
               <td>{reasons(p)}</td>
             </tr>

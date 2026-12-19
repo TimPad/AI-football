@@ -71,7 +71,7 @@ export function PlayerAppearance({ playerId, matches, selectedId, selectedPeriod
   const actions = pending ? null : ready(data?.actions);
   const points = ready(data?.points);
   const protocol = ready(data?.protocol);
-  const players = matchPlayers(mergeRoster({ protocol, cv, ratings: null }), period, protocol, actions, points);
+  const players = matchPlayers(mergeRoster({ protocol, cv, ratings: null, points }), period, protocol, actions, points);
   const player = players.find((p) => p.row.playerId === playerId);
   const periods = ready(data?.actions)?.periods;
   const options =

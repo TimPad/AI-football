@@ -1,7 +1,7 @@
 """Generate opt-in public video statistics alongside a static viewer export.
 
 This is an offline projection. Only a published match, its public participants,
-and the same approved match and video may be used. No private ledger is copied.
+and explicitly requested anonymous IDs for the same video may be used. No private ledger is copied.
 """
 
 import json
@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 from scripts.eval_action_ledger import replay, verified_tracks
+from scripts.watch_opponents import extend_rating, replay_opponents
 
 from aifootball.analytics.exchange import validate_result
 from aifootball.service.analysis.aggregation import player_halves
@@ -176,7 +177,7 @@ def _rating(auto, original, allowed, protocol, preview_sides):
     return scoring
 
 
-def _reviewed_finishes(events, hints, scoring, score):
+def _reviewed_finishes(events, hints, scoring, score, *, allow_unattributed=False):
     """Use only the selected public players. Never export private hints or invent map coordinates."""
     players = {p['player_id']: p['side'] for p in scoring['items']}
     rows = list(events)
@@ -188,7 +189,7 @@ def _reviewed_finishes(events, hints, scoring, score):
             pid, aid = h['player_id'], h['assist_player_id']
             if (
                 h['period'] not in (1, 2)
-                or players.get(pid) != side
+                or (players.get(pid) != side and not (allow_unattributed and pid is None))
                 or (aid is not None and (players.get(aid) != side or aid == pid))
             ):
                 raise ValueError('Unpublished or conflicting finish participant')
@@ -232,11 +233,40 @@ def _reviewed_finishes(events, hints, scoring, score):
     return sorted(rows, key=lambda r: r['start_ms'])
 
 
-def project(root: Path, source: Path, package: Path, frozen: Path, players_on_pitch: int, *, video_preview_sides=None):
+def _opponent_events(current, active, side, score):
+    # Keep goal locations only when present in the original shot ledger.
+    rows = [e.copy() for e in current['rows'] if e['side'] == side and (not e['skip'] or e['skip'] == 'video_goal')]
+    hints = [h for h in current['finishes'] if h['side'] == side]
+    if hints:
+        rows = _reviewed_finishes(
+            rows, hints, dict(items=list(active.values()), ready_sides=[side]), score, allow_unattributed=True
+        )
+    for e in rows:
+        if e['period'] not in (1, 2) or (e['player_id'] is not None and e['player_id'] not in active):
+            raise ValueError('Unexpected opponent action or period')
+        if e.get('recipient_id') not in active:
+            e['recipient_id'] = None
+    counts = totals(rows)
+    if any(counts[key] != current['teams'][side].get(key, 0) for *_, key in COLUMNS):
+        raise ValueError('Divergent opponent action totals')
+    return rows, bool(hints)
+
+
+def project(
+    root: Path,
+    source: Path,
+    package: Path,
+    frozen: Path,
+    players_on_pitch: int,
+    *,
+    video_preview_sides=None,
+    opponents=None,
+):
     def read(path):
         return json.loads((root / static_file(path).lstrip('/')).read_bytes())
 
-    snapshot = json.loads(frozen.read_bytes())
+    frozen_bytes = frozen.read_bytes()
+    snapshot = json.loads(frozen_bytes)
     mid = snapshot['match_id']
     prefix = f'/public/matches/{mid}'
     published = read(prefix)
@@ -260,7 +290,8 @@ def project(root: Path, source: Path, package: Path, frozen: Path, players_on_pi
 
     if facts(snapshot['protocol']) != facts(protocol['protocol']['events']):
         raise ValueError('Frozen goals or cards differ from published protocol')
-    auto = replay(validate_result(source), validate_result(package), snapshot, players_on_pitch).model_dump(mode='json')
+    result = validate_result(package)
+    auto = replay(validate_result(source), result, snapshot, players_on_pitch).model_dump(mode='json')
     scoring = _rating(auto, original, allowed, protocol, video_preview_sides)
     events = [e for e in auto['rows'] if not e['skip']]
     for e in events:
@@ -275,6 +306,18 @@ def project(root: Path, source: Path, package: Path, frozen: Path, players_on_pi
             raise ValueError('Divergent action totals')
     if video_preview_sides:
         events = _reviewed_finishes(events, auto['finish_review'], scoring, published['score'])
+    finish_sides = set(video_preview_sides or ())
+    if opponents is not None:
+        side, report = opponents
+        current, active = replay_opponents(result, snapshot, frozen_bytes, players_on_pitch, side, report)
+        if active.keys() & (allowed.keys() | {p['player_id'] for p in protocol['lineup']}):
+            raise ValueError('Video alias collides with published player')
+        scoring = extend_rating(scoring, current, active, side)
+        extra, has_goals = _opponent_events(current, active, side, published['score'])
+        events = sorted([e for e in events if e['side'] != side] + extra, key=lambda e: e['start_ms'])
+        if has_goals:
+            finish_sides.add(side)
+        allowed.update(active)
     files = {prefix + '/match-rating?source=video': scoring}
     for period in ('all', '1', '2'):
         base = f'{prefix}/action-stats?period={period}'
@@ -287,7 +330,7 @@ def project(root: Path, source: Path, package: Path, frozen: Path, players_on_pi
         for pid, p in allowed.items():
             individual = totals([e for e in subset if e['player_id'] == pid])
             finishes = {}
-            if video_preview_sides and p['side'] in video_preview_sides:
+            if p['side'] in finish_sides:
                 # A missing assist can be either an unassisted finish or missing evidence.
                 finishes = dict(
                     goals=sum(1 for e in subset if e.get('goal') and e['player_id'] == pid),
@@ -300,6 +343,7 @@ def project(root: Path, source: Path, package: Path, frozen: Path, players_on_pi
                     player_id=pid,
                     side=p['side'],
                     **finishes,
+                    **(dict(carry=individual['carry'], recovery=individual['recovery']) if opponents else {}),
                     **{
                         k: individual[k]
                         for k in (
@@ -474,12 +518,22 @@ def add_video_results(out: Path, manifest: Path):
             if 'restore_halves' in record:
                 _restore_from_manifest(current, snapshot, paths[0], manifest.parent, record['restore_halves'])
             analyses[target] = json.dumps(current, ensure_ascii=False, allow_nan=False)
+        opponents = None
+        if 'video_opponents' in record:
+            option = record['video_opponents']
+            if not isinstance(option, dict) or set(option) != {'file', 'side'} or option['side'] not in SIDES:
+                raise ValueError('Invalid video_opponents option')
+            report = (manifest.parent / option['file']).resolve()
+            if report.is_relative_to(out.resolve()):
+                raise ValueError('Keep the private opponent report outside the public export')
+            opponents = option['side'], report
         ids.append(
             project(
                 root,
                 *paths,
                 players_on_pitch=record['players_on_pitch'],
                 video_preview_sides=record.get('video_preview_sides'),
+                opponents=opponents,
             )
         )
     if not ids:

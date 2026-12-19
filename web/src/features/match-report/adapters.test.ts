@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalysisRun, MatchRatingsView, PublicAnalysis, PublicProtocol } from '../../api/domain';
-import { canAttachCurrentCv, mergeRoster, periodLabel, publicAnalysisFromRun } from './adapters';
+import type { AnalysisRun, MatchPoints, MatchRatingsView, PublicAnalysis, PublicProtocol } from '../../api/domain';
+import { canAttachCurrentCv, mergeRoster, periodLabel, publicAnalysisFromRun, videoAliases } from './adapters';
 import type { ReportContext } from './model';
 
 const lineup = (player_id: string, display_name: string, shirt_number: string | null, side: 'home' | 'away') => ({
@@ -66,6 +66,55 @@ describe('roster adapter', () => {
     expect(byId.u3.sources).toEqual(['cv']);
     expect(byId.u3.cv?.metrics.distance_m).toBeNull();
     expect(byId.u3.side).toBe('home');
+  });
+  it('only replaces unused placeholder rows on the video side and protects named players', () => {
+    const aliases = [
+      { player_id: 'abcdef00-0000-5000-8888-000000000000', side: 'home', display_name: 'Игрок ID-ABCDEF' },
+      { player_id: '22222222-2222-4222-8222-222222222222', side: 'away', display_name: 'Игрок ID-222222' },
+    ];
+    const points = { items: [], video_preview: true, video_aliases: aliases } as unknown as MatchPoints;
+    const protocol = {
+      lineup: [
+        lineup('h1', 'А · игрок 1', null, 'home'),
+        lineup('h2', 'А · игрок 2', '2', 'home'),
+        lineup('h3', 'А · игрок 3', null, 'home'),
+        lineup('h4', 'А · игрок 4', null, 'home'),
+        lineup(aliases[1].player_id, 'Иван', null, 'away'),
+        lineup('a1', 'Б · игрок 1', null, 'away'),
+      ],
+      protocol: { events: [{ kind: 'goal', player_id: 'h3', assist_id: 'h4' }] },
+    } as unknown as PublicProtocol;
+    const original = { protocol, cv: null, ratings: null };
+    expect(mergeRoster(original)).toHaveLength(6);
+    const rows = mergeRoster({ ...original, points });
+    expect(rows.map((p) => p.name)).toEqual([
+      'А · игрок 2',
+      'А · игрок 3',
+      'А · игрок 4',
+      'Игрок ID-ABCDEF',
+      'Иван',
+      'Б · игрок 1',
+    ]);
+    expect(rows.filter((p) => p.temporary)).toHaveLength(1);
+    expect(rows[3]).toMatchObject({ playerId: aliases[0].player_id, side: 'home', cv: null, rating: null });
+    expect(mergeRoster(original)).toHaveLength(6);
+  });
+  it('ignores malformed aliases and aliases outside a video preview', () => {
+    const alias = { player_id: 'abcdef00-0000-5000-8888-000000000000', side: 'away', display_name: 'Игрок ID-ABCDEF' };
+    const points = { items: [], video_aliases: [alias] } as unknown as MatchPoints;
+    expect(videoAliases(points)).toEqual([]);
+    const invalid = {
+      ...points,
+      video_preview: true,
+      video_aliases: [
+        null,
+        { ...alias, side: 'other' },
+        { ...alias, display_name: 'Игрок ID-000000' },
+        { ...alias, player_id: 'abcdef' },
+        { ...alias, display_name: 'Другой игрок' },
+      ],
+    };
+    expect(videoAliases(invalid)).toEqual([]);
   });
   it('does not guess a side for a rating row of an unknown team', () => {
     const ratings = {

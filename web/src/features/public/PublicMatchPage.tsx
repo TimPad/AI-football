@@ -7,6 +7,7 @@ import { MatchHeader } from '../../components/match/MatchHeader';
 import { SectionNavigation } from '../../components/match/SectionNavigation';
 import { Loading } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
+import { videoAliases } from '../match-report/adapters';
 import { BOARD_NOTE, boardGoals, boardScorers } from '../match-report/board';
 import { STAT_GROUPS, type StatGroup } from '../match-report/facts';
 import { MatchReport } from '../match-report/MatchReport';
@@ -148,6 +149,7 @@ function MatchContent({ id }: { id: string }) {
     },
   };
   const protocol = sources.protocol.status === 'ready' ? sources.protocol.value : null;
+  const aliases = video && sources.points.status === 'ready' ? videoAliases(sources.points.value) : [];
   const note = protocol ? resultNote(protocol) : null;
   // Без голов в протоколе — минуты голов с табло трансляции, если итог табло совпал со счётом.
   const board = boardGoals(sources.cv.status === 'ready' ? sources.cv.value : null, protocol);
@@ -172,7 +174,16 @@ function MatchContent({ id }: { id: string }) {
         />
       </MatchHeader>
       {hasVideoStats && ['stats', 'players', 'overview'].includes(tab) && (
-        <VideoSummary video={video} onChange={(useVideo) => navigate({ source: useVideo ? null : 'reviewed' })} />
+        <VideoSummary
+          video={video}
+          hasAliases={aliases.length > 0}
+          onChange={(useVideo) =>
+            navigate({
+              source: useVideo ? null : 'reviewed',
+              ...(!useVideo && aliases.some((a) => a.player_id === playerId) ? { player_id: null, origin: null } : {}),
+            })
+          }
+        />
       )}
       <MatchReport
         match={match}

@@ -537,6 +537,7 @@ def package_result(
     scoreboard=None,
     goal_ball_model=None,
     experimental_possession=False,
+    opponent_request=None,
 ):
     from tempfile import TemporaryDirectory
 
@@ -839,7 +840,14 @@ def package_result(
             for name, raw in sorted(files.items()):
                 archive.writestr(name, raw)
         validate_result(staging)
-        staging.replace(output_path)
+        if opponent_request is not None:
+            opponent_request.save(package=staging, video=video_path, artifacts=artifacts)
+        try:
+            staging.replace(output_path)
+        except OSError:
+            if opponent_request is not None:
+                opponent_request.output.unlink(missing_ok=True)
+            raise
     finally:
         staging.unlink(missing_ok=True)
     print(f'Пакет результата: {output_path}; фрагментов: {len(indexed)}; качество: {checked["passed"]}')
@@ -887,6 +895,8 @@ def process_job(
     scoreboard=None,
     goal_ball_model=None,
     experimental_possession=False,
+    opponent_config=None,
+    opponent_output=None,
 ):
     from aifootball.processor.cv import run_cv
     from aifootball.processor.workspace import Workspace
@@ -908,6 +918,7 @@ def process_job(
         ),
         'Неверный бюджет обработки',
     )
+    ensure(opponent_output is None or opponent_config is not None, '--opponent-output требует --opponent-config')
     client = None
     if understand:
         import shutil
@@ -922,6 +933,7 @@ def process_job(
         ball_model is None or artifacts is None,
         '--ball-model задаётся при обработке видео; у артефактов модель записана в meta.json',
     )
+    origin = None
     if artifacts is not None:
         meta = load_json((Path(artifacts) / 'meta.json').read_bytes(), 'meta.json')
         origin = (
@@ -933,19 +945,31 @@ def process_job(
             and meta.get('context_hash') == origin,
             'Артефакты не подтверждают происхождение камеры/видео/контекста задания',
         )
-        if not understand:
-            return package_result(
-                job_path,
-                video_path,
-                artifacts,
-                output_path,
-                halves=halves,
-                partial_recording=partial_recording,
-                models=models,
-                scoreboard=scoreboard,
-                goal_ball_model=goal_ball_model,
-                experimental_possession=experimental_possession,
-            )
+    opponent_request = None
+    if opponent_config is not None:
+        from aifootball.processor.opponents import OpponentRequest
+
+        opponent_request = OpponentRequest.load(
+            opponent_config,
+            opponent_output if opponent_output is not None else Path(output_path).with_suffix('.opponents.json'),
+            package=output_path,
+            artifact_context_hash=origin,
+        )
+        experimental_possession = True
+    if artifacts is not None and not understand:
+        return package_result(
+            job_path,
+            video_path,
+            artifacts,
+            output_path,
+            halves=halves,
+            partial_recording=partial_recording,
+            models=models,
+            scoreboard=scoreboard,
+            goal_ball_model=goal_ball_model,
+            experimental_possession=experimental_possession,
+            opponent_request=opponent_request,
+        )
     work = Path(work_dir) if work_dir is not None else Path(output_path).parent / ('processor-' + uuid4().hex)
     ensure(
         not (work_dir is not None and (work / 'workspace.json').exists() and not resume),
@@ -995,6 +1019,7 @@ def process_job(
             scoreboard=scoreboard,
             goal_ball_model=goal_ball_model,
             experimental_possession=experimental_possession,
+            opponent_request=opponent_request,
         )
 
 

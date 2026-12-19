@@ -13,6 +13,8 @@ type VideoTotals = {
   pass: number;
   completed: number;
   turnover: number;
+  carry?: number;
+  recovery?: number;
   interception: number;
   tackle: number;
   pickup: number;
@@ -88,8 +90,9 @@ export function matchPlayers(
       marksOf?.assists ||
       (official && hasTime && completed?.assists === 'complete' && row.side && !missingAssist.has(row.side) ? 0 : null);
     const action = byPlayer.get(id);
-    const replay = video.get(id);
-    const finishes = stats?.source?.kind === 'cv_auto' && replay?.side === row.side ? replay : undefined;
+    const entry = video.get(id);
+    const replay = entry?.side === row.side ? entry : undefined;
+    const finishes = stats?.source?.kind === 'cv_auto' ? replay : undefined;
     const videoGoals = goals == null ? videoCount(finishes?.goals) : null;
     const videoAssists = assists == null ? videoCount(finishes?.assists) : null;
     const pass = passes.get(id);
@@ -120,7 +123,8 @@ export function matchPlayers(
         length: pass?.length_m,
         duels: action?.duels_won,
         duelAttempts: action?.duels_known,
-        recoveries: action?.recoveries,
+        carries: replay?.carry,
+        recoveries: action?.recoveries ?? replay?.recovery,
         interceptions: action?.interceptions ?? replay?.interception,
         blocks: action?.shot_blocks ?? replay?.shot_block,
         tackles: replay?.tackle,
@@ -158,7 +162,7 @@ export type ValueKey = keyof PlayerStats['values'];
 export const columns: Record<StatGroup, ValueKey[]> = {
   summary: ['rating', 'goals', 'assists', 'shots', 'passes', 'recoveries', 'interceptions', 'saves', 'distance_m'],
   shots: ['shots', 'target'],
-  passes: ['passes', 'accurate', 'accuracy', 'length'],
+  passes: ['passes', 'accurate', 'accuracy', 'length', 'carries'],
   defense: ['recoveries', 'interceptions', 'tackles', 'pickups', 'blocks', 'duels', 'duelAttempts', 'losses'],
   goalkeepers: ['saves', 'distribution', 'distributionAttempts'],
   movement: ['observed_s', 'distance_m', 'm_per_min', 'hsr_m', 'sprints', 'vmax_ms'],
@@ -175,6 +179,7 @@ export const labels: Record<ValueKey, string> = {
   length: 'Средняя длина, м',
   duels: 'Выиграно',
   duelAttempts: 'Единоборства с исходом',
+  carries: 'Ведения',
   recoveries: 'Возвраты',
   interceptions: 'Перехваты',
   tackles: 'Отборы',

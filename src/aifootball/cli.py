@@ -424,6 +424,19 @@ def build_parser() -> argparse.ArgumentParser:
         '--goal-ball-model',
         help='Модель из --models для повторного поиска мяча у голов с табло. Нужны --scoreboard и --experimental-possession.',
     )
+    job.add_argument(
+        '--opponent-config',
+        type=Path,
+        help='Приватная конфигурация временных ID соперника. Включает журнал действий.',
+    )
+    job.add_argument(
+        '--opponent-output',
+        type=Path,
+        help='Новый приватный JSON вне каталога сайта. По умолчанию <результат>.opponents.json.',
+    )
+    opponents = sub.add_parser('opponent-ids', help='Временные ID и статистика по готовому пакету с журналом действий')
+    opponents.add_argument('--config', type=Path, required=True)
+    opponents.add_argument('--out', type=Path, required=True)
     reuse = sub.add_parser(
         'reuse-cv',
         help='Завести каталог обработки задания с новой плашкой повтора из каталога прежнего: детекция и привязка '
@@ -495,6 +508,15 @@ COMMANDS = {
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == 'opponent-ids':
+        try:
+            from aifootball.processor.opponents import OpponentRequest
+
+            OpponentRequest.load(args.config, args.out).save()
+        except (ValueError, OSError, ImportError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
     if args.command == 'process-job':
         from aifootball.processor.job import process_job
 
@@ -521,8 +543,10 @@ def main(argv=None) -> int:
                 scoreboard=args.scoreboard,
                 goal_ball_model=args.goal_ball_model,
                 experimental_possession=args.experimental_possession,
+                opponent_config=args.opponent_config,
+                opponent_output=args.opponent_output,
             )
-        except ValueError as exc:
+        except (ValueError, OSError, ImportError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
         return 0

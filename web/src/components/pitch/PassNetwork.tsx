@@ -108,14 +108,14 @@ export function PassNetwork({
               <title>{`${d.label}: касаний ${d.touches}`}</title>
               <circle cx={d.x} cy={d.y} r={r} />
               {/* На поле — только номер: полные имена в плотной середине поля наезжают друг на друга, они есть
-                  в списке под полем и в подсказке. Без номера — фамилия, чтобы узел не остался безымянным. */}
+                  в списке под полем и в подсказке. Без номера — фамилия или ID матча. */}
               {d.number ? (
                 <text className="network-number" x={d.x} y={d.y} fontSize={Math.max(0.55, r * 0.9)}>
                   {d.number}
                 </text>
               ) : (
                 <text className="network-label" x={d.x} y={d.y + r + 0.75} fontSize={0.7}>
-                  {d.label.split(' ')[0]}
+                  {d.label.startsWith('Игрок ID-') ? d.label.slice('Игрок '.length) : d.label.split(' ')[0]}
                 </text>
               )}
             </g>

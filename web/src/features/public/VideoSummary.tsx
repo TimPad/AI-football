@@ -1,6 +1,14 @@
 import './videoSummary.css';
 
-export function VideoSummary({ video, onChange }: { video: boolean; onChange: (video: boolean) => void }) {
+export function VideoSummary({
+  video,
+  hasAliases,
+  onChange,
+}: {
+  video: boolean;
+  hasAliases: boolean;
+  onChange: (video: boolean) => void;
+}) {
   return (
     <section className="video-source" aria-label="Источник статистики и рейтинга">
       <div className="video-source-head">
@@ -14,7 +22,9 @@ export function VideoSummary({ video, onChange }: { video: boolean; onChange: (v
         </div>
         <span className="small muted">
           {video
-            ? 'Распознавание предварительное. Часть событий и авторов может быть пропущена.'
+            ? hasAliases
+              ? 'Оценки предварительные. Игроки без подтверждённых имён получили ID только для этого матча. Возможны ошибки распознавания.'
+              : 'Распознавание предварительное. Часть событий и авторов может быть пропущена.'
             : 'Опубликованные действия. В остальных категориях показаны данные видеоанализа.'}
         </span>
       </div>
