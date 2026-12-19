@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { PublicMatch } from '../../api/domain';
+import { STATIC_SITE, snapshotInfo } from '../../api/static';
 import { MatchHeader } from '../../components/match/MatchHeader';
 import { SectionNavigation } from '../../components/match/SectionNavigation';
 import { Loading } from '../../components/ui';
@@ -18,6 +19,7 @@ import { resultNote } from '../protocol/PublicProtocolContent';
 import { Broadcast } from './Broadcast';
 import { MatchAside } from './MatchAside';
 import { loadPublicSection, SECTION_SOURCES } from './matchLoader';
+import { VideoSummary } from './VideoSummary';
 
 const SECTIONS = [
   { id: 'overview', label: 'Обзор' },
@@ -64,6 +66,8 @@ function MatchContent({ id }: { id: string }) {
     label: '← К календарю матчей',
   });
   const [params, update] = useQueryPatch();
+  const [hasVideoStats, setHasVideoStats] = useState(false);
+  const video = hasVideoStats && params.get('source') !== 'reviewed';
   const [match, setMatch] = useState<PublicMatch>();
   const [error, setError] = useState<unknown>();
   const [tick, setTick] = useState(0);
@@ -86,6 +90,13 @@ function MatchContent({ id }: { id: string }) {
   useEffect(() => {
     const controller = new AbortController();
     setError(undefined);
+    if (STATIC_SITE) {
+      snapshotInfo()
+        .then((info) => {
+          if (!controller.signal.aborted) setHasVideoStats(!!info.video_matches?.includes(id));
+        })
+        .catch(() => {});
+    }
     api<PublicMatch>(`/public/matches/${id}`, { signal: controller.signal })
       .then(setMatch)
       .catch((e) => {
@@ -97,7 +108,7 @@ function MatchContent({ id }: { id: string }) {
   // Ответ прежнего раздела/издания не подставляется: отмена + сверка ключа контекста.
   useEffect(() => {
     if (!match) return;
-    const key = `${match.id}|${snapshotParam ?? ''}|${tick}|${actionsPeriod}`;
+    const key = `${match.id}|${snapshotParam ?? ''}|${tick}|${actionsPeriod}|${video}`;
     if (loadedKey.current !== key) {
       loadedKey.current = key;
       setSources(EMPTY);
@@ -105,14 +116,14 @@ function MatchContent({ id }: { id: string }) {
     const needed = SECTION_SOURCES[tab] ?? [];
     if (!needed.length) return;
     const controller = new AbortController();
-    loadPublicSection(match, tab, snapshotParam, controller.signal, actionsPeriod)
+    loadPublicSection(match, tab, snapshotParam, controller.signal, actionsPeriod, video)
       .then((value) => {
         if (controller.signal.aborted || loadedKey.current !== key) return;
         setSources((current) => ({ ...current, ...value }));
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [match, tab, snapshotParam, tick, actionsPeriod]);
+  }, [match, tab, snapshotParam, tick, actionsPeriod, video]);
 
   const navigate = (patch: Record<string, string | null>, replace = false) => update(patch, { replace });
   if (!match) return <Loading error={error} retry={() => setTick((v) => v + 1)} />;
@@ -151,6 +162,15 @@ function MatchContent({ id }: { id: string }) {
           href={(value) => `?${patchQuery(params, { tab: value })}`}
         />
       </MatchHeader>
+      {hasVideoStats && ['stats', 'players', 'overview'].includes(tab) && (
+        <VideoSummary
+          model={model}
+          match={match}
+          video={video}
+          showPlayers={tab === 'stats'}
+          onChange={(useVideo) => navigate({ source: useVideo ? null : 'reviewed' })}
+        />
+      )}
       <MatchReport
         match={match}
         model={model}

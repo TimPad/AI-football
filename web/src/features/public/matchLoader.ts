@@ -36,6 +36,7 @@ export async function loadPublicSection(
   snapshotId: string | null,
   signal: AbortSignal,
   period = 'all',
+  video = false,
 ): Promise<Partial<ReportModel>> {
   signal.throwIfAborted();
   const wanted = SECTION_SOURCES[tab] ?? [];
@@ -48,9 +49,15 @@ export async function loadPublicSection(
     cv: () => resource(() => api<PublicAnalysis>(`/public/matches/${match.id}/analysis`, options)),
     actions: () =>
       resource(() =>
-        api<TeamActionStats>(`/public/matches/${match.id}/action-stats?period=${encodeURIComponent(period)}`, options),
+        api<TeamActionStats>(
+          `/public/matches/${match.id}/action-stats?period=${encodeURIComponent(period)}${video ? '&source=video' : ''}`,
+          options,
+        ),
       ),
-    points: () => resource(() => api<MatchPoints>(`/public/matches/${match.id}/match-rating`, options)),
+    points: () =>
+      resource(() =>
+        api<MatchPoints>(`/public/matches/${match.id}/match-rating${video ? '?source=video' : ''}`, options),
+      ),
     ratings: () =>
       resource(async () => {
         const query = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';

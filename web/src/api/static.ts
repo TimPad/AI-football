@@ -11,7 +11,7 @@ export const STATIC_ROOT = '/static-api';
 const MATCH_ZONE = 'Europe/Moscow';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-export type SnapshotInfo = { root: string; generated_at: string };
+export type SnapshotInfo = { root: string; generated_at: string; video_matches?: string[] };
 type StoredError = { __static_error: { status: number; body: { error?: Record<string, unknown> } | null } };
 
 const base64url = (text: string) =>

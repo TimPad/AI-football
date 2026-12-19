@@ -157,7 +157,7 @@ export function protocolLines(p: PublicProtocol, period: string): StatLine[] {
 }
 
 type Row = TeamActionStats['rows'][number];
-const LOWER = new Set(['turnovers', 'errors']);
+const LOWER = new Set(['turnovers', 'dangerous_losses', 'errors']);
 function actionCell(row: Row, side: Side): Cell {
   const v = row[side];
   if (row.unit === 'percent') {

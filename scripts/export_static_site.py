@@ -130,6 +130,7 @@ def main():
     p.add_argument('--web', type=Path, required=True, help='сборка npm run build:static')
     p.add_argument('--out', type=Path, required=True, help='каталог для выгрузок; снимок ляжет в <out>/<время>')
     p.add_argument('--bucket', help='бакет Object Storage с хостингом сайта')
+    p.add_argument('--video-manifest', type=Path, help='Локальный список проверенных пакетов для расчёта по видео')
     args = p.parse_args()
     if not (args.web / 'index.html').is_file():
         raise SystemExit(f'Нет сборки в {args.web}: выполните npm --prefix web run build:static')
@@ -139,10 +140,15 @@ def main():
     snapshot = build(fetch, lambda logo: fetch(f'/public/catalog/team-logos/{logo}'))
     out = args.out / stamp
     write(out, args.web, snapshot, stamp, generated)
+    if args.video_manifest:
+        from scripts.watch_video import add_video_results
+
+        ids = add_video_results(out, args.video_manifest)
+        print(f'Дополнено статистикой по видео матчей {len(ids)}')
     errors = sum(1 for body in snapshot.files.values() if body.startswith(b'{"__static_error"'))
     size = sum(f.stat().st_size for f in out.rglob('*') if f.is_file())
     print(
-        f'Снимок {out}: {len(snapshot.files)} файлов данных ({errors} — ответы с ошибкой, как у сервера), '
+        f'Снимок {out}: {len(snapshot.files)} базовых файлов данных ({errors} — ответы с ошибкой, как у сервера), '
         f'{len(snapshot.logos)} логотипов, всего {size / 1024 / 1024:.1f} МБ, запросов {snapshot.requests}'
     )
     if args.bucket:

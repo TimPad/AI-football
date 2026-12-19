@@ -1,0 +1,80 @@
+.video-source {
+  margin: 14px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface, white);
+}
+.video-source-head,
+.video-source-head [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.video-source-head {
+  justify-content: space-between;
+}
+.video-source-head button {
+  font-size: 14px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.video-source-head button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  font-weight: 620;
+}
+.video-source p {
+  margin: 8px 0 0;
+}
+.video-source details {
+  margin-top: 12px;
+}
+.video-source summary {
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 14px;
+}
+.video-players {
+  overflow: auto;
+  max-width: 100%;
+  margin-top: 12px;
+}
+.video-players table {
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+}
+.video-players caption {
+  text-align: left;
+  font-weight: 650;
+  padding: 8px 0;
+}
+.video-players td,
+.video-players th {
+  padding: 9px;
+  white-space: nowrap;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+.video-players th:first-child {
+  text-align: left;
+  white-space: normal;
+  min-width: 140px;
+}
+@media (max-width: 540px) {
+  .video-source {
+    padding: 12px;
+  }
+  .video-source-head button {
+    font-size: 13px;
+    padding: 7px 9px;
+  }
+}
