@@ -74,6 +74,25 @@ def propose(config, *, artifact_context_hash=None):
         raise ValueError('Pass recovery requires players with existing video identities')
     venues = [load_venue(Path(v)) for v in config.get('venues', [])]
     replay_check = any(v.replay_badge is not None and v.replay_badge_xy for v in venues)
+    reviewed = config.get('review')
+    decisions = None
+    if reviewed:
+        decisions = read_review(
+            Path(reviewed),
+            result,
+            frozen,
+            raw,
+            players,
+            artifacts=artifacts,
+            job=Path(config['job']) if config.get('job') else None,
+        )
+    ranking = None
+    if config.get('ranking'):
+        from aifootball.analytics.pass_author_ranking import Ranking
+
+        ranking = Ranking.load(
+            Path(config['ranking']), context['match_id'], reviewed=decisions, replay_check=replay_check
+        )
     proposals = propose_pass_authors(
         rows,
         frozen=snapshot,
@@ -86,6 +105,7 @@ def propose(config, *, artifact_context_hash=None):
         venues=venues,
         models=Path(config['hf_cache']) if config.get('hf_cache') else None,
         cache=Path(config['cache']) if config.get('cache') else None,
+        ranking=ranking,
     )
     # A replay can look identical to a strict pass in every other respect.
     if not replay_check:
@@ -102,12 +122,8 @@ def propose(config, *, artifact_context_hash=None):
     automatic.extend(dict(id=q['id'], action='reject') for q in proposals if q['replay'])
     # An explicit review replaces the entire automatic selection. In particular,
     # an unaccepted proposal must never find its way back into a reviewed replay.
-    reviewed = config.get('review')
-    decisions = (
-        read_review(Path(reviewed), result, frozen, raw, players, artifacts=artifacts)
-        if reviewed
-        else [dict(d, automatic=True) for d in automatic]
-    )
+    if decisions is None:
+        decisions = [dict(d, automatic=True) for d in automatic]
     if opponents is not None:
         evidence = opponents['evidence']
         preview = opponent_stats(
@@ -160,24 +176,30 @@ class PassAuthorRequest:
         ):
             raise ValueError('Нужны каталоги профилей с плашками повторов')
         reserved = {output, Path(config['source']).resolve(), Path(config['snapshot']).resolve()}
-        for key in ('opponents', 'review', 'hf_cache', 'cache'):
+        for key in ('opponents', 'review', 'hf_cache', 'cache', 'ranking', 'job'):
             if key in config and (not isinstance(config[key], str) or not config[key].strip()):
                 raise ValueError('Invalid private input path: ' + key)
-        for key in ('opponents', 'review'):
+        for key in ('opponents', 'review', 'ranking', 'job'):
             if config.get(key):
                 reserved.add(Path(config[key]).resolve())
         if package is not None and Path(package).resolve() in reserved:
             raise ValueError('Use separate paths for ledger inputs, result and pass report')
+        if config.get('ranking'):
+            private_location(config['ranking'])
         if config.get('cache'):
             cache = Path(config['cache'])
-            if (
-                cache.suffix != '.npz'
-                or cache.is_symlink()
-                or cache.resolve() in reserved
-                or (package and cache.resolve() == Path(package).resolve())
-            ):
-                raise ValueError('Invalid pass feature cache path')
-            private_location(cache)
+            paths = [cache]
+            if config.get('ranking'):
+                paths.extend(cache.with_suffix(suffix) for suffix in ('.dense.npz', '.additional.npz'))
+            if package:
+                reserved.add(Path(package).resolve())
+            for key in ('result', 'video'):
+                if config.get(key):
+                    reserved.add(Path(config[key]).resolve())
+            for path in paths:
+                if path.suffix != '.npz' or path.is_symlink() or path.resolve() in reserved:
+                    raise ValueError('Invalid pass feature cache path')
+                private_location(path)
         return cls(config, output, artifact_context_hash)
 
     def save(self, *, package=None, video=None, artifacts=None, opponents=None):

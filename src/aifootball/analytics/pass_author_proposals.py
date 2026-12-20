@@ -75,6 +75,7 @@ def propose_pass_authors(
     opponents=None,
     cache: Path | None = None,
     models: Path | None = None,
+    ranking=None,
 ) -> list[dict]:
     """Score unidentified passes from both teams in one automatic ledger.
 
@@ -82,6 +83,7 @@ def propose_pass_authors(
     side and goalkeeper. Periods contain spans in video seconds. Pass every relevant Venue
     for replay detection. An optional private .npz cache stores no images or player labels.
     The returned id is the original ledger id, never a public or regenerated id.
+    Optional second-pass diagnostics live under ranking and cannot change first-pass fields.
     """
     passes = [r for r in rows if r['kind'] == 'pass' and not r.get('skip') and r.get('start_xy') and r.get('end_xy')]
     events = sorted((r for r in passes if not r.get('player_id')), key=lambda r: r['start_ms'])
@@ -98,7 +100,12 @@ def propose_pass_authors(
     players = {p['player_id']: p for p in roster}
     assigned = bindings(frozen, opponents)
     tracks = pl.read_parquet(artifacts / 'tracks.parquet', columns=['ts', 'track_id', 'x1', 'y1', 'x2', 'y2', 'conf'])
-    kits = kit_matches(tracks, passes, assigned, players, events, video, models, cache)
+    inputs = (tracks, passes, assigned, players, events, video, models, cache)
+    if ranking is None:
+        kits, gallery = kit_matches(*inputs), None
+    else:
+        kits, gallery = kit_matches(*inputs, return_gallery=True)
+    pending = []
     evidence, kickoffs = collect_evidence(tracks, events, periods, pitch, artifacts)
     repeats = replays(events, video, artifacts, venues)
     spans = {p['key']: p['spans'] for p in periods}
@@ -118,6 +125,8 @@ def propose_pass_authors(
             kickoff=event_id in kickoffs,
             replay=event_id in repeats,
         )
+        if ranking is not None and inside and event_id not in repeats and ranking.pending(event_id, stage):
+            pending.append(row)
         player = kit.player_id if stage != 'skip' else None
         result.append(
             dict(
@@ -129,4 +138,25 @@ def propose_pass_authors(
                 replay=event_id in repeats,
             )
         )
+    if pending:
+        from .pass_author_ranking import rank_events
+
+        suggestions = rank_events(
+            pending,
+            training=ranking,
+            roster=players,
+            bound=assigned,
+            tracks=tracks,
+            kits=kits,
+            evidence=evidence,
+            gallery=gallery,
+            pitch=pitch,
+            artifacts=artifacts,
+            video=video,
+            models=models,
+            cache=cache,
+        )
+        for proposal in result:
+            if proposal['id'] in suggestions:
+                proposal['ranking'] = suggestions[proposal['id']]
     return result

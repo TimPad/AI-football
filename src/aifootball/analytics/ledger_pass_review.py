@@ -4,6 +4,13 @@ from hashlib import sha256
 from math import isfinite
 
 from aifootball.analytics.exchange import load_json
+from aifootball.analytics.pass_corrections import (
+    RELATED,
+    ball_endpoints,
+    correct_pass,
+    remove_linked,
+    validate_correction,
+)
 
 
 def review_context(result, frozen_bytes, opponent_bytes, players_on_pitch):
@@ -21,7 +28,7 @@ def review_context(result, frozen_bytes, opponent_bytes, players_on_pitch):
 _RESTART = {'success', 'merge_duplicate', 'false_continuation', 'incoming_pass', 'invalid_reception'}
 
 
-def _measure_contacts(result, artifacts, decisions):
+def _measure_contacts(result, artifacts, decisions, job):
     import polars as pl
 
     if not artifacts:
@@ -35,15 +42,46 @@ def _measure_contacts(result, artifacts, decisions):
         raise ValueError('Different source of pass measurements')
     state = pl.read_parquet(artifacts / 'state.parquet', columns=['ts', 'track_id', 'x_m', 'y_m', 'interpolated'])
     pitch = result.report['pitch']
+    ball_contacts = []
+    releases = {}
     for item in decisions:
         contacts = item['contacts']
         if not isinstance(contacts, dict) or set(contacts) != {'start', 'end'}:
             raise ValueError('Expected release and reception contacts')
         points = {}
         for name, pair in contacts.items():
+            if (
+                item['action'] == 'correct'
+                and not item['success']
+                and name == 'end'
+                and isinstance(pair, list)
+                and len(pair) == 2
+                and pair[0] == 'ball'
+                and type(pair[1]) is int
+                and pair[1] >= 0
+            ):
+                ball_contacts.append((points, 'end', pair[1]))
+                points.update(end_ms=pair[1], recipient_track_id=None)
+                continue
+            at_ball = (
+                item['action'] == 'correct'
+                and name == 'start'
+                and isinstance(pair, list)
+                and len(pair) == 3
+                and pair[2] == 'ball'
+            )
+            if at_ball:
+                pair = pair[:2]
             if not isinstance(pair, list) or len(pair) != 2 or not all(type(v) is int and v >= 0 for v in pair):
                 raise ValueError('Invalid track or contact time')
             tid, ms = pair
+            if at_ball:
+                if ms in releases:
+                    raise ValueError('Duplicate ball release')
+                releases[ms] = tid
+                ball_contacts.append((points, name, ms))
+                points.update(track_id=tid, start_ms=ms)
+                continue
             delta = (pl.col('ts') - ms / 1000).abs()
             nearest = state.filter((pl.col('track_id') == tid) & ~pl.col('interpolated') & (delta <= 0.2)).sort(delta)
             if nearest.is_empty():
@@ -54,10 +92,24 @@ def _measure_contacts(result, artifacts, decisions):
             points[name + '_xy'] = [round(x, 3), round(y, 3)]
             points[name + '_ms'] = ms
             points['track_id' if name == 'start' else 'recipient_track_id'] = tid
+        if item['action'] == 'correct':
+            halves = {p['key']: p['spans'] for p in result.report.get('periods', ()) if p['key'] in ('h1', 'h2')}
+            if halves:
+                item['observed_periods'] = [
+                    int(half[1:])
+                    for half, spans in halves.items()
+                    if any(
+                        round(a * 1000) <= points['start_ms'] and points['end_ms'] <= round(b * 1000) for a, b in spans
+                    )
+                ]
         item['measured'] = points
+    if ball_contacts:
+        endpoints = ball_endpoints(result, artifacts, job, {t for _, _, t in ball_contacts}, releases)
+        for pts, name, t in ball_contacts:
+            pts[name + '_xy'] = endpoints[t]
 
 
-def read_review(path, result, frozen_bytes, opponent_bytes, players_on_pitch, *, artifacts=None):
+def read_review(path, result, frozen_bytes, opponent_bytes, players_on_pitch, *, artifacts=None, job=None):
     """Proposals cannot be substituted for an explicit list of decisions."""
     document = load_json(path.read_bytes(), 'pass review')
     decisions = document.pop('decisions', None)
@@ -71,6 +123,11 @@ def read_review(path, result, frozen_bytes, opponent_bytes, players_on_pitch, *,
         if item.get('action') == 'reject':
             if set(item) - {'id', 'action', 'cancel_change'} or type(item.get('cancel_change', False)) is not bool:
                 raise ValueError('Invalid rejection')
+        elif item.get('action') == 'defer':
+            if set(item) != {'id', 'action', 'remove'} or not isinstance(item['remove'], list) or not item['remove']:
+                raise ValueError('Invalid cancellation for unresolved pass')
+        elif item.get('action') == 'correct':
+            validate_correction(item)
         elif item.get('action') == 'assign':
             if (
                 not isinstance(item.get('player_id'), str)
@@ -82,6 +139,7 @@ def read_review(path, result, frozen_bytes, opponent_bytes, players_on_pitch, *,
     if len({r['id'] for r in decisions}) != len(decisions):
         raise ValueError('Repeated pass decision')
     refs = [d[key] for d in decisions for key in _RESTART - {'success'} if key in d]
+    refs.extend(ref for d in decisions for key in RELATED for ref in d.get(key, ()))
     if (
         any(not isinstance(ref, str) for ref in refs)
         or len(set(refs)) != len(refs)
@@ -90,7 +148,7 @@ def read_review(path, result, frozen_bytes, opponent_bytes, players_on_pitch, *,
         raise ValueError('Invalid or overlapping related event')
     contacts = [d for d in decisions if 'contacts' in d]
     if contacts:
-        _measure_contacts(result, artifacts, contacts)
+        _measure_contacts(result, artifacts, contacts, job)
     return decisions
 
 
@@ -212,10 +270,17 @@ def apply_pass_review(rows, decisions, sides, side_map, keepers):
             not e
             or e['kind'] != 'pass'
             or e['skip']
-            or e['player_id'] is not None
-            or e['identity'] not in ('unassigned', 'outside_track')
+            or e['player_id'] != d.get('previous_player_id')
+            or (e['player_id'] is not None and d['action'] != 'correct')
+            or (e['player_id'] is None and e['identity'] not in ('unassigned', 'outside_track'))
         ):
-            raise ValueError('Review must target a visible pass without an author')
+            raise ValueError('Review must match a visible pass and its original author')
+        if d['action'] == 'defer':
+            remove_linked(e, by_id, d, e)
+            continue
+        if d['action'] == 'correct':
+            correct_pass(e, by_id, d, sides, teams)
+            continue
         if d['action'] == 'reject':
             if d.get('cancel_change'):
                 _cancel_change(rows, e)
@@ -251,3 +316,5 @@ def apply_pass_review(rows, decisions, sides, side_map, keepers):
                 raise ValueError('Unrelated pass contact times')
             e.update(points, possession_id=None, sequence=None)
         e.update(player_id=pid, identity='automatic_pass' if d.get('automatic') else 'reviewed_pass')
+    if any('measured' in d for d in decisions):
+        rows.sort(key=lambda r: r['start_ms'])

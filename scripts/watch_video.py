@@ -254,6 +254,44 @@ def _opponent_events(current, active, side, score):
     return rows, bool(hints)
 
 
+def _roster_decisions(decisions, named):
+    """Apply the same team changes and cancellations on both replays.
+
+    A match-local player is absent from the original roster. Keep their contact
+    anonymous here, then validate the full decision against the joint roster.
+    """
+    base = []
+    for d in decisions:
+        if d['action'] == 'correct':
+            d = d.copy()
+            for field in ('previous_player_id', 'player_id', 'recipient_id', 'opponent_id'):
+                if field in d and d[field] not in named:
+                    d[field] = None
+        elif d['action'] == 'assign' and d['player_id'] not in named:
+            continue
+        base.append(d)
+    return base
+
+
+def _check_pass_projection(events, decisions):
+    exported = {e['id']: e for e in events}
+    if len(exported) != len(events):
+        raise ValueError('Duplicate action in combined replay')
+    for d in decisions:
+        e = exported.get(d['id'])
+        if d['action'] == 'reject':
+            if e is not None:
+                raise ValueError('Rejected pass in public replay')
+            continue
+        fields = ['player_id']
+        if d['action'] == 'correct':
+            fields += ['side', 'recipient_id', 'success']
+        if any(ref in exported for ref in d.get('remove', ())):
+            raise ValueError('Cancelled action in public replay')
+        if not e or e['kind'] != 'pass' or any(e[k] != d.get(k) for k in fields):
+            raise ValueError('Divergent pass review projection')
+
+
 def project(
     root: Path,
     source: Path,
@@ -267,6 +305,7 @@ def project(
     portraits=None,
     pass_review=None,
     pass_artifacts=None,
+    pass_job=None,
 ):
     def read(path):
         return json.loads((root / static_file(path).lstrip('/')).read_bytes())
@@ -299,13 +338,15 @@ def project(
     result = validate_result(package)
     opponent_bytes = opponents[1].read_bytes() if opponents else None
     decisions = (
-        read_review(pass_review, result, frozen_bytes, opponent_bytes, players_on_pitch, artifacts=pass_artifacts)
+        read_review(
+            pass_review, result, frozen_bytes, opponent_bytes, players_on_pitch, artifacts=pass_artifacts, job=pass_job
+        )
         if pass_review
         else []
     )
     # Match-local IDs are validated and scored in the joint replay below.
     named = {p['player_id'] for p in snapshot['lineup']}
-    base = [d for d in decisions if not opponents or d['action'] == 'reject' or d['player_id'] in named]
+    base = _roster_decisions(decisions, named) if opponents else decisions
     auto = replay(validate_result(source), result, snapshot, players_on_pitch, pass_decisions=base).model_dump(
         mode='json'
     )
@@ -349,12 +390,7 @@ def project(
         allowed.update(active)
         bindings = private['evidence']['bindings']
     if decisions:
-        exported = {e['id']: e['player_id'] for e in events if e['kind'] == 'pass'}
-        for d in decisions:
-            if (d['action'] == 'reject' and d['id'] in exported) or (
-                d['action'] == 'assign' and exported.get(d['id']) != d['player_id']
-            ):
-                raise ValueError('Divergent pass review projection')
+        _check_pass_projection(events, decisions)
     images = {}
     if portraits is not None:
         spans = next(p['spans'] for p in analysis['periods'] if p['key'] == analysis['primary_period_key'])
@@ -586,19 +622,21 @@ def add_video_results(out: Path, manifest: Path):
                 opponent_artifacts = (manifest.parent / option['artifacts']).resolve()
                 if opponent_artifacts.is_relative_to(out.resolve()):
                     raise ValueError('Keep opponent observations outside the public export')
-        pass_review = pass_artifacts = None
+        pass_review = pass_artifacts = pass_job = None
         if 'video_pass_review' in record:
             option = record['video_pass_review']
             if (
                 not isinstance(option, dict)
-                or set(option) - {'artifacts'} != {'file'}
+                or set(option) - {'artifacts', 'job'} != {'file'}
                 or not all(isinstance(v, str) and v for v in option.values())
             ):
                 raise ValueError('Invalid video_pass_review option')
             pass_review = (manifest.parent / option['file']).resolve()
             if 'artifacts' in option:
                 pass_artifacts = (manifest.parent / option['artifacts']).resolve()
-            if any(path and path.is_relative_to(out.resolve()) for path in (pass_review, pass_artifacts)):
+            if 'job' in option:
+                pass_job = (manifest.parent / option['job']).resolve()
+            if any(path and path.is_relative_to(out.resolve()) for path in (pass_review, pass_artifacts, pass_job)):
                 raise ValueError('Keep the private pass review outside the public export')
         portraits = None
         if 'video_portraits' in record:
@@ -614,6 +652,7 @@ def add_video_results(out: Path, manifest: Path):
                 portraits=portraits,
                 pass_review=pass_review,
                 pass_artifacts=pass_artifacts,
+                pass_job=pass_job,
             )
         )
     if not ids:

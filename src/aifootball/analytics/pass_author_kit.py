@@ -206,11 +206,15 @@ def _classify(samples, features, labels, events):
     return result
 
 
-def kit_matches(tracks, passes, assigned, roster, events, video, models, cache):
-    if len(roster) < 2:
-        return {}
-    samples = _samples(tracks, passes, assigned, roster)
-    if not samples or not any(s.player for s in samples):
-        return {}
-    features = _features(video, samples, models, cache)
-    return _classify(samples, features, list(roster), events)
+def kit_matches(tracks, passes, assigned, roster, events, video, models, cache, *, return_gallery=False):
+    """Optionally reuse these exact samples and features in the second pass."""
+    gallery = None
+    matches = {}
+    if len(roster) >= 2:
+        samples = _samples(tracks, passes, assigned, roster)
+        if any(s.player for s in samples):
+            features = _features(video, samples, models, cache)
+            matches = _classify(samples, features, list(roster), events)
+            if return_gallery:
+                gallery = (samples, features)
+    return (matches, gallery) if return_gallery else matches
