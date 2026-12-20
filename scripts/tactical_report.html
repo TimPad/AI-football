@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Видеоразбор · Проверка тактики</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f4f6f7;
+  color: #172734;
+  font:
+    15px / 1.45 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 1480px;
+  margin: auto;
+  padding: 2vw 3vw;
+}
+h1 {
+  font-size: clamp(23px, 3vw, 34px);
+  letter-spacing: -0.04em;
+  margin: 4px 0;
+}
+p {
+  margin: 7px 0 16px;
+  color: #516370;
+}
+nav,
+section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 18px 0;
+}
+label {
+  font-size: 13px;
+  font-weight: 600;
+  flex: auto;
+}
+select,
+button {
+  background: white;
+  border: 1px solid #c9d4db;
+  border-radius: 7px;
+  padding: 10px;
+  font: inherit;
+  color: inherit;
+}
+select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+button {
+  cursor: pointer;
+}
+button:hover,
+button[aria-current="true"] {
+  background: #e2f5ee;
+  color: #005939;
+}
+article {
+  flex: 1;
+  min-width: 0;
+}
+aside {
+  width: 37%;
+  min-width: 360px;
+}
+video {
+  width: 100%;
+  background: #10232d;
+  border-radius: 12px;
+  aspect-ratio: 16 / 9;
+}
+#list {
+  max-height: 60vh;
+  overflow: auto;
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+}
+#list button {
+  display: grid;
+  grid-template-columns: 78px 1fr auto;
+  text-align: left;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+}
+small {
+  display: block;
+  color: #567078;
+  font-size: 12px;
+}
+strong {
+  font-variant-numeric: tabular-nums;
+}
+#detail {
+  background: white;
+  border-radius: 9px;
+  padding: 14px 18px;
+  margin: 12px 0;
+}
+#note {
+  margin-bottom: 0;
+}
+#status {
+  color: #006e52;
+  font-weight: 650;
+}
+a {
+  color: #006454;
+}
+footer {
+  font-size: 13px;
+  color: #536471;
+}
+@media (max-width: 850px) {
+  section {
+    flex-direction: column-reverse;
+  }
+  aside {
+    width: 100%;
+    min-width: 0;
+  }
+  article {
+    width: 100%;
+  }
+  #list {
+    max-height: 40vh;
+  }
+}
+</style>
+<main>
+<small>AI FOOTBALL &nbsp; / &nbsp; 4 МАТЧА &nbsp; / &nbsp; 8 СТОРОН</small>
+<h1>Проверка тактических эпизодов</h1>
+<p>Время от начала записи. Первичное сравнение с видео и повторный разбор спорных сигналов.</p>
+<nav>
+<label>Матч<select id="match"></select></label>
+<label>Команда с мячом<select id="team"></select></label>
+<label>Эпизод<select id="kind"></select></label>
+<label>Первичная сверка<select id="statusFilter"></select></label>
+<label hidden id="deltaFilter">Изменение<select id="changeFilter"></select></label>
+<label>Повторный просмотр<select id="verdict"></select></label>
+</nav>
+<div id="totals"></div>
+<section>
+<aside><strong id="count"></strong><div id="list"></div></aside>
+<article>
+<video id="film" controls muted playsinline preload="metadata"></video>
+<div id="detail"><strong id="title"></strong><div id="status"></div><p id="note"></p></div>
+<button id="restart">За 4 секунды до эпизода</button>
+<button id="slow">Скорость 0,5×</button>
+</article>
+</section>
+<footer>При первом просмотре шаг составлял 1 с. Совпадение владения требует пересечения интервалов не менее 40% их объединения. Допуск для начала давления и подключения вратаря ±3 с. Лишний сигнал по разметке может оказаться реальным эпизодом. Выводы повторного просмотра отмечены отдельно для давления и успешных выходов. В фильтре первичной сверки сохранены исходные статусы.<br>
+<a href="totals.csv">Итог по командам</a> · <a href="summary.csv">Первичная сверка</a> · <a href="checked.csv">Все таймкоды</a> · <a href="second-look.csv">Перепроверка</a></footer>
+</main>
+<script type="application/json" id="payload">/*DATA*/</script>
+<script>
+const data = JSON.parse(document.getElementById('payload').textContent);
+const el = (id) => document.getElementById(id);
+const film = el('film');
+const labels = { TP: 'Совпало', FN: 'Пропуск', FP: 'Лишний сигнал', review: 'Спорно' };
+const verdicts = { true: 'Подтверждено', false: 'Отклонено', unsure: 'Неясно' };
+const results = {
+  settled: 'закрепление',
+  shot: 'удар',
+  reset: 'возврат или пауза',
+  lost: 'потеря',
+  unknown: 'не определён',
+  '?': 'неясно',
+};
+const routes = {
+  pass: 'пас',
+  combination: 'комбинация',
+  carry: 'ведение',
+  long_pass: 'длинная передача',
+  unknown: 'не определён',
+};
+const matches = Object.fromEntries(Object.entries(data.teams).map(([m, t]) => [m, t.join(' — ')]));
+const kinds = {
+  keeper: 'Вратарь за центром',
+  press: 'Высокий прессинг',
+  exit: 'Успешный выход',
+  possession: 'Владение',
+};
+function options(id, map, all) {
+  const node = el(id);
+  node.replaceChildren();
+  if (all) node.add(new Option(all, ''));
+  for (const [key, value] of Object.entries(map)) node.add(new Option(value, key));
+}
+const methods = {
+  join: 'Склейка',
+  kit_touch: 'Форма и касание',
+  kit_possession: 'Форма и владение',
+  formation_review: 'Расстановка, нужна проверка',
+  role: 'По роли вратаря',
+};
+if (data.delta) {
+  document.title = document.querySelector('h1').textContent = 'Склейки владений и пятый полевой';
+  document.querySelector('main > p').textContent =
+    'Показаны все склейки и подключения после повторного расчёта. Время в списке ведёт к месту склейки или к подключению. Отметка по видео оценивает само действие, границы проверяются отдельно.';
+  document.querySelector('footer').innerHTML =
+    'Время от начала записи. Для владений требуется пересечение от 40% объединения интервалов, для подключения допуск ±3 с. ' +
+    'Полная статистика пропусков включает исходную разметку всех матчей.<br>' +
+    '<a href="summary.csv">До и после по командам</a> · <a href="fragmentation.csv">Дробление</a> · <a href="automatic.csv">Без ручной проверки</a> · <a href="verified.csv">Проверка по видео</a> · <a href="audit.csv">Все совпадения и пропуски</a>';
+  delete kinds.press;
+  delete kinds.exit;
+  kinds.keeper = 'Пятый полевой';
+  kinds.possession = 'Склейка владений';
+  el('deltaFilter').hidden = false;
+  options('changeFilter', { fixed: 'Устранён пропуск', extra: 'Новый вне разметки' }, 'Все случаи');
+}
+options('match', matches, 'Все матчи');
+options('team', Object.fromEntries([...new Set(Object.values(data.teams).flat())].map((t) => [t, t])), 'Все команды');
+options('kind', kinds);
+options('statusFilter', labels, 'Все статусы');
+options('verdict', verdicts, 'Все решения');
+function stamp(t) {
+  if (t === '') return '—';
+  const ticks = Math.round(+t * 10);
+  return (
+    String(Math.floor(ticks / 600)).padStart(2, '0') +
+    ':' +
+    String(Math.floor((ticks % 600) / 10)).padStart(2, '0') +
+    ',' +
+    (ticks % 10)
+  );
+}
+const time = (e) => +(e.focus || e.model_s || e.video_s);
+let current, active;
+function seek() {
+  if (current) film.currentTime = Math.max(0, time(current) - 4);
+}
+function select(e, b, play) {
+  if (active) active.removeAttribute('aria-current');
+  current = e;
+  active = b;
+  b.setAttribute('aria-current', 'true');
+  if (film.getAttribute('src') !== data.videos[e.match]) {
+    film.src = data.videos[e.match];
+    el('slow').textContent = 'Скорость 0,5×';
+  }
+  seek();
+  if (play) film.play().catch(() => {});
+  el('title').textContent = matches[e.match] + ' · ' + e.team + ' · ' + kinds[e.kind];
+  el('status').textContent = labels[e.status] + (e.second_look ? ' → ' + verdicts[e.second_look] : '');
+  const facts = ['Видео ' + stamp(e.video_s), 'Система ' + stamp(e.model_s)];
+  if (data.delta) {
+    facts.push(methods[e.method]);
+    if (e.change === 'fixed') facts.push('Раньше пропускали');
+    if (e.intervals) facts.push('До склейки, с ' + e.intervals);
+  }
+  if (e.linked_to)
+    facts.push(
+      e.status === 'FN'
+        ? 'При пересмотре найдено соответствие с сигналом ' + e.linked_to
+        : 'При пересмотре связан со строкой видео ' + e.linked_to,
+    );
+  if (e.kind === 'possession') {
+    if (e.ref_end) facts[0] += '–' + stamp(e.ref_end);
+    if (e.pred_end) facts[1] += '–' + stamp(e.pred_end);
+  } else if (e.kind !== 'keeper') {
+    if (e.ref_result) facts[0] += ' · ' + results[e.ref_result];
+    if (e.pred_result) facts[1] += ' · ' + results[e.pred_result] + ' · способ выхода ' + routes[e.route];
+  }
+  el('note').textContent = facts.join('   /   ') + (e.note ? ' — ' + e.note : '');
+}
+function update() {
+  film.pause();
+  el('list').replaceChildren();
+  current = null;
+  const pairs = [
+    ['match', 'match'],
+    ['team', 'team'],
+    ['kind', 'kind'],
+    ['statusFilter', 'status'],
+    ['verdict', 'second_look'],
+    ['changeFilter', 'change'],
+  ];
+  const all = data.events.filter((e) =>
+    pairs.slice(0, 3).every(([id, key]) => !el(id).value || el(id).value === e[key]),
+  );
+  const ok = all.filter((e) => e.status === 'TP' || e.second_look === 'true').length;
+  const missed = all.filter((e) => e.status === 'FN' && !e.linked_to).length;
+  const extra = all.filter((e) => e.second_look === 'false' || (!e.second_look && e.status === 'FP')).length;
+  const unsure = all.filter((e) => e.second_look === 'unsure' || (!e.second_look && e.status === 'review')).length;
+  el('totals').textContent =
+    'Найдено ' +
+    ok +
+    '   ·   Пропуски по разметке ' +
+    missed +
+    '   ·   ' +
+    (el('kind').value === 'possession' ? 'Лишние по разметке ' : 'Отклонено ') +
+    extra +
+    '   ·   Спорно ' +
+    unsure;
+  const rows = data.events
+    .filter((e) => pairs.every(([id, key]) => !el(id).value || el(id).value === e[key]))
+    .sort((a, b) => a.match.localeCompare(b.match) || time(a) - time(b));
+  if (data.delta) {
+    const n = (value) => rows.filter((e) => e.second_look === value).length;
+    el('totals').textContent = [
+      'Устранено пропусков ' + rows.filter((e) => e.change === 'fixed').length,
+      'Подтверждено по видео ' + n('true'),
+      'Отклонено ' + n('false'),
+      'Спорно ' + n('unsure'),
+    ].join('   ·   ');
+  }
+  el('count').textContent = 'Строк в выборке — ' + rows.length;
+  el('detail').hidden = !rows.length;
+  film.hidden = !rows.length;
+  el('restart').hidden = el('slow').hidden = !rows.length;
+  rows.forEach((e, i) => {
+    const b = document.createElement('button'),
+      t = document.createElement('strong'),
+      who = document.createElement('span'),
+      match = document.createElement('small'),
+      s = document.createElement('span');
+    t.textContent = stamp(time(e));
+    who.textContent = e.team;
+    match.textContent = matches[e.match];
+    who.append(match);
+    s.textContent = e.linked_to ? 'Сдвиг времени' : verdicts[e.second_look] || labels[e.status];
+    if (data.delta && e.change === 'fixed') s.textContent = 'Был пропуск';
+    b.append(t, who, s);
+    b.onclick = () => select(e, b, true);
+    el('list').append(b);
+    if (!i) select(e, b, false);
+  });
+}
+document.querySelectorAll('select').forEach((x) => (x.onchange = update));
+el('restart').onclick = () => {
+  seek();
+  film.play().catch(() => {});
+};
+el('slow').onclick = () => {
+  film.playbackRate = film.playbackRate === 1 ? 0.5 : 1;
+  el('slow').textContent = film.playbackRate === 1 ? 'Скорость 0,5×' : 'Скорость 1×';
+};
+film.onerror = () =>
+  (el('note').textContent =
+    'Не удалось открыть локальное видео. Проверьте путь к оригиналу и поддержку MP4 в браузере.');
+update();
+</script>
+</html>
