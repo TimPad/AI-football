@@ -415,3 +415,59 @@ def test_combined_projection_masks_aliases_and_refuses_duplicate_or_stale_replay
     for events in ([p, p], [p, row('repeat')], [p | dict(success=False)], [p | dict(recipient_id=None)]):
         with pytest.raises(ValueError):
             _check_pass_projection(events, [d])
+
+
+def _unresolved_chain():
+    return [
+        row('p'),
+        row(
+            'gain',
+            'recovery',
+            track_id=6,
+            side='home',
+            start_ms=1400,
+            opponent_track_id=8,
+            opponent_ms=1100,
+            possession_id='new',
+        ),
+        row(
+            'next',
+            track_id=6,
+            side='home',
+            start_ms=2160,
+            end_ms=3600,
+            success=True,
+            opponent_track_id=None,
+            opponent_ms=None,
+            recipient_track_id=7,
+            possession_id='new',
+        ),
+    ]
+
+
+def test_unresolved_kick_preserved_when_phantom_recovery_and_next_pass_are_removed():
+    rows = _unresolved_chain()
+    check(rows, dict(id='p', action='defer', remove=['next', 'gain']))
+    assert rows[0] == row('p')
+    assert [r['skip'] for r in rows] == [None, 'reviewed_no_change', 'reviewed_no_pass']
+
+
+@pytest.mark.parametrize(
+    'bad',
+    [
+        dict(shot_id='shot'),
+        dict(track_id=7),
+        dict(start_ms=3010),
+        dict(possession_id='another'),
+        dict(side='away'),
+        dict(success=False),
+    ],
+)
+def test_unresolved_kick_cannot_hide_a_different_pass(bad):
+    rows = _unresolved_chain()
+    rows[2].update(bad)
+    with pytest.raises(ValueError):
+        check(rows, dict(id='p', action='defer', remove=['gain', 'next']))
+    assert not any(r['skip'] for r in rows)
+    with pytest.raises(ValueError):
+        check(_unresolved_chain(), dict(id='p', action='defer', remove=['next']))

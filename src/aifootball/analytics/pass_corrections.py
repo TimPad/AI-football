@@ -1,9 +1,6 @@
 """Explicit contact corrections. No inference or extension of player bindings."""
 
-from hashlib import sha256
 from math import isfinite
-
-from aifootball.analytics.exchange import canonical, load_json
 
 RELATED = ('remove', 'sender_actions', 'receiver_actions', 'opponent_actions', 'first_time_shot')
 _REQUIRED = {'id', 'action', 'player_id', 'side', 'recipient_id', 'success', 'contacts'}
@@ -36,24 +33,13 @@ def validate_correction(d):
 
 def ball_endpoints(result, artifacts, job, times, releases):
     """Project actual ball observations when a failed pass has no receiving player."""
-    import numpy as np
     import polars as pl
 
     from aifootball.geometry.registration import frame_homographies
 
-    if not job:
-        raise ValueError('Ball endpoints require the original camera job')
-    context = load_json(job.read_bytes(), 'camera job')['context']
-    camera = context['camera']
-    if (
-        sha256(canonical(context)).hexdigest() != result.manifest['context_hash']
-        or context['match_id'] != result.manifest['match_id']
-        or camera['id'] != result.manifest['camera_profile_id']
-        or camera['motion'] != 'ptz'
-        or camera['calibration'] is not None
-    ):
-        raise ValueError('Different or unsupported camera for pass measurements')
-    reference = np.asarray(camera['homography'], dtype=float)
+    from .pass_author_restart import review_pitch
+
+    reference = review_pitch(result, job).require_homography()
     balls = (
         pl.read_parquet(artifacts / 'detections.parquet', columns=['frame_id', 'ts', 'cls', 'x1', 'x2', 'y2', 'conf'])
         .with_columns((pl.col('ts') * 1000).round().cast(pl.Int64).alias('ms'))
@@ -113,6 +99,28 @@ def _tracks(row):
     return {row['track_id'], row['recipient_track_id'], row['opponent_track_id']} - {None}
 
 
+def _phantom_continuation(row, linked):
+    """The alleged interceptor never touched the ball. Only void their paired pass."""
+    if len(linked) != 2 or row['success'] is not False:
+        return False
+    gain, outgoing = sorted(linked, key=lambda e: e['kind'] == 'pass')
+    return (
+        gain['kind'] in ('recovery', 'interception')
+        and outgoing['kind'] == 'pass'
+        and outgoing['success'] is True
+        and gain['side'] == outgoing['side'] != row['side']
+        and gain['track_id'] == outgoing['track_id'] == row['opponent_track_id']
+        and row['opponent_track_id'] is not None
+        and gain['opponent_track_id'] == row['track_id']
+        and gain['start_ms'] == row['opponent_ms'] == row['end_ms']
+        and gain['opponent_ms'] == row['start_ms']
+        and gain['possession_id'] is not None
+        and gain['possession_id'] == outgoing['possession_id']
+        and gain['start_ms'] <= outgoing['start_ms'] <= gain['start_ms'] + 1500
+        and not outgoing.get('shot_id')
+    )
+
+
 def remove_linked(row, by_id, d, points):
     """Only allow voiding named actions in the same local chain, never shots, saves or goals."""
     involved = _tracks(row) | ({points['track_id'], points['recipient_track_id']} - {None})
@@ -129,10 +137,11 @@ def remove_linked(row, by_id, d, points):
             or r['kind'] not in ('pass', 'turnover', 'recovery', 'interception', 'carry', 'duel', 'tackle')
             or r['end_ms'] < start - (2500 if r['kind'] == 'pass' else 4100)
             or r['start_ms'] > end + (4500 if r['kind'] == 'recovery' else 3000)
-            or (d['action'] == 'defer' and r['kind'] == 'pass')
         ):
             raise ValueError('Unrelated cancellation')
         pending.append(r)
+    if d['action'] == 'defer' and any(r['kind'] == 'pass' for r in pending) and not _phantom_continuation(row, pending):
+        raise ValueError('Unrelated continuation of unresolved pass')
     # A spurious possession can contain several connected contacts, e.g.
     # recovery → carry → return. Verify connectivity independently of list order.
     while pending:
@@ -249,6 +258,19 @@ def correct_pass(row, by_id, d, sides, teams):
     pid, recipient, opponent = d['player_id'], d['recipient_id'], d.get('opponent_id')
     pts = d['measured']
     target = pts['recipient_track_id']
+    start = d.get('contacts', {}).get('start', [])
+    if (
+        len(start) == 3
+        and start[2] == 'kick_in'
+        and (
+            row['start_xy'] is not None
+            or not row['success']
+            or row['side'] != side
+            or row['recipient_track_id'] != target
+            or row['recipient_id'] not in (None, recipient)
+        )
+    ):
+        raise ValueError('Unrelated kick-in reception')
     if (
         side not in teams
         or any(p is not None and sides.get(p) != side for p in (pid, recipient))

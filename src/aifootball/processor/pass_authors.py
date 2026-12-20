@@ -44,8 +44,90 @@ def _cohort(result, snapshot, context, view, opponents):
     return rows, roster
 
 
+def _read_references(path, context, samples):
+    """Reviewed physical tracks are votes, never new assignments or roster entries."""
+    doc = load_json(path.read_bytes(), 'pass track review')
+    values = doc.pop('tracks', None)
+    expected = {k: context[k] for k in ('match_id', 'snapshot_sha256', 'opponents_sha256')}
+    if doc != dict(schema='pass-references-v1', **expected) or not isinstance(values, list):
+        raise ValueError('Different match or identity snapshot for pass references')
+    result = {}
+    for row in values:
+        if not isinstance(row, dict) or set(row) != {'track_id', 'player_id'}:
+            raise ValueError('Invalid reviewed reference')
+        tid, pid = row['track_id'], row['player_id']
+        if (
+            type(tid) is not int
+            or tid < 0
+            or tid in result
+            or not isinstance(pid, str)
+            or pid not in samples.players
+            or not any(a < b and p == pid for a, b, p in samples.assigned.get(tid, ()))
+        ):
+            raise ValueError('Reference must match one existing track binding')
+        result[tid] = pid
+    return result
+
+
+def _residual(rows, samples, ranking, references, *, result, job, venues, periods, video, artifacts, models, cache):
+    """Use post-decision rows only as queries, with the original identity gallery."""
+    from aifootball.analytics.pass_author_evidence import replays
+    from aifootball.analytics.pass_author_residual import residual_proposals
+    from aifootball.analytics.pass_author_restart import detect_restarts, review_pitch
+
+    events = sorted(
+        (r for r in rows if r['kind'] == 'pass' and not r['skip'] and not r['player_id']), key=lambda r: r['start_ms']
+    )
+    if len({r['id'] for r in events}) != len(events):
+        raise ValueError('Duplicate unresolved pass')
+    spans = {p['key']: p['spans'] for p in periods}
+    check = any(v.replay_badge is not None and v.replay_badge_xy for v in venues)
+    pending = []
+    out = {}
+    for r in events:
+        inside = any(a <= r['start_ms'] / 1000 <= b for a, b in spans.get(f'h{r["period"]}', ()))
+        if inside and check:
+            pending.append(r)
+        else:
+            out[r['id']] = dict(
+                state='hold',
+                reason='no_replay_check' if inside else 'outside_period',
+                player_id=None,
+                track_id=None,
+                contact_ms=None,
+                score=None,
+                margin=None,
+                evidence=None,
+            )
+    if pending:
+        venue = None
+        if job and any(not r.get('start_xy') or not r.get('end_xy') for r in pending):
+            camera = load_json(Path(job).read_bytes(), 'camera job')['context']['camera']
+            if camera['motion'] == 'ptz' and camera['calibration'] is None:
+                venue = review_pitch(result, Path(job))
+        out.update(
+            residual_proposals(
+                pending,
+                passes=samples.passes,
+                tracks=samples.tracks,
+                bound=samples.assigned,
+                roster=samples.players,
+                gallery=samples.gallery,
+                training=ranking,
+                artifacts=artifacts,
+                video=video,
+                models=models,
+                cache=cache.with_suffix('.residual.npz') if cache else None,
+                reviewed_tracks=references,
+                restarts=detect_restarts(pending, artifacts, venue),
+                repeats=replays(pending, video, artifacts, venues),
+            )
+        )
+    return [dict(id=r['id'], **out[r['id']]) for r in events]
+
+
 def propose(config, *, artifact_context_hash=None):
-    from aifootball.analytics.pass_author_proposals import propose_pass_authors
+    from aifootball.analytics.pass_author_proposals import prepare_pass_samples, propose_pass_authors
     from aifootball.venue import load_venue
 
     result = validate_result(config['result'])
@@ -93,6 +175,14 @@ def propose(config, *, artifact_context_hash=None):
         ranking = Ranking.load(
             Path(config['ranking']), context['match_id'], reviewed=decisions, replay_check=replay_check
         )
+    models = Path(config['hf_cache']) if config.get('hf_cache') else None
+    cache = Path(config['cache']) if config.get('cache') else None
+    samples = None
+    references = {}
+    if ranking and not ranking.collect:
+        samples = prepare_pass_samples(rows, snapshot, opponents, roster, video, artifacts, models, cache, ranking)
+        if config.get('track_review'):
+            references = _read_references(Path(config['track_review']), context, samples)
     proposals = propose_pass_authors(
         rows,
         frozen=snapshot,
@@ -103,8 +193,9 @@ def propose(config, *, artifact_context_hash=None):
         artifacts=artifacts,
         opponents=opponents,
         venues=venues,
-        models=Path(config['hf_cache']) if config.get('hf_cache') else None,
-        cache=Path(config['cache']) if config.get('cache') else None,
+        models=models,
+        cache=cache,
+        samples=samples,
         ranking=ranking,
     )
     # A replay can look identical to a strict pass in every other respect.
@@ -137,7 +228,7 @@ def propose(config, *, artifact_context_hash=None):
         )
     else:
         preview = replay(source, result, snapshot, players, pass_decisions=decisions).model_dump(mode='json')
-    return dict(
+    report = dict(
         context=context,
         proposals=proposals,
         automatic=automatic,
@@ -146,6 +237,23 @@ def propose(config, *, artifact_context_hash=None):
         mode='reviewed' if reviewed else 'automatic',
         preview=preview,
     )
+
+    if samples:
+        report['residual'] = _residual(
+            preview['rows'],
+            samples,
+            ranking,
+            references,
+            result=result,
+            job=config.get('job'),
+            venues=venues,
+            periods=source.report['periods'],
+            video=video,
+            artifacts=artifacts,
+            models=models,
+            cache=cache,
+        )
+    return report
 
 
 @dataclass(frozen=True)
@@ -176,36 +284,46 @@ class PassAuthorRequest:
         ):
             raise ValueError('Нужны каталоги профилей с плашками повторов')
         reserved = {output, Path(config['source']).resolve(), Path(config['snapshot']).resolve()}
-        for key in ('opponents', 'review', 'hf_cache', 'cache', 'ranking', 'job'):
+        for key in ('opponents', 'review', 'hf_cache', 'cache', 'ranking', 'job', 'track_review'):
             if key in config and (not isinstance(config[key], str) or not config[key].strip()):
                 raise ValueError('Invalid private input path: ' + key)
-        for key in ('opponents', 'review', 'ranking', 'job'):
+        for key in ('opponents', 'review', 'ranking', 'job', 'track_review'):
             if config.get(key):
                 reserved.add(Path(config[key]).resolve())
         if package is not None and Path(package).resolve() in reserved:
             raise ValueError('Use separate paths for ledger inputs, result and pass report')
         if config.get('ranking'):
             private_location(config['ranking'])
+        if config.get('track_review'):
+            private_location(config['track_review'])
+            if not config.get('ranking'):
+                raise ValueError('Track references require pass ranking')
         if config.get('cache'):
             cache = Path(config['cache'])
             paths = [cache]
             if config.get('ranking'):
                 paths.extend(cache.with_suffix(suffix) for suffix in ('.dense.npz', '.additional.npz'))
+                paths.extend(
+                    cache.with_suffix('.residual.' + name + '.npz') for name in ('dense', 'additional', 'off', 'whole')
+                )
             if package:
                 reserved.add(Path(package).resolve())
             for key in ('result', 'video'):
                 if config.get(key):
                     reserved.add(Path(config[key]).resolve())
+            reserved.add(Path(config_path).resolve())
             for path in paths:
                 if path.suffix != '.npz' or path.is_symlink() or path.resolve() in reserved:
                     raise ValueError('Invalid pass feature cache path')
                 private_location(path)
         return cls(config, output, artifact_context_hash)
 
-    def save(self, *, package=None, video=None, artifacts=None, opponents=None):
+    def save(self, *, package=None, video=None, artifacts=None, opponents=None, job=None):
         config = self.config
         if package is not None:
             config = config | dict(result=package, video=video, artifacts=artifacts)
+        if job is not None:
+            config = config | dict(job=job)
         if opponents is not None:
             config = config | dict(opponents=opponents)
         write_private(self.output, propose(config, artifact_context_hash=self.artifact_context_hash))

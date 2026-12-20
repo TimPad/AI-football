@@ -848,6 +848,7 @@ def package_result(
                 created.append(opponent_request.output)
             if pass_author_request is not None:
                 pass_author_request.save(
+                    job=job_path,
                     package=staging,
                     video=video_path,
                     artifacts=artifacts,

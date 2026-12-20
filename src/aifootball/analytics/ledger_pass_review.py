@@ -43,6 +43,7 @@ def _measure_contacts(result, artifacts, decisions, job):
     state = pl.read_parquet(artifacts / 'state.parquet', columns=['ts', 'track_id', 'x_m', 'y_m', 'interpolated'])
     pitch = result.report['pitch']
     ball_contacts = []
+    kick_ins = []
     releases = {}
     for item in decisions:
         contacts = item['contacts']
@@ -68,8 +69,9 @@ def _measure_contacts(result, artifacts, decisions, job):
                 and name == 'start'
                 and isinstance(pair, list)
                 and len(pair) == 3
-                and pair[2] == 'ball'
+                and pair[2] in ('ball', 'kick_in')
             )
+            kick_in = at_ball and pair[2] == 'kick_in'
             if at_ball:
                 pair = pair[:2]
             if not isinstance(pair, list) or len(pair) != 2 or not all(type(v) is int and v >= 0 for v in pair):
@@ -79,7 +81,12 @@ def _measure_contacts(result, artifacts, decisions, job):
                 if ms in releases:
                     raise ValueError('Duplicate ball release')
                 releases[ms] = tid
-                ball_contacts.append((points, name, ms))
+                if kick_in:
+                    if not item['success'] or not item['player_id'] or not item['recipient_id']:
+                        raise ValueError('Expected confirmed kick-in participants')
+                    kick_ins.append(points)
+                else:
+                    ball_contacts.append((points, name, ms))
                 points.update(track_id=tid, start_ms=ms)
                 continue
             delta = (pl.col('ts') - ms / 1000).abs()
@@ -103,6 +110,10 @@ def _measure_contacts(result, artifacts, decisions, job):
                     )
                 ]
         item['measured'] = points
+    if kick_ins:
+        from .pass_author_restart import measure_kick_ins
+
+        measure_kick_ins(result, artifacts, job, kick_ins)
     if ball_contacts:
         endpoints = ball_endpoints(result, artifacts, job, {t for _, _, t in ball_contacts}, releases)
         for pts, name, t in ball_contacts:

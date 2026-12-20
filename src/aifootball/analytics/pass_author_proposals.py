@@ -1,6 +1,7 @@
 """Generate reviewable suggestions for missing pass authors without changing the source ledger."""
 
 from pathlib import Path
+from typing import NamedTuple
 
 
 def _decision(row, kit, evidence, *, assigned, roster, length, inside, kickoff, replay):
@@ -62,6 +63,43 @@ def _decision(row, kit, evidence, *, assigned, roster, length, inside, kickoff, 
     return 'core', 'Совпали форма, контакт и трек принимающего'
 
 
+class PassSamples(NamedTuple):
+    passes: list
+    events: list
+    players: dict
+    assigned: dict
+    tracks: object
+    kits: dict
+    gallery: tuple | None
+
+
+def prepare_pass_samples(rows, frozen, opponents, roster, video, artifacts, models, cache, ranking):
+    """Use one pre-review gallery for all searches, including missing endpoints."""
+    active = [r for r in rows if r['kind'] == 'pass' and not r.get('skip')]
+    passes = [r for r in active if r.get('start_xy') and r.get('end_xy')]
+    events = sorted((r for r in passes if not r.get('player_id')), key=lambda r: r['start_ms'])
+    if not events and not ranking:
+        return None
+    if len({r['id'] for r in events}) != len(events):
+        raise ValueError('Повторяются идентификаторы передач')
+
+    import polars as pl
+
+    from .pass_author_kit import bindings, kit_matches
+
+    players = {p['player_id']: p for p in roster}
+    assigned = bindings(frozen, opponents)
+    if not events and (ranking.collect or all(r.get('player_id') for r in active)):
+        return PassSamples(passes, events, players, assigned, None, {}, None)
+    tracks = pl.read_parquet(artifacts / 'tracks.parquet', columns=['ts', 'track_id', 'x1', 'y1', 'x2', 'y2', 'conf'])
+    inputs = (tracks, passes, assigned, players, events, video, models, cache)
+    if ranking is None:
+        kits, gallery = kit_matches(*inputs), None
+    else:
+        kits, gallery = kit_matches(*inputs, return_gallery=True)
+    return PassSamples(passes, events, players, assigned, tracks, kits, gallery)
+
+
 def propose_pass_authors(
     rows,
     *,
@@ -76,6 +114,7 @@ def propose_pass_authors(
     cache: Path | None = None,
     models: Path | None = None,
     ranking=None,
+    samples=None,
 ) -> list[dict]:
     """Score unidentified passes from both teams in one automatic ledger.
 
@@ -85,26 +124,13 @@ def propose_pass_authors(
     The returned id is the original ledger id, never a public or regenerated id.
     Optional second-pass diagnostics live under ranking and cannot change first-pass fields.
     """
-    passes = [r for r in rows if r['kind'] == 'pass' and not r.get('skip') and r.get('start_xy') and r.get('end_xy')]
-    events = sorted((r for r in passes if not r.get('player_id')), key=lambda r: r['start_ms'])
-    if not events:
-        return []
-    if len({r['id'] for r in events}) != len(events):
-        raise ValueError('Повторяются идентификаторы передач')
-
-    import polars as pl
-
     from .pass_author_evidence import collect_evidence, replays
-    from .pass_author_kit import Kit, bindings, kit_matches
+    from .pass_author_kit import Kit
 
-    players = {p['player_id']: p for p in roster}
-    assigned = bindings(frozen, opponents)
-    tracks = pl.read_parquet(artifacts / 'tracks.parquet', columns=['ts', 'track_id', 'x1', 'y1', 'x2', 'y2', 'conf'])
-    inputs = (tracks, passes, assigned, players, events, video, models, cache)
-    if ranking is None:
-        kits, gallery = kit_matches(*inputs), None
-    else:
-        kits, gallery = kit_matches(*inputs, return_gallery=True)
+    samples = samples or prepare_pass_samples(rows, frozen, opponents, roster, video, artifacts, models, cache, ranking)
+    if not samples or not samples.events:
+        return []
+    _, events, players, assigned, tracks, kits, gallery = samples
     pending = []
     evidence, kickoffs = collect_evidence(tracks, events, periods, pitch, artifacts)
     repeats = replays(events, video, artifacts, venues)
