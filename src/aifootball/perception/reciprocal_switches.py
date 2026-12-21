@@ -39,6 +39,46 @@ def _distance(a, b):
     return np.linalg.norm(a - b, axis=-1)
 
 
+def contact_peaks(part, frame, t, box):
+    """Candidate meetings by pair and time in integer microseconds."""
+    # Enumerate unordered pairs in the same frame without a match-wide
+    # Cartesian join. Sort ties by fragment to make the result repeatable.
+    order = np.lexsort((part, frame))
+    frames = frame[order]
+    hits = []
+    step = 1
+    while step < len(frames):
+        i = np.flatnonzero(frames[step:] == frames[:-step])
+        if not len(i):
+            break
+        a, b = order[i], order[i + step]
+        step += 1
+        near = (box[a, 0] < box[b, 2]) & (box[b, 0] < box[a, 2])
+        a, b = a[near], b[near]
+        overlap = _iou(box[a], box[b])
+        keep = overlap >= 0.10
+        if keep.any():
+            hits.append(pl.DataFrame(dict(a=part[a[keep]], b=part[b[keep]], time=t[a[keep]], iou=overlap[keep])))
+    if not hits:
+        return
+    pairs = pl.concat(hits).sort('a', 'b', 'time')
+    # A long spell without overlap starts a different meeting.
+    groups = (pl.col('time').diff().over('a', 'b').fill_null(SECOND) > 650_000).cum_sum()
+    peaks = (
+        pairs.with_columns(meeting=groups)
+        .group_by('meeting')
+        .agg(
+            pl.col('a', 'b').first(),
+            time=pl.col('time').get(pl.col('iou').arg_max()),
+            maximum=pl.col('iou').max(),
+            count=pl.len(),
+        )
+        .filter((pl.col('count') >= 2) & (pl.col('maximum') >= 0.15))
+        .sort('time', 'a', 'b')
+    )
+    yield from peaks.select('a', 'b', 'time').iter_rows()
+
+
 class _Recording:
     def __init__(self, rows, fragment):
         self.part = rows[fragment].to_numpy()
@@ -51,46 +91,7 @@ class _Recording:
         self.existing = rows['split_reason'].is_not_null().to_numpy()
 
     def peaks(self):
-        # Enumerate unordered pairs in the same frame without a match-wide
-        # Cartesian join. Sort ties by fragment to make the result repeatable.
-        order = np.lexsort((self.part, self.frame))
-        frames = self.frame[order]
-        hits = []
-        step = 1
-        while step < len(frames):
-            i = np.flatnonzero(frames[step:] == frames[:-step])
-            if not len(i):
-                break
-            a, b = order[i], order[i + step]
-            step += 1
-            near = (self.box[a, 0] < self.box[b, 2]) & (self.box[b, 0] < self.box[a, 2])
-            a, b = a[near], b[near]
-            overlap = _iou(self.box[a], self.box[b])
-            keep = overlap >= 0.10
-            if keep.any():
-                hits.append(
-                    pl.DataFrame(
-                        dict(a=self.part[a[keep]], b=self.part[b[keep]], time=self.t[a[keep]], iou=overlap[keep])
-                    )
-                )
-        if not hits:
-            return
-        pairs = pl.concat(hits).sort('a', 'b', 'time')
-        # A long spell without overlap starts a different meeting.
-        groups = (pl.col('time').diff().over('a', 'b').fill_null(SECOND) > 650_000).cum_sum()
-        peaks = (
-            pairs.with_columns(meeting=groups)
-            .group_by('meeting')
-            .agg(
-                pl.col('a', 'b').first(),
-                time=pl.col('time').get(pl.col('iou').arg_max()),
-                maximum=pl.col('iou').max(),
-                count=pl.len(),
-            )
-            .filter((pl.col('count') >= 2) & (pl.col('maximum') >= 0.15))
-            .sort('time', 'a', 'b')
-        )
-        yield from peaks.select('a', 'b', 'time').iter_rows()
+        yield from contact_peaks(self.part, self.frame, self.t, self.box)
 
     def window(self, part, peak):
         start, stop = np.searchsorted(self.part, [part, part + 1])
