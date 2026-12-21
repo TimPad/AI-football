@@ -184,8 +184,28 @@ test('players are labelled in the queue and the grid, absent ones leave it', asy
   // A wrong team and its player must change together, without touching the other tile.
   await page.getByRole('button', { name: 'Сетка', exact: true }).click();
   await grid.getByLabel('Показать').selectOption('all');
-  await grid.getByRole('button', { name: 'Кадры фрагмента 0:00–1:00', exact: true }).click();
+  const preview = grid.getByRole('button', { name: 'Кадры фрагмента 0:00–1:00', exact: true });
+  await page.setViewportSize({ width: 1024, height: 540 });
+  await preview.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await preview.click();
   const dialog = page.getByRole('dialog', { name: 'Кадры 0:00–1:00' });
+  await expect(dialog).toBeVisible();
+  // WebKit can lose the first gesture after Escape if the viewport's overflow changes.
+  const position = () => page.evaluate(() => window.scrollY);
+  const before = await position();
+  expect(before).toBeGreaterThan(0);
+  expect(await page.evaluate(() => getComputedStyle(document.body).overflowY)).not.toBe('hidden');
+  await page.mouse.move(5, 200);
+  await page.mouse.wheel(0, -120);
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+  expect(await position()).toBe(before);
+  await page.keyboard.press('Escape');
+  await page.mouse.wheel(0, -120);
+  await expect(dialog).toBeHidden();
+  await expect.poll(position).toBeLessThan(before);
+  await preview.click();
   const opponent = people.away[0];
   for (const width of [1440, 375]) {
     await page.setViewportSize({ width, height: 820 });

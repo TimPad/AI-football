@@ -157,7 +157,8 @@ export function createCommandQueue(opts: {
         ...structuredClone(d),
         matchId,
         requestId: crypto.randomUUID(),
-        expectedRevision: null,
+        // A lineup replaces both sides. A refresh must not silently overwrite changes from another tab.
+        expectedRevision: d.kind === 'set_lineup' ? queue.view.revision : null,
         state: 'queued' as const,
         createdAt: new Date().toISOString(),
       };

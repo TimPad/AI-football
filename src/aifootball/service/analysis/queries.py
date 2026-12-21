@@ -6,6 +6,7 @@ from sqlalchemy import select
 from aifootball.service.analysis.aggregation import player_halves, public_metrics, restored_movement
 from aifootball.service.analysis.group_edits import BREAKS_KEY, JOINS_KEY
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun, PlayerMatchMetric
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.common import get_entity
 from aifootball.service.matches.models import Match
 
@@ -75,7 +76,7 @@ def run_view(db, run, attachment_root=None):
             'group_breaks': run.tracks.get(BREAKS_KEY, []),
             'group_joins': run.tracks.get(JOINS_KEY, []),
             'track_event_counts': track_event_counts(run.events or {}),
-            'context': job.context,
+            'context': {**job.context, 'rosters': video_roster(run, job)},
             'side_map': run.side_map,
             'side_map_verified': run.side_map_verified,
             'absent_players': run.absent_players or [],
@@ -336,7 +337,7 @@ def run_moments(db, run):
     events = run.events or {}
     assigned = _assigned_players(db, run)
     job = get_entity(db, AnalysisJob, run.job_id)
-    sides = {p['player_id']: p['side'] for p in (job.context.get('rosters') or [])}
+    sides = {p['player_id']: p['side'] for p in video_roster(run, job)}
     tracks = (run.tracks or {}).get('tracks', [])
     pitch = run.report.get('pitch') or {}
 

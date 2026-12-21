@@ -41,3 +41,27 @@ describe('track queue', () => {
     expect(trackState(run.assignments, 51)).toBe('unassigned');
   });
 });
+
+it('keeps new split pieces at the front for each side, without assigned pieces or unrelated tracks', () => {
+  const match = {
+    side_map: { A: 'away', B: 'home' },
+    tracks: [
+      { track_id: 1, team: 'B' },
+      { track_id: 12, team: 'B', split_from: 5 },
+      { track_id: 13, team: 'A', split_from: 5 },
+      { track_id: 14, team: 'A', split_from: 0 },
+      { track_id: 15, team: 'B', split_from: 7 },
+      { track_id: 16, team: 'B', split_from: 7 },
+    ],
+    assignments: [
+      { track_id: 13, player_id: 'p' },
+      { track_id: 16, excluded_reason: 'duplicate' },
+    ],
+  } as unknown as AnalysisRun;
+  expect(visibleTrackIds(match, 'split-home', 1, 10)).toEqual([15, 12]);
+  expect(filteredCount(match, 'split-away')).toBe(1);
+  expect(visibleTrackIds(match, 'split-away', 1, 10)).toEqual([14]);
+  expect(visibleTrackIds(match, 'split-home', 1, 10, [...match.assignments, { track_id: 15, player_id: 'q' }])).toEqual(
+    [12],
+  );
+});

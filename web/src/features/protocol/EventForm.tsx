@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import type { DraftCommand, Match, MatchEvent } from '../../api/domain';
 import { kinds } from '../../api/domain';
 import { Check, ErrorBox, Field } from '../../components/ui';
+import { AddLineupPlayer } from '../matches/AddLineupPlayer';
 
 type EventInput = Extract<DraftCommand, { kind: 'add_event' }>['payload']['event'];
 export type EventDraft = { kind: MatchEvent['kind']; editId: string | null; values: Record<string, string> };
@@ -45,12 +46,14 @@ export function EventForm({
   draft,
   onChange,
   onSaved,
+  onLineup,
   disabled = false,
 }: {
   match: Match;
   draft: EventDraft;
   onChange: (d: EventDraft) => void;
   onSaved: (d: DraftCommand) => Promise<unknown>;
+  onLineup?: (d: DraftCommand) => Promise<unknown>;
   disabled?: boolean;
 }) {
   const [error, setError] = useState<unknown>();
@@ -211,6 +214,9 @@ export function EventForm({
           ? 'Выберите автора гола и ассистента, если они известны.'
           : 'Игрока и время можно оставить неизвестными.'}
       </p>
+      {kind === 'goal' && f.own_goal !== 'true' && onLineup && (f.side === 'home' || f.side === 'away') && (
+        <AddLineupPlayer key={f.side} side={f.side} match={match} disabled={disabled || busy} dispatch={onLineup} />
+      )}
       <div className="form-grid">
         {!kind.startsWith('period_') && (
           <Field label="Команда события">

@@ -73,17 +73,47 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
 // sheet — на телефоне окно выезжает снизу (нижняя панель), на широком экране обычное.
+// При частом открытии кадров WebKit пропускает первый жест после смены overflow у body.
+// Прокрутка ограничена самим окном. Фон и короткое содержимое не передают жест странице.
+function containScroll(overlay: HTMLDivElement | null) {
+  if (!overlay) return;
+  const guard = (event: WheelEvent | TouchEvent | KeyboardEvent) => {
+    if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
+    if ('key' in event && !['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) return;
+    let node = event.target instanceof Element ? event.target : null;
+    while (node && node !== overlay) {
+      if (
+        node.scrollHeight > node.clientHeight &&
+        (node.getAttribute('role') === 'dialog' || ['auto', 'scroll'].includes(getComputedStyle(node).overflowY))
+      )
+        return;
+      node = node.parentElement;
+    }
+    event.preventDefault();
+  };
+  overlay.addEventListener('wheel', guard, { passive: false });
+  overlay.addEventListener('touchmove', guard, { passive: false });
+  overlay.addEventListener('keydown', guard);
+  return () => {
+    overlay.removeEventListener('wheel', guard);
+    overlay.removeEventListener('touchmove', guard);
+    overlay.removeEventListener('keydown', guard);
+  };
+}
+
 export function Modal({
   title,
   children,
   onClose,
   sheet = false,
+  localScroll = false,
   className,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   sheet?: boolean;
+  localScroll?: boolean;
   className?: string;
 }) {
   const container = useRef<HTMLElement>(null);
@@ -97,7 +127,7 @@ export function Modal({
           'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]',
         ) ?? [],
       ).filter((el) => !el.closest('[hidden]'));
-    focusable()[0]?.focus();
+    focusable()[0]?.focus({ preventScroll: true });
     const handler = (e: KeyboardEvent) => {
       if (
         document
@@ -135,11 +165,11 @@ export function Modal({
     document.addEventListener('keydown', handler);
     return () => {
       document.removeEventListener('keydown', handler);
-      if (opener?.isConnected) opener.focus();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
   return createPortal(
-    <div className="overlay">
+    <div className={localScroll ? 'overlay local-scroll' : 'overlay'} ref={localScroll ? containScroll : undefined}>
       <section
         onSubmit={(e) => e.stopPropagation()}
         ref={container}

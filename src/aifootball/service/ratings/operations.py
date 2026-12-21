@@ -8,6 +8,7 @@ from aifootball.analytics.exchange import canonical
 from aifootball.ratings.validate import exposure_by_role, validate_participation
 from aifootball.service.analysis.jobs import prior_command, remember
 from aifootball.service.analysis.models import AnalysisJob, AnalysisRun
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
@@ -125,9 +126,9 @@ def save_participation(db, match_id, actor_id, data, *, source_kind=None):
         if source is None or doc['duration_ms'] != round(source.manifest['source_video']['duration_s'] * 1000):
             raise DomainError('participation_source', 'Укажите подтверждённую запись и её точную длительность')
         job = get_entity(db, AnalysisJob, source.job_id)
-        video_roster = {p['player_id']: p['side'] for p in job.context['rosters']}
+        video_sides = {p['player_id']: p['side'] for p in video_roster(source, job)}
         selected_roster = {p['player_id']: p['side'] for p in lineup}
-        if any(video_roster.get(p['player_id']) != selected_roster.get(p['player_id']) for p in doc['players']):
+        if any(video_sides.get(p['player_id']) != selected_roster.get(p['player_id']) for p in doc['players']):
             raise DomainError('participation_source', 'Игрок не входит в состав выбранной видеозаписи')
     else:
         maximum = sum(rules['periods_s']) + (sum(rules['extra']['periods_s']) if rules['extra']['enabled'] else 0)

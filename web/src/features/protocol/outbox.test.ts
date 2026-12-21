@@ -96,3 +96,20 @@ it('quota failure keeps an honest memory copy', () => {
   store.save('match', 'admin', []);
   expect(store.error).toContain('Локальная копия недоступна');
 });
+
+it('does not rebase a full lineup replacement on an unseen revision', async () => {
+  const queue = createCommandQueue({
+    matchId: 'match',
+    adminId: 'admin',
+    view,
+    store: new MemoryOutbox(),
+    refresh: async () => ({ ...view, revision: 7 }),
+    send: async (c) => {
+      expect(c.expectedRevision).toBe(4);
+      throw new ApiError('conflict', 'changed', {}, 7, 409);
+    },
+  });
+  await expect(queue.enqueue({ kind: 'set_lineup', payload: { players: [] } })).rejects.toThrow('changed');
+  expect(queue.items[0].state).toBe('conflict');
+  expect(queue.view.revision).toBe(7);
+});

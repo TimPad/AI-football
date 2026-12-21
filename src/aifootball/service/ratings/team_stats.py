@@ -17,6 +17,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import select
 
 from aifootball.service.analysis.aggregation import period_fragments
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.errors import DomainError
 from aifootball.service.ratings.models import ActionVersion, RatingMatchPublication, is_auto
 
@@ -876,7 +877,7 @@ def _people(db, run):
         )
     }
     job = db.get(AnalysisJob, run.job_id)
-    sides = {p['player_id']: p['side'] for p in (job.context.get('rosters') or [])} if job else {}
+    sides = {p['player_id']: p['side'] for p in video_roster(run, job)} if job else {}
     return assigned, sides
 
 

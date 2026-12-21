@@ -217,6 +217,7 @@ function ProtocolEditorBody() {
                 match={m}
                 draft={draft.value}
                 onChange={draft.change}
+                onLineup={disabled ? undefined : dispatch}
                 disabled={readOnly}
                 onSaved={async (d) => {
                   await dispatch(d);

@@ -11,6 +11,7 @@ from aifootball.service.analysis.models import (
     AnalysisRun,
     AnalysisUnderstandingDecision,
 )
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
@@ -54,7 +55,7 @@ def get_understanding(db, run):
     job = get_entity(db, AnalysisJob, run.job_id)
     suggestions = resolve_identity(
         (run.understanding or {}).get('observations', []),
-        job.context['rosters'],
+        video_roster(run, job),
         side_map=run.side_map if run.side_map_verified else None,
         track_intervals={track['track_id']: track['intervals'] for track in run.tracks['tracks']},
         track_teams={track['track_id']: track['team'] for track in run.tracks['tracks']},
@@ -151,7 +152,7 @@ def review_understanding(db, match_id, run_id, actor_id, data):
         candidate['events'] = [corrected if item['id'] == data.event_id else item for item in candidate['events']]
         try:
             job = get_entity(db, AnalysisJob, run.job_id)
-            validate_understanding(candidate, manifest=run.manifest, tracks=run.tracks, rosters=job.context['rosters'])
+            validate_understanding(candidate, manifest=run.manifest, tracks=run.tracks, rosters=video_roster(run, job))
         except ValueError as exc:
             raise DomainError(
                 'understanding_correction', 'Исправление нарушает границы, типы или ссылки эпизода'

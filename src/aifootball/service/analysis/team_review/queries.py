@@ -2,6 +2,7 @@ from sqlalchemy import select, update
 
 from aifootball.service.analysis.context import build_context, context_hash
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisJob, AnalysisRun
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.captains.models import TeamCaptainGrant
 from aifootball.service.captains.security import require_captain_team
 from aifootball.service.common import get_entity
@@ -34,7 +35,7 @@ def side_material(run, job, side):
     groups.sort(key=lambda g: g[0])
     players = [
         {k: p.get(k) for k in ('player_id', 'display_name', 'shirt_number')}
-        for p in job.context['rosters']
+        for p in video_roster(run, job)
         if p['side'] == side
     ]
     fingerprint = context_hash(

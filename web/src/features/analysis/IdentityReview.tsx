@@ -155,6 +155,7 @@ export function IdentityReview({
     onDirty?.(true);
   }
   function assign(track_id: number, value: string) {
+    if (filter.startsWith('split-') && view.item !== track_id) navigate({ item: track_id });
     const rest = draft.value.assignments.filter((a) => a.track_id !== track_id);
     const old = draft.value.assignments.find((a) => a.track_id === track_id);
     change({
@@ -278,15 +279,25 @@ export function IdentityReview({
   const page = Math.min(view.page, pages);
   const visible = visibleTrackIds(run, filter, page, PAGE, assignments);
   const selectedId =
-    view.item != null && run.tracks.some((t) => t.track_id === view.item)
+    view.item != null &&
+    run.tracks.some(
+      (t) =>
+        t.track_id === view.item &&
+        (!filter.startsWith('split-') ||
+          (t.split_from != null && t.team && filter === `split-${run.side_map[t.team]}`)),
+    )
       ? view.item
-      : (visible[0] ?? run.tracks[0]?.track_id ?? null);
+      : (visible[0] ?? (filter.startsWith('split-') ? null : (run.tracks[0]?.track_id ?? null)));
   const t = run.tracks.find((x) => x.track_id === selectedId) ?? null;
   const a = t ? assignments.find((x) => x.track_id === t.track_id) : undefined;
   const side = t?.team ? draft.value.side_map[t.team] : null;
   const hint = t ? suggestions.find((h) => h.track_id === t.track_id) : undefined;
   const decision = a?.player_id ? 'player' : a?.excluded_reason != null ? 'exclude' : 'unknown';
   const next = () => {
+    if (!visible.length && filter.startsWith('split-')) {
+      navigate({ item: null });
+      return;
+    }
     const order = visible.length ? visible : run.tracks.map((x) => x.track_id);
     const i = order.indexOf(selectedId ?? -1);
     const following = order.find((id, k) => k > i && id !== selectedId);
@@ -470,11 +481,14 @@ export function IdentityReview({
                 <select
                   aria-label="Фильтр треков"
                   value={filter}
-                  onChange={(e) => navigate({ filter: e.target.value as TrackFilter, page: 1 })}
+                  onChange={(e) => navigate({ filter: e.target.value as TrackFilter, page: 1, item: null })}
                 >
                   {TRACK_FILTERS.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {f.label} · {filteredCount(run, f.id, assignments)}
+                      {f.id === 'split-home' || f.id === 'split-away'
+                        ? `После разделения · ${run.context.teams?.[f.id === 'split-home' ? 'home' : 'away']?.name ?? (f.id === 'split-home' ? 'хозяева' : 'гости')}`
+                        : f.label}{' '}
+                      · {filteredCount(run, f.id, assignments)}
                     </option>
                   ))}
                 </select>
@@ -778,7 +792,7 @@ export function IdentityReview({
                   <button
                     aria-label="Предыдущая страница"
                     disabled={page <= 1}
-                    onClick={() => navigate({ page: page - 1 })}
+                    onClick={() => navigate({ page: page - 1, item: null })}
                   >
                     ‹
                   </button>
@@ -788,7 +802,7 @@ export function IdentityReview({
                   <button
                     aria-label="Следующая страница"
                     disabled={page >= pages}
-                    onClick={() => navigate({ page: page + 1 })}
+                    onClick={() => navigate({ page: page + 1, item: null })}
                   >
                     ›
                   </button>
@@ -870,7 +884,11 @@ export function IdentityReview({
                   )}
                 </>
               ) : (
-                <p className="muted">Треков в этой версии нет.</p>
+                <p className="muted">
+                  {filter.startsWith('split-')
+                    ? 'Все разделённые фрагменты этой команды разобраны.'
+                    : 'Треков в этой версии нет.'}
+                </p>
               )}
             </article>
             <aside className="surface review-inspector" aria-label="Назначение трека">

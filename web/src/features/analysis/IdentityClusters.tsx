@@ -11,6 +11,7 @@ import {
   finishCluster,
   nextPlaceholder,
   placeholders,
+  strictClusters,
 } from './clusters';
 import { GroupingProgress } from './GroupingProgress';
 import { queuePlayers } from './queue';
@@ -49,8 +50,20 @@ export function IdentityClusters({
 }) {
   const index = useMemo(() => lookIndex(run), [run]);
   const [team, setTeam] = useState<'A' | 'B'>('A');
-  const clusters = useMemo(() => new Map(clustersOf(run, team).map((c) => [c.id, c])), [run, team]);
-  const [snapshot, setSnapshot] = useState(() => clustersOf(run, 'A').map((c) => c.id));
+  const [strict, setStrict] = useState(true);
+  const lists = useMemo(() => {
+    const build = (side: 'A' | 'B') => {
+      const original = clustersOf(run, side);
+      return { original, strict: strictClusters(original, index, side) };
+    };
+    return { A: build('A'), B: build('B') };
+  }, [run, index]);
+  const listFor = (side: 'A' | 'B', refine: boolean) => (refine ? lists[side].strict : lists[side].original);
+  const clusters = useMemo(
+    () => new Map((strict ? lists[team].strict : lists[team].original).map((c) => [c.id, c])),
+    [lists, team, strict],
+  );
+  const [snapshot, setSnapshot] = useState(() => lists.A.strict.map((c) => c.id));
   const shown = snapshot.flatMap((id) => {
     const cluster = clusters.get(id);
     return cluster ? [cluster] : [];
@@ -100,12 +113,13 @@ export function IdentityClusters({
     setBlockedBy({});
     setPeek(null);
   }
-  function switchTeam(next: 'A' | 'B') {
-    if (next === team) return;
-    const list = clustersOf(run, next);
+  function switchTeam(next: 'A' | 'B', refine = strict) {
+    if (next === team && refine === strict) return;
+    const list = listFor(next, refine);
+    setStrict(refine);
     setTeam(next);
     setSnapshot(list.map((c) => c.id));
-    open(list[0]);
+    open(list.find((c) => clusterStatus(assignments, c).kind === 'none') ?? list[0]);
   }
   function toggle(id: number) {
     if (disabled) return;
@@ -181,6 +195,12 @@ export function IdentityClusters({
             </button>
           ))}
         </div>
+        {lists[team].strict !== lists[team].original && (
+          <label className="row small">
+            <input type="checkbox" checked={strict} onChange={(event) => switchTeam(team, event.target.checked)} />
+            Строгая группировка
+          </label>
+        )}
         <output className="muted small num" aria-label="Прогресс групп">
           Группы {progress.decided}/{progress.total} · с игроком {Math.round(progress.share * 100)}% времени треков
         </output>
@@ -204,7 +224,7 @@ export function IdentityClusters({
       </GroupingProgress>
       {shown.length ? (
         <div className="clusters-layout">
-          <ol key={team} ref={listRef} className="cluster-list" aria-label="Список групп">
+          <ol key={team + String(strict)} ref={listRef} className="cluster-list" aria-label="Список групп">
             {shown.map((cluster) => {
               const status = statuses.get(cluster.id) ?? { kind: 'none' };
               return (
@@ -235,6 +255,11 @@ export function IdentityClusters({
           </ol>
           {current && (
             <div className="cluster-detail">
+              {strict && lists[team].strict !== lists[team].original && (
+                <span className="muted small">
+                  Проверено сходство каждой пары. Фрагменты из групп короче 20 с доступны в «Сетке».
+                </span>
+              )}
               {statuses.get(current.id)?.kind === 'mixed' && (
                 <p className="warning small">В группе разные решения. Выбор коснётся только свободных фрагментов.</p>
               )}

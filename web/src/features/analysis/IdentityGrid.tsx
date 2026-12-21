@@ -414,7 +414,6 @@ export function IdentityGrid({
             label(peeked) ? `сейчас: ${label(peeked)}` : 'не назначена',
             ...(clashed.includes(peek) ? [`не назначено: ${blockText(peek)}`] : []),
           ].join(' · ')}
-          prefetch={peekNext ? byKey.get(peekNext)?.trackIds : undefined}
           onPrev={!moving && peekPrev ? () => peekAt(peekPrev) : undefined}
           onNext={!moving && peekNext ? () => peekAt(peekNext) : undefined}
           onClose={() => peekAt(null)}

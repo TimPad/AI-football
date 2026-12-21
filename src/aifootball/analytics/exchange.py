@@ -433,7 +433,7 @@ def validate_result(source, limits=Limits()):
         ensure(abs(report['match']['video_s'] - duration) <= 0.1, 'Длительность отчёта не совпадает с источником')
         validate_scoreboard(report.get('scoreboard'), duration)
         ensure(
-            not {'manual_group_breaks', 'manual_group_joins', 'manual_splits'} & set(tracks),
+            not {'manual_group_breaks', 'manual_group_joins', 'manual_splits', 'manual_roster'} & set(tracks),
             'Ручные исправления треков хранятся в проверке',
         )
         ensure(isinstance(tracks['tracks'], list) and len(tracks['tracks']) <= 50000, 'Неверный индекс треков')

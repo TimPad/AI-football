@@ -15,6 +15,7 @@ from aifootball.service.analysis.queries import run_view
 from aifootball.service.analysis.review_frames import review_folder
 from aifootball.service.analysis.schemas import AssignmentInput
 from aifootball.service.analysis.splits import split_track_at
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.models import Match
@@ -88,7 +89,7 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
                 if player is not None
             ]
             if data.use_player_teams and data.part_player_ids is not None:
-                roster_sides = {p['player_id']: p['side'] for p in job.context['rosters']}
+                roster_sides = {p['player_id']: p['side'] for p in video_roster(run, job)}
                 team_for_side = {side: team for team, side in data.side_map.items()}
                 for part, player in zip(parts, data.part_player_ids, strict=True):
                     side = roster_sides.get(str(player))

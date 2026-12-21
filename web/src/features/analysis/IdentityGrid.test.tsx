@@ -171,7 +171,10 @@ describe('identity grid', () => {
     expect(await within(dialog).findByText('начало · 3:20')).toBeInTheDocument();
     expect(within(dialog).getByText('середина · 3:35')).toBeInTheDocument();
     expect(within(dialog).getByText('конец · 3:50')).toBeInTheDocument();
-    expect(api).toHaveBeenCalledWith('/matches/match/analysis/runs/run/track-glimpse/5');
+    expect(api).toHaveBeenCalledWith(
+      '/matches/match/analysis/runs/run/track-glimpse/5',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     fireEvent.keyDown(window, { key: '2' });
     expect(last(onChange)).toContainEqual({ track_id: 5, player_id: 'p2' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

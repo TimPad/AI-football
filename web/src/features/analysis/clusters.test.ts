@@ -9,6 +9,7 @@ import {
   hasClusters,
   nextPlaceholder,
   placeholders,
+  strictClusters,
 } from './clusters';
 import { base, clusterRun as run, smallRun } from './identityFixtures';
 import { lookIndex } from './similar';
@@ -19,6 +20,23 @@ const groupOf = (id: number) => clustersOf(run, 'A').filter((c) => c.id === id)[
 const decisionOf = (next: AnalysisAssignment[], trackId: number) => next.filter((a) => a.track_id === trackId)[0];
 
 describe('groups of similar fragments', () => {
+  it('does not transitively join dissimilar endpoints through a middle fragment', () => {
+    const byId = new Map([
+      [1, [1, 0]],
+      [2, [0.8, 0.6]],
+      [8, [0, 1]],
+      [3, [-1, 0]],
+      [4, [-0.8, -0.6]],
+      [5, [0, -1]],
+    ]);
+    const sample = { ...index, embeds: new Map([...byId].map(([id, v]) => [id, new Float64Array(v)])) };
+    const split = strictClusters([groupOf(0)], sample, 'A');
+    expect(split.map((c) => ids(c, 'fragments').sort())).toEqual([[1, 2], [8]]);
+    expect(split.map((c) => c.seconds)).toEqual([80, 40]);
+    expect(new Set(split.map((c) => c.id)).size).toBe(2);
+    expect(groupOf(0).fragments).toHaveLength(3);
+    expect(strictClusters([groupOf(0)], index, 'A')).toEqual([groupOf(0)]);
+  });
   it('shows groups only for runs that have them', () => {
     expect(hasClusters(run)).toBe(true);
     expect(hasClusters(smallRun)).toBe(false);

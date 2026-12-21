@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { DraftCommand, Match, Regulation, Roster, Tournament } from '../../api/domain';
@@ -17,7 +17,20 @@ export function Lineups({ match, dispatch }: { match: Match; dispatch: (d: Draft
       ]),
     match.id,
   );
-  const [chosen, setChosen] = useState(() => match.lineup.map((p) => p.entry_player_id));
+  const [selection, setSelection] = useState<{ version: string; ids: string[] }>();
+  const current = match.lineup.map((p) => p.entry_player_id);
+  const version = JSON.stringify([match.id, [...current].sort()]);
+  const chosen = selection?.version === version ? selection.ids : current;
+  const limit = (match.regulation_override ?? match.regulation.rules).match_roster_limit;
+  const rosters = state.data?.map((r) => ({ ...r, players: r.players.filter((p) => p.active && !p.player.archived) }));
+  const count = (r: Roster) => r.players.filter((p) => chosen.includes(p.id)).length;
+  const over = rosters?.some((r) => count(r) > limit);
+  const missing = rosters ? chosen.filter((id) => !rosters.some((r) => r.players.some((p) => p.id === id))) : [];
+  useEffect(() => {
+    const reload = () => state.reload();
+    window.addEventListener('focus', reload);
+    return () => window.removeEventListener('focus', reload);
+  }, [state.reload]);
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   async function save() {
@@ -27,7 +40,7 @@ export function Lineups({ match, dispatch }: { match: Match; dispatch: (d: Draft
       await dispatch({
         kind: 'set_lineup',
         payload: {
-          players: state.data!.flatMap((r, i) =>
+          players: rosters!.flatMap((r, i) =>
             r.players
               .filter((p) => chosen.includes(p.id))
               .map((p) => ({ entry_player_id: p.id, side: i ? ('away' as const) : ('home' as const) })),
@@ -45,20 +58,32 @@ export function Lineups({ match, dispatch }: { match: Match; dispatch: (d: Draft
       <div className="panel-head">
         <div>
           <h2>Составы на матч</h2>
-          <p className="muted">Имена и номера зафиксируются в протоколе.</p>
+          <p className="muted">
+            В протоколе можно выбрать только игроков из состава на матч. Отметьте участников из заявки команды и
+            сохраните составы.
+          </p>
         </div>
+        <button type="button" disabled={busy} onClick={state.reload}>
+          Обновить заявки
+        </button>
       </div>
-      {state.data ? (
+      {rosters ? (
         <div className="form-grid">
-          {state.data.map((r) => (
+          {rosters.map((r) => (
             <div key={r.id}>
               <h3>{r.team.name}</h3>
+              <p className={count(r) > limit ? 'warning' : 'muted'}>
+                В составе {count(r)} из {limit} · В заявке {r.players.length}
+              </p>
+              {count(r) > limit && <p role="alert">Уберите из состава лишних игроков ({count(r) - limit}).</p>}
               {r.players.map((p) => (
                 <Check
                   key={p.id}
                   label={`${p.shirt_number ?? '—'} · ${p.player.name}`}
                   checked={chosen.includes(p.id)}
-                  onChange={(v) => setChosen((old) => (v ? [...old, p.id] : old.filter((id) => id !== p.id)))}
+                  onChange={(v) =>
+                    setSelection({ version, ids: v ? [...chosen, p.id] : chosen.filter((id) => id !== p.id) })
+                  }
                 />
               ))}
               {!r.players.length && (
@@ -74,7 +99,27 @@ export function Lineups({ match, dispatch }: { match: Match; dispatch: (d: Draft
         <Loading error={state.error} />
       )}
       <ErrorBox error={error} />
-      <button className="primary" disabled={busy || !match.protocol.draft || !state.data} onClick={save}>
+      {rosters && <ErrorBox error={state.error} />}
+      {missing.map((id) => (
+        <div key={id} className="row">
+          <span className="warning">
+            {match.lineup.find((p) => p.entry_player_id === id)?.display_name ?? 'Выбранный игрок'} отсутствует в
+            действующей заявке.
+          </span>
+          <button
+            type="button"
+            disabled={busy || !match.protocol.draft}
+            onClick={() => setSelection({ version, ids: chosen.filter((i) => i !== id) })}
+          >
+            Убрать из состава
+          </button>
+        </div>
+      ))}
+      <button
+        className="primary"
+        disabled={busy || !match.protocol.draft || !rosters || over || missing.length > 0 || !!state.error}
+        onClick={save}
+      >
         Сохранить составы
       </button>
     </section>

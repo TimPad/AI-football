@@ -25,6 +25,7 @@ from sqlalchemy import func, select, update
 
 from aifootball.analytics.track_groups import MAX_GAP_S
 from aifootball.service.analysis.models import AnalysisAssignment
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.common import get_entity
 from aifootball.service.errors import DomainError
 from aifootball.service.matches.operations import get_match_view
@@ -204,7 +205,7 @@ def with_video_roles(db, run, document, lineup):
 
 def participation_document(run, job, lineup, protocol_id, assigned, players_on_pitch, periods_s=None):
     duration = round(run.manifest['source_video']['duration_s'] * 1000)
-    video = {p['player_id']: p['side'] for p in job.context['rosters']}
+    video = {p['player_id']: p['side'] for p in video_roster(run, job)}
     sides = {p['player_id']: p['side'] for p in lineup if video.get(p['player_id']) == p['side']}
     tracks = {t['track_id']: t for t in run.tracks['tracks']}
     people = presence(

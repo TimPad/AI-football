@@ -11,6 +11,7 @@ from aifootball.service.analysis.group_edits import apply_group_breaks
 from aifootball.service.analysis.part_teams import apply_kit_teams
 from aifootball.service.analysis.schemas import AssignmentInput
 from aifootball.service.analysis.splits import split_track_at
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.errors import DomainError
 
 TEAMS_KEY = 'manual_teams'
@@ -42,7 +43,7 @@ def paint_tracks(run, job, data, coordinates=None) -> list[AssignmentInput]:
     for track_id in painted:
         if by_id.get(track_id, {}).get('role') not in ROLES:
             raise DomainError('track_paint', 'Раскрашивать можно треки игроков и вратарей')
-    sides = {p['player_id']: p['side'] for p in job.context['rosters']}
+    sides = {p['player_id']: p['side'] for p in video_roster(run, job)}
     team_for_side = {side: team for team, side in data.side_map.items()}
     labelled: list[AssignmentInput] = []
     result_ids: set[int] = set()

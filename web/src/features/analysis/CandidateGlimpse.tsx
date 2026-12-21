@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api/client';
 import type { AnalysisRun } from '../../api/domain';
 import type { components } from '../../api/types';
@@ -10,38 +10,16 @@ type Glimpse = components['schemas']['TrackGlimpse'];
 type Track = AnalysisRun['tracks'][number];
 const PLACES = ['начало', 'середина', 'конец'];
 
-// Кадры трека не меняются, пока не меняются его отрезки: запрос по номеру и отрезкам кешируется, чтобы листание
-// плиток и заранее загруженная следующая плитка не ждали сервер повторно.
-const cache = new Map<string, Promise<Glimpse | null>>();
+// В кеш попадают только готовые кадры. Прерванный запрос нельзя переиспользовать при повторном открытии.
+const cache = new Map<string, Glimpse>();
 const CACHE_SIZE = 120;
-function glimpseOf(run: AnalysisRun, track: Track): Promise<Glimpse | null> {
-  const key = `${run.id}:${track.track_id}:${JSON.stringify(track.intervals)}`;
-  let found = cache.get(key);
-  if (!found) {
-    found = api<Glimpse | null>(`/matches/${run.match_id}/analysis/runs/${run.id}/track-glimpse/${track.track_id}`);
-    found.catch(() => cache.delete(key));
-    cache.set(key, found);
-    if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value as string);
-  }
-  return found;
-}
+const OPEN_DELAY_MS = 120;
+type Preview = Glimpse | null | 'failed';
 
 const seconds = (s: number) => `${s < 10 ? s.toFixed(1).replace('.', ',') : Math.round(s)} с`;
 const spanOf = (t: Track) => [t.intervals[0]?.[0] ?? 0, t.intervals[t.intervals.length - 1]?.[1] ?? 0] as const;
 
-function TrackGlimpseRow({ run, track }: { run: AnalysisRun; track: Track }) {
-  const [glimpse, setGlimpse] = useState<Glimpse | null | 'failed'>();
-  useEffect(() => {
-    let alive = true;
-    setGlimpse(undefined);
-    glimpseOf(run, track).then(
-      (value) => alive && setGlimpse(value),
-      () => alive && setGlimpse('failed'),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [run, track]);
+function TrackGlimpseRow({ track, glimpse }: { track: Track; glimpse?: Preview }) {
   const [from, to] = spanOf(track);
   const observed = track.intervals.reduce((s, [a, b]) => s + b - a, 0);
   const frames = glimpse && glimpse !== 'failed' ? glimpse.frames : [];
@@ -68,7 +46,7 @@ function TrackGlimpseRow({ run, track }: { run: AnalysisRun; track: Track }) {
         <ol className="glimpse-frames" aria-label={`Кадры фрагмента ${track.track_id}`}>
           {frames.map((frame, i) => (
             <li key={frame.at_s}>
-              <img src={frame.image} alt={`Фрагмент ${track.track_id}, ${cutTime(frame.at_s)}`} />
+              <img decoding="async" src={frame.image} alt={`Фрагмент ${track.track_id}, ${cutTime(frame.at_s)}`} />
               <span className="muted small num">
                 {frames.length === PLACES.length ? `${PLACES[i]} · ` : ''}
                 {cutTime(frame.at_s)}
@@ -92,6 +70,50 @@ function Seam({ before, after }: { before: Track; after: Track }) {
   );
 }
 
+type Row = { track: Track; url: string; key: string };
+
+function GlimpseTracks({ rows }: { rows: Row[] }) {
+  const [results, setResults] = useState(
+    () => new Map<string, Preview | undefined>(rows.map(({ key }) => [key, cache.get(key)])),
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Одна перемотка видео за раз. При смене плитки не начинаем чтение остальных фрагментов.
+    async function load() {
+      for (const { key, url } of rows) {
+        if (signal.aborted) return;
+        if (cache.has(key)) continue;
+        let value: Preview;
+        try {
+          value = await api<Glimpse | null>(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
+        } catch {
+          value = 'failed';
+        }
+        if (signal.aborted) return;
+        if (value && value !== 'failed') {
+          cache.set(key, value);
+          if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value as string);
+        }
+        setResults((previous) => new Map(previous).set(key, value));
+      }
+    }
+    const timer = window.setTimeout(load, OPEN_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [rows]);
+  return (
+    <ol className="glimpse-tracks">
+      {rows.flatMap(({ track, key }, i) => [
+        ...(i > 0 ? [<Seam key={`seam-${track.track_id}`} before={rows[i - 1].track} after={track} />] : []),
+        <TrackGlimpseRow key={key} track={track} glimpse={results.get(key)} />,
+      ])}
+    </ol>
+  );
+}
+
 // Быстрый просмотр: начало, середина и конец каждого фрагмента по времени — видно, один ли человек на всей
 // склейке (неверная склейка или подмена внутри трека). Листание и назначение — снаружи, через props.
 export function GlimpseDialog({
@@ -101,7 +123,6 @@ export function GlimpseDialog({
   status,
   actions,
   hint,
-  prefetch = [],
   onPrev,
   onNext,
   onClose,
@@ -112,27 +133,25 @@ export function GlimpseDialog({
   status?: ReactNode;
   actions?: ReactNode;
   hint?: string;
-  /** Треки следующей плитки: их кадры загружаются заранее. */
-  prefetch?: number[];
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
 }) {
-  const byId = new Map(run.tracks.map((t) => [t.track_id, t]));
-  const tracks = trackIds
-    .map((id) => byId.get(id))
-    .filter((t): t is Track => !!t)
-    .sort((a, b) => spanOf(a)[0] - spanOf(b)[0]);
-  const prefetchKey = prefetch.join(',');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: заранее грузим, только когда меняется следующая плитка
-  useEffect(() => {
-    for (const id of prefetch) {
-      const track = byId.get(id);
-      if (track) void glimpseOf(run, track).catch(() => undefined);
-    }
-  }, [run, prefetchKey]);
+  const byId = useMemo(() => new Map(run.tracks.map((t) => [t.track_id, t])), [run.tracks]);
+  const rows = useMemo(
+    () =>
+      trackIds
+        .map((id) => byId.get(id))
+        .filter((t): t is Track => !!t)
+        .sort((a, b) => spanOf(a)[0] - spanOf(b)[0])
+        .map((track) => {
+          const url = `/matches/${run.match_id}/analysis/runs/${run.id}/track-glimpse/${track.track_id}`;
+          return { track, url, key: `${url}:${JSON.stringify(track.intervals)}` };
+        }),
+    [byId, trackIds, run.match_id, run.id],
+  );
   return (
-    <Modal title={title} className="glimpse" onClose={onClose}>
+    <Modal title={title} className="glimpse" localScroll onClose={onClose}>
       {(status || onPrev || onNext) && (
         <div className="glimpse-head">
           <span className="muted small">{status}</span>
@@ -148,12 +167,7 @@ export function GlimpseDialog({
           )}
         </div>
       )}
-      <ol className="glimpse-tracks">
-        {tracks.flatMap((track, i) => [
-          ...(i > 0 ? [<Seam key={`seam-${track.track_id}`} before={tracks[i - 1]} after={track} />] : []),
-          <TrackGlimpseRow key={track.track_id} run={run} track={track} />,
-        ])}
-      </ol>
+      <GlimpseTracks key={rows.map((row) => row.key).join('|')} rows={rows} />
       {hint && <p className="muted small">{hint}</p>}
       {actions && (
         <div className="glimpse-actions" role="group" aria-label="Назначить плитку">

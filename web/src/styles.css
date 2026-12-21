@@ -2332,8 +2332,11 @@ tbody tr:last-child td {
     background-color: var(--surface-2);
   }
 }
-body:has(.overlay) {
+body:has(> .overlay:not(.local-scroll)) {
   overflow: hidden;
+}
+.overlay.local-scroll {
+  overscroll-behavior: contain;
 }
 .modal > .row:first-child > h2 {
   min-width: 0;

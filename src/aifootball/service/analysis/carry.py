@@ -12,6 +12,7 @@ from aifootball.service.analysis.group_edits import BREAKS_KEY, JOINS_KEY, apply
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisRun
 from aifootball.service.analysis.paint import TEAMS_KEY
 from aifootball.service.analysis.splits import split_track
+from aifootball.service.analysis.video_roster import carry_video_roster, video_roster
 from aifootball.service.errors import DomainError
 
 
@@ -96,7 +97,8 @@ def carry_labelling(db, run, previous, job):
             note = 'Фрагменты отличаются от прежней версии — разметка не перенесена'
             run.checks = {**run.checks, 'warnings': [*(run.checks.get('warnings') or []), note]}
         return
-    roster = {p['player_id'] for p in job.context['rosters']}
+    carry_video_roster(db, run, previous, job)
+    roster = {p['player_id'] for p in video_roster(run, job)}
     kept = [a for a in rows if a.player_id is None or str(a.player_id) in roster]
     for a in kept:
         db.add(

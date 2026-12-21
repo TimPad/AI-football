@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 from aifootball.analytics.track_groups import IDENTITY_HANDOFF_S
 from aifootball.service.analysis.aggregation import assigned_metrics, movement_inputs
 from aifootball.service.analysis.models import AnalysisAssignment, AnalysisRun, PlayerMatchMetric
+from aifootball.service.analysis.video_roster import video_roster
 from aifootball.service.errors import DomainError
 
 
@@ -29,7 +30,7 @@ def set_assignments(db, run, job, data):
     if set(data.side_map) != {'A', 'B'} or set(data.side_map.values()) != {'home', 'away'}:
         raise DomainError('sides', 'Стороны A и B должны соответствовать разным командам')
     tracks = {t['track_id']: t for t in run.tracks['tracks']}
-    roster = {p['player_id']: p for p in job.context['rosters']}
+    roster = {p['player_id']: p for p in video_roster(run, job)}
     absent = {str(p) for p in run.absent_players or []}
     if getattr(data, 'absent_players', None) is not None:
         absent = {str(p) for p in data.absent_players}
@@ -103,7 +104,7 @@ def create_metrics(db, run, job, attachment_root=None):
     if not assigned:
         raise DomainError('identity_required', 'Подтвердите хотя бы одного игрока состава')
     tracks = {t['track_id']: t for t in run.tracks['tracks']}
-    roster = {p['player_id']: p for p in job.context['rosters']}
+    roster = {p['player_id']: p for p in video_roster(run, job)}
     metrics, split_time, _ = movement_inputs(run, job, attachment_root, {a.track_id for a in assigned})
     by_player = defaultdict(list)
     for assignment in assigned:

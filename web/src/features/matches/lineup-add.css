@@ -1,0 +1,19 @@
+.lineup-add {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 18px;
+}
+.lineup-add-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lineup-add-options button {
+  text-align: left;
+  justify-content: flex-start;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

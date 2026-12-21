@@ -53,6 +53,42 @@ const ready = () => fireEvent.click(screen.getByRole('button', { name: 'Груп
 const decided = (next: AnalysisAssignment[], id: number) => next.filter((a) => a.track_id === id)[0];
 
 describe('groups of similar fragments', () => {
+  it('separates lookalikes before a bulk decision and retains the original grouping as a view', () => {
+    const example = {
+      ...run,
+      tracks: run.tracks.map((t) => ({
+        ...t,
+        embedding: btoa(String.fromCharCode(...(t.track_id === 2 ? [100, 0, 50] : [100, 50, 0]))),
+      })),
+    };
+    const onChange = vi.fn();
+    render(
+      <IdentityClusters
+        run={example}
+        assignments={[]}
+        sideMap={sideMap}
+        absent={[]}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    const mode = screen.getByRole('checkbox', { name: 'Строгая группировка' });
+    expect(mode).toBeChecked();
+    expect(rows()).toHaveLength(4);
+    fireEvent.click(mode);
+    expect(rows()).toHaveLength(3);
+    expect(row(1)).toHaveTextContent('3 фрагмента');
+    fireEvent.click(mode);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(rows().find((r) => r.textContent?.includes('1:20')) as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: /Север · игрок 1/ }));
+    ready();
+    expect(
+      last(onChange)
+        .map((a) => a.track_id)
+        .sort(),
+    ).toEqual([1, 8]);
+  });
   it('lists the groups of a team from 20 s with typical frames, time, size, status and progress', () => {
     show();
     expect(rows().map((r) => r.textContent)).toEqual([
@@ -158,7 +194,10 @@ describe('groups of similar fragments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Кадры фрагмента 0:50–1:30' }));
     const dialog = screen.getByRole('dialog', { name: 'Кадры 0:50–1:30' });
     expect(await within(dialog).findByText('середина · 1:10')).toBeInTheDocument();
-    expect(api).toHaveBeenCalledWith('/matches/match/analysis/runs/run/track-glimpse/2');
+    expect(api).toHaveBeenCalledWith(
+      '/matches/match/analysis/runs/run/track-glimpse/2',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
