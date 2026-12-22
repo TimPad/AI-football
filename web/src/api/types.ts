@@ -1911,6 +1911,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/contacts-v20": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Contacts */
+        get: operations["contacts_api_v1_matches__mid__analysis_runs__rid__contacts_v20_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/contacts-v20/{key}/clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Clip */
+        get: operations["clip_api_v1_matches__mid__analysis_runs__rid__contacts_v20__key__clip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/contacts-v20/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Vote */
+        put: operations["vote_api_v1_matches__mid__analysis_runs__rid__contacts_v20__key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/participation": {
         parameters: {
             query?: never;
@@ -4346,6 +4397,65 @@ export interface components {
              */
             kind: "confirm";
             payload: components["schemas"]["Confirm"];
+        };
+        /** ContactEpisode */
+        ContactEpisode: {
+            /** Key */
+            key: string;
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /** At */
+            at: number;
+            /** Source */
+            source: number;
+            /** Candidate */
+            candidate: number;
+            /** Source Review */
+            source_review: number;
+            /** Candidate Review */
+            candidate_review: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "previous" | "short" | "gap" | "temporary" | "delayed";
+            /** Support */
+            support: number[];
+            /** Focus */
+            focus: number;
+            /** Fps */
+            fps: number;
+        };
+        /** ContactResults */
+        ContactResults: {
+            /** Fingerprint */
+            fingerprint: string;
+            /** Windows */
+            windows: {
+                [key: string]: number;
+            };
+            /** Protected */
+            protected: number;
+            /** Episodes */
+            episodes: components["schemas"]["ContactEpisode"][];
+            /** Revision */
+            revision: number;
+            /** Decisions */
+            decisions: {
+                [key: string]: "correct" | "wrong" | "unsure";
+            };
+        };
+        /** ContactVote */
+        ContactVote: {
+            /** Revision */
+            revision: number;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Verdict */
+            verdict: ("correct" | "wrong" | "unsure") | null;
         };
         /** ControlPoint */
         ControlPoint: {
@@ -15024,6 +15134,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnderstandingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    contacts_api_v1_matches__mid__analysis_runs__rid__contacts_v20_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactResults"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clip_api_v1_matches__mid__analysis_runs__rid__contacts_v20__key__clip_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vote_api_v1_matches__mid__analysis_runs__rid__contacts_v20__key__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactVote"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactResults"];
                 };
             };
             /** @description Validation Error */

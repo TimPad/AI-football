@@ -1,0 +1,120 @@
+.contact-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 85px;
+}
+.contact-review .contact-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 13px 15px;
+  background: var(--surface-2);
+  color: inherit;
+  text-align: left;
+}
+.contact-heading > span:last-child {
+  font-weight: 600;
+}
+.contact-body,
+.contact-stage,
+.contact-controls,
+.contact-movie {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-content: start;
+}
+.contact-body {
+  padding: 14px 0;
+}
+.contact-stage {
+  grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr);
+  gap: 18px;
+}
+.contact-body .segmented,
+.contact-votes {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: start;
+  margin: 0;
+}
+.contact-body .segmented button {
+  white-space: normal;
+}
+.contact-movie video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: block;
+  background: #142721;
+  border-radius: 12px;
+}
+.contact-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  border-radius: 9px;
+  padding: 8px 12px;
+  color: white;
+  background: #152e27;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.contact-legend span:nth-child(1) {
+  color: #ffe136;
+}
+.contact-legend span:nth-child(2) {
+  color: #76e6ff;
+}
+.contact-legend span:nth-child(3) {
+  color: #81ff80;
+}
+.contact-body p {
+  margin: 0;
+}
+.contact-body small {
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.contact-controls select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.contact-votes button[aria-pressed="true"] {
+  background: var(--text, #17352e);
+  color: var(--surface, #fff);
+}
+@media (max-width: 930px) {
+  .contact-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-movie .row {
+    gap: 5px;
+  }
+  .contact-movie button {
+    padding: 7px 9px;
+  }
+}
+
+.contact-controls select {
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 6px 9px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.contact-movie .row {
+  order: 1;
+  gap: 6px;
+}
+.contact-movie button {
+  padding: 7px 10px;
+}

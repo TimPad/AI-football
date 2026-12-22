@@ -4,6 +4,7 @@ import type { AnalysisJob, AnalysisOverview, AnalysisRun, PublicAnalysis } from 
 import { plural } from '../../components/plural';
 import { downloadJson, ErrorBox, Loading, useLoad } from '../../components/ui';
 import { AnalysisReport, Heatmap, measure } from './AnalysisReport';
+import { ContactReview } from './ContactReview';
 import { type Pending, prepare, readPending, retryJson, sendJson } from './commands';
 import { IdentityReview } from './IdentityReview';
 import { JobStatus } from './JobStatus';
@@ -476,6 +477,9 @@ function RunContent({
         )}
         <AutoSources run={run} note={autoNote} />
       </section>
+      {canManage && run.identity_workflow !== 'team' && (
+        <ContactReview key={run.id} run={run} initialOpen={nav?.params.get('identity') === 'v20'} />
+      )}
       {run.status === 'confirmed' && renderReport ? (
         renderReport(run)
       ) : (
