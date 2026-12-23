@@ -65,6 +65,9 @@ def set_assignments(db, run, job, data):
                 )
             )
     db.execute(delete(AnalysisAssignment).where(AnalysisAssignment.run_id == run.id))
+    from aifootball.service.analysis.hybrid import reconcile_hybrid
+
+    reconcile_hybrid(run, rows)
     db.add_all(rows)
     run.side_map = data.side_map
     run.absent_players = sorted(absent)

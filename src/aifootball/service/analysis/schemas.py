@@ -40,6 +40,20 @@ class AssignmentInput(BaseModel):
         return value.strip() if value else value
 
 
+class HybridPreview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    team: Literal['A', 'B']
+    expected_revision: int = Field(ge=0)
+    examples: dict[UUID, list[Annotated[int, Field(ge=0, strict=True)]]] | None = Field(default=None, max_length=200)
+
+
+class HybridUpdate(HybridPreview):
+    request_id: UUID
+    token: str = Field(pattern='^[a-f0-9]{64}$')
+    undo: bool = False
+    defer: list[Annotated[int, Field(ge=0, strict=True)]] = Field(default_factory=list, max_length=50000)
+
+
 class AssignmentsUpdate(Mutation):
     side_map: dict[str, Literal['home', 'away']]
     assignments: list[AssignmentInput] = Field(max_length=50000)
@@ -192,6 +206,58 @@ class TrackView(BaseModel):
     cluster: int | None = None
     cluster_fit: float | None = None
     split_from: int | None = None
+
+
+class IdentityIssue(BaseModel):
+    kind: Literal['pair', 'mixed', 'profile']
+    team: Literal['A', 'B']
+    track_ids: list[int]
+    player_id: UUID
+    start: float
+    end: float
+    frames: int | None = None
+    candidate_id: UUID | None = None
+
+
+class IdentityCoverage(BaseModel):
+    assigned: int
+    comparable: int
+    references: dict[str, list[int]]
+
+
+class SimilarProfiles(BaseModel):
+    team: Literal['A', 'B']
+    player_id: UUID
+    candidate_id: UUID
+    similarity: float
+
+
+class OverlappingBoxes(BaseModel):
+    team: Literal['A', 'B']
+    track_ids: list[int]
+    start: float
+    end: float
+    frames: int
+    iou: float
+
+
+class GeometrySuggestion(BaseModel):
+    team: Literal['A', 'B']
+    player_id: UUID
+    track_id: int
+    evidence: list[int]
+
+
+class IdentityAuditView(BaseModel):
+    revision: int
+    coordinates: bool
+    similarity: bool
+    screening: bool
+    teams: dict[str, IdentityCoverage]
+    issues: list[IdentityIssue]
+    suggestions: list[GeometrySuggestion] = Field(default_factory=list)
+    profiles: list[SimilarProfiles] = Field(default_factory=list)
+    overlaps: list[OverlappingBoxes] = Field(default_factory=list)
 
 
 class ReviewFrame(BaseModel):

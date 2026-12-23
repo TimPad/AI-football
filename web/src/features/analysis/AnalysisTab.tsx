@@ -6,6 +6,7 @@ import { downloadJson, ErrorBox, Loading, useLoad } from '../../components/ui';
 import { AnalysisReport, Heatmap, measure } from './AnalysisReport';
 import { ContactReview } from './ContactReview';
 import { type Pending, prepare, readPending, retryJson, sendJson } from './commands';
+import { IdentityAudit } from './IdentityAudit';
 import { IdentityReview } from './IdentityReview';
 import { JobStatus } from './JobStatus';
 import { MatchUnderstanding } from './MatchUnderstanding';
@@ -398,7 +399,7 @@ function RunContent({
       `${base}/${kind}`,
       {
         expected_revision: run.revision,
-        ...(['assignments', 'track-split', 'track-group', 'track-join', 'track-paint'].includes(kind)
+        ...(['assignments', 'hybrid', 'track-split', 'track-group', 'track-join', 'track-paint'].includes(kind)
           ? {}
           : { expected_analysis_revision: overview.analysis_revision }),
         ...extra,
@@ -493,6 +494,14 @@ function RunContent({
           initialOpen={['v20', 'v21'].includes(nav?.params.get('identity') ?? '')}
         />
       )}
+      {canManage && run.identity_workflow !== 'team' && run.side_map_verified && (
+        <IdentityAudit
+          key={run.id}
+          run={run}
+          initialOpen={nav?.params.get('identity') === 'audit'}
+          dirty={dirty || inspecting}
+        />
+      )}
       {run.status === 'confirmed' && renderReport ? (
         renderReport(run)
       ) : (
@@ -535,6 +544,17 @@ function RunContent({
               editable={canManage && run.status === 'review' && run.id === newestId && !busy && !episodeDirty}
               onDirty={setDirty}
               onInspecting={setInspecting}
+              startHybrid={nav?.params.get('identity') === 'hybrid'}
+              onHybrid={
+                canManage && run.status === 'review' && run.id === newestId && run.identity_workflow !== 'team'
+                  ? async (values) => {
+                      const result = await change('hybrid', values);
+                      if (!('status' in result)) throw Error('Сервер не вернул разметку');
+                      understanding.reload();
+                      return result;
+                    }
+                  : undefined
+              }
               onSave={async (values) => {
                 try {
                   const result = await change('assignments', values, 'PUT');

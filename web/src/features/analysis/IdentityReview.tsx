@@ -7,6 +7,7 @@ import { ConflictsPanel } from './ConflictsPanel';
 import { clock, dropConflicts, identityConflicts, overlaps, rejectedAssignments } from './candidates';
 import { hasClusters } from './clusters';
 import { FocusedIdentityQueue } from './FocusedIdentityQueue';
+import { HybridIdentity } from './HybridIdentity';
 import { IdentityClusters } from './IdentityClusters';
 import { IdentityGrid } from './IdentityGrid';
 import { IdentityQueue } from './IdentityQueue';
@@ -51,7 +52,16 @@ function valid(v: unknown): v is Review {
   );
 }
 type View = { filter?: TrackFilter; page: number; item: number | null };
-type ReviewMode = 'clusters' | 'focused' | 'queue' | 'grid' | 'players' | 'tracks' | 'conflicts' | 'suspects';
+type ReviewMode =
+  | 'hybrid'
+  | 'clusters'
+  | 'focused'
+  | 'queue'
+  | 'grid'
+  | 'players'
+  | 'tracks'
+  | 'conflicts'
+  | 'suspects';
 /** Раскраска кадров, открытая из сетки или «По фрагментам»: треки (цепочка склейки) и их команда. */
 type Painting = { trackIds: number[]; team: 'A' | 'B' };
 const PAGE = 20;
@@ -71,6 +81,8 @@ export function IdentityReview({
   actorId,
   editable,
   onSave,
+  onHybrid,
+  startHybrid,
   onSplit,
   onPaint,
   onBreakGroup,
@@ -86,6 +98,8 @@ export function IdentityReview({
   run: AnalysisRun;
   actorId: string;
   editable: boolean;
+  startHybrid?: boolean;
+  onHybrid?: (values: Record<string, unknown>) => Promise<AnalysisRun>;
   onSave: (v: Review) => Promise<unknown>;
   onSplit?: (split: TrackSplit, v: Review) => Promise<AnalysisRun>;
   onPaint?: (tracks: PaintedTrack[], v: Review) => Promise<AnalysisRun>;
@@ -134,7 +148,9 @@ export function IdentityReview({
   // По умолчанию — «Группы», если обработчик их собрал, иначе сетка (правка пользователя 1.12: ею и размечают);
   // ссылка на трек открывает «По фрагментам».
   const clustered = hasClusters(run);
-  const [mode, setMode] = useState<ReviewMode>(() => (hasTrackLink ? 'tracks' : clustered ? 'clusters' : 'grid'));
+  const [mode, setMode] = useState<ReviewMode>(() =>
+    hasTrackLink ? 'tracks' : startHybrid && onHybrid ? 'hybrid' : clustered ? 'clusters' : 'grid',
+  );
   const [advanced, setAdvanced] = useState(!run.side_map_verified);
   const linkedItem = external?.item;
   useEffect(() => {
@@ -438,6 +454,11 @@ export function IdentityReview({
                 Группы
               </button>
             )}
+            {onHybrid && (
+              <button type="button" aria-pressed={mode === 'hybrid'} onClick={() => openMode('hybrid')}>
+                Автораспределение
+              </button>
+            )}
             <button type="button" aria-pressed={mode === 'focused'} onClick={() => openMode('focused')}>
               Выборочная проверка
             </button>
@@ -674,7 +695,16 @@ export function IdentityReview({
         </div>
       )}
       <div hidden={splitting || mode === 'focused' || !!painting}>
-        {mode === 'focused' ? null : mode === 'queue' ? (
+        {mode === 'hybrid' && onHybrid ? (
+          <HybridIdentity
+            run={run}
+            disabled={disabled || stale || blocked || splitting || draft.dirty}
+            onApply={onHybrid}
+            onManual={choosePlayer}
+            onView={viewTrack}
+            onFrames={(id) => inspect({ ids: [id] })}
+          />
+        ) : mode === 'focused' ? null : mode === 'queue' ? (
           <IdentityQueue
             run={run}
             assignments={assignments}

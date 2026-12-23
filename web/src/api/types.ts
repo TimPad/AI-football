@@ -1724,6 +1724,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/identity-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Identity Audit */
+        get: operations["identity_audit_api_v1_matches__mid__analysis_runs__rid__identity_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/hybrid-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hybrid Preview */
+        post: operations["hybrid_preview_api_v1_matches__mid__analysis_runs__rid__hybrid_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/hybrid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Hybrid */
+        post: operations["apply_hybrid_api_v1_matches__mid__analysis_runs__rid__hybrid_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/analysis/runs/{rid}/assignments": {
         parameters: {
             query?: never;
@@ -5194,6 +5245,23 @@ export interface components {
              */
             extra_carry: boolean;
         };
+        /** GeometrySuggestion */
+        GeometrySuggestion: {
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /**
+             * Player Id
+             * Format: uuid
+             */
+            player_id: string;
+            /** Track Id */
+            track_id: number;
+            /** Evidence */
+            evidence: number[];
+        };
         /** Goal */
         "Goal-Input": {
             /**
@@ -5514,6 +5582,110 @@ export interface components {
             };
             /** Partial */
             partial: boolean;
+        };
+        /** HybridPreview */
+        HybridPreview: {
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Examples */
+            examples?: {
+                [key: string]: number[];
+            } | null;
+        };
+        /** HybridUpdate */
+        HybridUpdate: {
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Examples */
+            examples?: {
+                [key: string]: number[];
+            } | null;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Token */
+            token: string;
+            /**
+             * Undo
+             * @default false
+             */
+            undo?: boolean;
+            /** Defer */
+            defer?: number[];
+        };
+        /** IdentityAuditView */
+        IdentityAuditView: {
+            /** Revision */
+            revision: number;
+            /** Coordinates */
+            coordinates: boolean;
+            /** Similarity */
+            similarity: boolean;
+            /** Screening */
+            screening: boolean;
+            /** Teams */
+            teams: {
+                [key: string]: components["schemas"]["IdentityCoverage"];
+            };
+            /** Issues */
+            issues: components["schemas"]["IdentityIssue"][];
+            /** Suggestions */
+            suggestions?: components["schemas"]["GeometrySuggestion"][];
+            /** Profiles */
+            profiles?: components["schemas"]["SimilarProfiles"][];
+            /** Overlaps */
+            overlaps?: components["schemas"]["OverlappingBoxes"][];
+        };
+        /** IdentityCoverage */
+        IdentityCoverage: {
+            /** Assigned */
+            assigned: number;
+            /** Comparable */
+            comparable: number;
+            /** References */
+            references: {
+                [key: string]: number[];
+            };
+        };
+        /** IdentityIssue */
+        IdentityIssue: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pair" | "mixed" | "profile";
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /** Track Ids */
+            track_ids: number[];
+            /**
+             * Player Id
+             * Format: uuid
+             */
+            player_id: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Frames */
+            frames?: number | null;
+            /** Candidate Id */
+            candidate_id?: string | null;
         };
         /** ImportCandidate */
         ImportCandidate: {
@@ -6381,6 +6553,24 @@ export interface components {
             notes?: string | null;
             /** Public Notes */
             public_notes?: string | null;
+        };
+        /** OverlappingBoxes */
+        OverlappingBoxes: {
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /** Track Ids */
+            track_ids: number[];
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Frames */
+            frames: number;
+            /** Iou */
+            iou: number;
         };
         /** Overview */
         Overview: {
@@ -9587,6 +9777,26 @@ export interface components {
             team: components["schemas"]["TeamRef"] | null;
             /** Label */
             label: string;
+        };
+        /** SimilarProfiles */
+        SimilarProfiles: {
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /**
+             * Player Id
+             * Format: uuid
+             */
+            player_id: string;
+            /**
+             * Candidate Id
+             * Format: uuid
+             */
+            candidate_id: string;
+            /** Similarity */
+            similarity: number;
         };
         /** StageConfig */
         StageConfig: {
@@ -14859,6 +15069,112 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    identity_audit_api_v1_matches__mid__analysis_runs__rid__identity_audit_get: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityAuditView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hybrid_preview_api_v1_matches__mid__analysis_runs__rid__hybrid_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HybridPreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_hybrid_api_v1_matches__mid__analysis_runs__rid__hybrid_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HybridUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -58,7 +58,11 @@ def mutate(db, match_id, run_id, actor_id, data, kind, *, attachment_root=None):
         )
     job = get_entity(db, AnalysisJob, run.job_id)
     note = None
-    if kind == 'assignments':
+    if kind == 'hybrid':
+        from aifootball.service.analysis.hybrid import apply
+
+        apply(db, run, job, data, attachment_root)
+    elif kind == 'assignments':
         set_assignments(db, run, job, data)
         run.side_map_verified = True
         run.revision += 1

@@ -32,6 +32,9 @@ from aifootball.service.analysis.review_frames import (
 )
 from aifootball.service.analysis.schemas import (
     AssignmentsUpdate,
+    HybridPreview,
+    HybridUpdate,
+    IdentityAuditView,
     JobCreate,
     JobView,
     MomentFrames,
@@ -354,6 +357,52 @@ def source_video(mid: UUID, rid: UUID, request: Request, db: Session = Depends(g
         media_type='video/mp4',
         headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'},
     )
+
+
+@router.get(
+    '/matches/{mid}/analysis/runs/{rid}/identity-audit',
+    response_model=IdentityAuditView,
+    dependencies=[Depends(require_analytics_reader)],
+)
+def identity_audit(
+    mid: UUID,
+    rid: UUID,
+    request: Request,
+    response: Response,
+    revision: int = Query(ge=0),
+    db: Session = Depends(get_session),
+):
+    from aifootball.service.analysis.identity_audit import audit
+
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return audit(db, run, get_entity(db, AnalysisJob, run.job_id), revision, request.app.state.settings.attachment_root)
+
+
+@router.post('/matches/{mid}/analysis/runs/{rid}/hybrid-preview', dependencies=[Depends(require_analytics_admin)])
+def hybrid_preview(
+    mid: UUID, rid: UUID, data: HybridPreview, request: Request, response: Response, db: Session = Depends(get_session)
+):
+    from aifootball.service.analysis.hybrid import preview
+
+    run = scoped_run(db, mid, rid)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return preview(db, run, get_entity(db, AnalysisJob, run.job_id), data, request.app.state.settings.attachment_root)
+
+
+@router.post('/matches/{mid}/analysis/runs/{rid}/hybrid', response_model=RunView)
+def apply_hybrid(
+    mid: UUID,
+    rid: UUID,
+    data: HybridUpdate,
+    request: Request,
+    admin=Depends(require_analytics_admin),
+    db: Session = Depends(get_session),
+):
+    with db.begin():
+        return mutate(
+            db, mid, rid, admin.id, data, 'hybrid', attachment_root=request.app.state.settings.attachment_root
+        )
 
 
 @router.put('/matches/{mid}/analysis/runs/{rid}/assignments', response_model=RunView)

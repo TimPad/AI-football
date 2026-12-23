@@ -1,0 +1,87 @@
+.identity-audit {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.identity-audit .audit-heading {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--surface-2);
+  color: inherit;
+  text-align: left;
+  padding: 12px 14px;
+}
+.audit-body,
+.audit-item,
+.audit-frames {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.audit-body p,
+.audit-body figure {
+  margin: 0;
+}
+.audit-body .segmented {
+  min-width: 0;
+  margin: 0;
+  flex-wrap: wrap;
+  justify-self: start;
+  max-width: 100%;
+}
+.audit-body .segmented button {
+  white-space: normal;
+}
+.audit-body select {
+  max-width: 100%;
+  min-width: 0;
+}
+.audit-body small {
+  color: var(--text-muted);
+}
+.audit-item {
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.audit-body .audit-item > button {
+  justify-self: start;
+}
+.audit-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 0;
+}
+.audit-strip figure {
+  flex: 0 0 min(31%, 145px);
+  min-width: 80px;
+  text-align: center;
+}
+.audit-strip img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: contain;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+.audit-strip figcaption {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.identity-audit .audit-comparison {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border, #dce1ea);
+  overflow-wrap: anywhere;
+}
+.identity-audit details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
