@@ -17,7 +17,7 @@ from aifootball.service.auth.security import require_analytics_admin, require_an
 from aifootball.service.db import get_session, utcnow
 from aifootball.service.errors import DomainError
 
-Version = Literal['v20', 'v21']
+Version = Literal['v20', 'v21', 'v26']
 Verdict = Literal['correct', 'wrong', 'unsure']
 PRIVATE = {'Cache-Control': 'private, no-store'}
 
@@ -31,10 +31,26 @@ class ContactEpisode(BaseModel):
     candidate: int
     source_review: int
     candidate_review: int
-    kind: Literal['previous', 'short', 'gap', 'temporary', 'delayed', 'before_return', 'late', 'outage']
+    kind: Literal[
+        'previous',
+        'short',
+        'gap',
+        'temporary',
+        'delayed',
+        'before_return',
+        'late',
+        'outage',
+        'motion',
+        'edge',
+        'pan',
+        'bridge',
+        'occlusion',
+    ]
     support: list[int]
     focus: float
     fps: float
+    # First observation after the gap, in clip seconds. Older contact reviews have one focus.
+    resume: float | None = None
 
 
 class ContactReport(BaseModel):
@@ -99,7 +115,12 @@ def results(report, state):
 def _version_router(version: Version):
     router = APIRouter(prefix='/matches/{mid}/analysis/runs/{rid}/contacts-' + version)
 
-    @router.get('', response_model=ContactResults | None, dependencies=[Depends(require_analytics_reader)])
+    @router.get(
+        '',
+        response_model=ContactResults | None,
+        response_model_exclude_none=True,
+        dependencies=[Depends(require_analytics_reader)],
+    )
     def contacts(mid: UUID, rid: UUID, request: Request, response: Response, db: Session = Depends(get_session)):
         response.headers.update(PRIVATE)
         path = folder(request.app.state.settings.attachment_root, mid, rid, version)
@@ -118,7 +139,7 @@ def _version_router(version: Version):
             raise missing()
         return FileResponse(video, media_type='video/mp4', headers=PRIVATE)
 
-    @router.put('/{key}', response_model=ContactResults)
+    @router.put('/{key}', response_model=ContactResults, response_model_exclude_none=True)
     def vote(
         mid: UUID,
         rid: UUID,
@@ -154,3 +175,4 @@ def _version_router(version: Version):
 router = APIRouter()
 router.include_router(_version_router('v20'))
 router.include_router(_version_router('v21'))
+router.include_router(_version_router('v26'))

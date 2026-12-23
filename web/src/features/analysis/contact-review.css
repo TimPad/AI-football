@@ -133,3 +133,21 @@
   height: 16px;
   margin: 0;
 }
+
+.link-scrub {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.link-scrub input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--text, #17352e);
+  cursor: pointer;
+}
+.link-scrub span {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}

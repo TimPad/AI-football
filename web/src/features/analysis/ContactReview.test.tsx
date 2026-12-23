@@ -90,3 +90,50 @@ it('falls back to the installed V20 report when V21 has not been installed', asy
   expect(screen.getByLabelText('Пересечение игроков').getAttribute('src')).toContain('contacts-v20/100-1/clip');
   expect(screen.queryByRole('button', { name: 'V21' })).toBeNull();
 });
+
+it('separates V26, resumes ungraded recoveries and advances across both sides', async () => {
+  const match = { ...episode, kind: 'motion', resume: 4, support: [] };
+  const link = { ...match, team: 'B', kind: 'edge', key: '2-9', source_review: 2, candidate_review: 9 };
+  const r = {
+    ...report,
+    fingerprint: 'v26',
+    episodes: [match, link, { ...link, key: '1-8', kind: 'pan' }],
+    decisions: { '1-8': 'correct' },
+    revision: 1,
+  };
+  const api = vi
+    .spyOn(client, 'api')
+    .mockResolvedValueOnce(r)
+    .mockResolvedValueOnce({ ...r, decisions: { ...r.decisions, '2-9': 'unsure' }, revision: 2 });
+  render(<ContactReview run={run} initialVersion="v26" initialOpen />);
+  const clip = await screen.findByLabelText('Склейка фрагментов');
+  expect(clip.getAttribute('src')).toContain('contacts-v26/2-9/clip');
+  expect(screen.getByText('Игрок у края кадра')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'V20' })).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  fireEvent.click(screen.getByText('Неясно'));
+  await screen.findByText('Сохранено · Неясно');
+  expect(api.mock.calls[1][0]).toMatch(/contacts-v26\/2-9$/);
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({
+    revision: 1,
+    fingerprint: 'v26',
+    verdict: 'unsure',
+  });
+  expect(screen.getByLabelText('Склейка фрагментов').getAttribute('src')).toContain('2-9/clip');
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByText(/К следующей без оценки/));
+  expect(screen.getByLabelText('Склейка фрагментов').getAttribute('src')).toContain('100-1/clip');
+  expect(screen.getByText('Без оценки')).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it('shows zero proposals on a measured V26 side without borrowing the other team’s links', async () => {
+  vi.spyOn(client, 'api').mockResolvedValueOnce({ ...report, episodes: [{ ...episode, kind: 'bridge', resume: 3.9 }] });
+  render(<ContactReview run={run} initialVersion="v26" initialOpen />);
+  await screen.findByText('Вторая связь с тем же игроком');
+  fireEvent.click(screen.getByText(`${run.context.teams.away.name} · 0/0`));
+  expect(screen.getByText(/нет склеек на проверку/)).toBeTruthy();
+  expect(screen.queryByLabelText('Склейка фрагментов')).toBeNull();
+  expect(screen.queryByText('Верно')).toBeNull();
+});

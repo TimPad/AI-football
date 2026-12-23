@@ -479,6 +479,14 @@ function RunContent({
       </section>
       {canManage && run.identity_workflow !== 'team' && (
         <ContactReview
+          key={`links-${run.id}-${nav?.params.get('identity')}`}
+          run={run}
+          initialVersion="v26"
+          initialOpen={nav?.params.get('identity') === 'v26'}
+        />
+      )}
+      {canManage && run.identity_workflow !== 'team' && (
+        <ContactReview
           key={`${run.id}-${nav?.params.get('identity')}`}
           run={run}
           initialVersion={nav?.params.get('identity') === 'v20' ? 'v20' : 'v21'}
