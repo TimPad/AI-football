@@ -118,3 +118,18 @@
 .contact-movie button {
   padding: 7px 10px;
 }
+
+.contact-versions {
+  gap: 10px 16px;
+}
+.contact-versions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.contact-versions input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}

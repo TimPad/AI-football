@@ -37,7 +37,7 @@ it('opens the new bounded exchange first and records only independent verdicts',
     .mockResolvedValueOnce(report)
     .mockResolvedValueOnce({ ...report, revision: 1, decisions: { '100-1': 'wrong' } })
     .mockResolvedValueOnce({ ...report, revision: 2 });
-  render(<ContactReview run={run} initialOpen />);
+  render(<ContactReview run={run} initialVersion="v20" initialOpen />);
   await screen.findByText(/1 → 7\. Оценивайте только/);
   expect(screen.getByLabelText('Пересечение игроков').getAttribute('src')).toContain('contacts-v20/100-1/clip');
   fireEvent.click(screen.getByText('Ошибка'));
@@ -53,4 +53,40 @@ it('opens the new bounded exchange first and records only independent verdicts',
   fireEvent.click(screen.getByText('Свернуть'));
   expect(screen.queryByLabelText('Пересечение игроков')).toBeNull();
   expect(api).toHaveBeenCalledTimes(3);
+});
+
+it('prioritizes the V21 side, filters additions and keeps the original V20 votes', async () => {
+  const fresh = { ...episode, kind: 'before_return', team: 'B', key: '300-5', source: 5, at: 80 };
+  const votes = { '100-1': 'correct' };
+  const v21 = { ...report, fingerprint: 'new', revision: 1, decisions: votes, episodes: [...report.episodes, fresh] };
+  const api = vi
+    .spyOn(client, 'api')
+    .mockResolvedValueOnce(v21)
+    .mockResolvedValueOnce({ ...v21, revision: 2, decisions: { ...votes, '300-5': 'unsure' } })
+    .mockResolvedValueOnce({ ...report, decisions: votes, revision: 1 });
+  render(<ContactReview run={run} initialOpen />);
+  await screen.findByText(/Временная потеря/);
+  expect(screen.getByLabelText('Пересечение игроков').getAttribute('src')).toContain('contacts-v21/300-5/clip');
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  fireEvent.click(screen.getByText('Неясно'));
+  await screen.findByText('Сохранено · Неясно');
+  expect(api.mock.calls[1][0]).toMatch(/contacts-v21\/300-5$/);
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({
+    revision: 1,
+    fingerprint: 'new',
+    verdict: 'unsure',
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'V20' }));
+  await screen.findByText('Сохранено · Верно');
+  expect(api.mock.calls[2][0]).toMatch(/contacts-v20$/);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('falls back to the installed V20 report when V21 has not been installed', async () => {
+  vi.spyOn(client, 'api').mockResolvedValueOnce(null).mockResolvedValueOnce(report);
+  render(<ContactReview run={run} initialOpen />);
+  await screen.findByText('Короткий обмен перед обрывом');
+  expect(screen.getByLabelText('Пересечение игроков').getAttribute('src')).toContain('contacts-v20/100-1/clip');
+  expect(screen.queryByRole('button', { name: 'V21' })).toBeNull();
 });

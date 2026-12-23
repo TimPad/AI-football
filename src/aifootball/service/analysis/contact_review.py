@@ -1,4 +1,4 @@
-"""Private V20 review. Verdicts are separate from assignments and publication."""
+"""Versioned, private contact reviews. Verdicts are separate from assignments and publication."""
 
 import json
 from hashlib import sha256
@@ -17,7 +17,7 @@ from aifootball.service.auth.security import require_analytics_admin, require_an
 from aifootball.service.db import get_session, utcnow
 from aifootball.service.errors import DomainError
 
-router = APIRouter(prefix='/matches/{mid}/analysis/runs/{rid}/contacts-v20')
+Version = Literal['v20', 'v21']
 Verdict = Literal['correct', 'wrong', 'unsure']
 PRIVATE = {'Cache-Control': 'private, no-store'}
 
@@ -31,7 +31,7 @@ class ContactEpisode(BaseModel):
     candidate: int
     source_review: int
     candidate_review: int
-    kind: Literal['previous', 'short', 'gap', 'temporary', 'delayed']
+    kind: Literal['previous', 'short', 'gap', 'temporary', 'delayed', 'before_return', 'late', 'outage']
     support: list[int]
     focus: float
     fps: float
@@ -56,14 +56,16 @@ class ContactVote(BaseModel):
     verdict: Verdict | None
 
 
-def folder(root: Path, mid: UUID, rid: UUID) -> Path:
-    return root / 'contacts-v20' / str(mid) / str(rid)
+def folder(root: Path, mid: UUID, rid: UUID, version: Version = 'v20') -> Path:
+    return root / f'contacts-{version}' / str(mid) / str(rid)
 
 
-def fingerprint(run) -> str:
+def fingerprint(run, version: Version = 'v20') -> str:
     """Changing assignments alone does not affect the evidence. Re-cutting tracks does."""
     tracks = [(x['track_id'], x.get('split_from'), x['team'], x['intervals']) for x in run.tracks['tracks']]
     data = [str(run.id), run.content_hash, run.side_map, run.tracks.get('manual_splits', []), tracks]
+    if version != 'v20':
+        data.insert(0, version)
     return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -71,11 +73,13 @@ def missing():
     return DomainError('contact_not_found', 'Эпизод проверки не найден', status=404)
 
 
-def load(path: Path, run, key: str | None = None):
+def load(path: Path, run, key: str | None = None, *, version: Version = 'v20'):
     report = ContactReport.model_validate_json((path / 'report.json').read_bytes())
-    if report.fingerprint != fingerprint(run):
+    if report.fingerprint != fingerprint(run, version):
         raise DomainError(
-            'contact_outdated', 'Фрагменты изменились. Нужно повторно подготовить проверку V20.', status=409
+            'contact_outdated',
+            f'Фрагменты изменились. Нужно повторно подготовить проверку {version.upper()}.',
+            status=409,
         )
     if key is not None and not any(e.key == key for e in report.episodes):
         raise missing()
@@ -92,53 +96,61 @@ def results(report, state):
     )
 
 
-@router.get('', response_model=ContactResults | None, dependencies=[Depends(require_analytics_reader)])
-def contacts(mid: UUID, rid: UUID, request: Request, response: Response, db: Session = Depends(get_session)):
-    response.headers.update(PRIVATE)
-    path = folder(request.app.state.settings.attachment_root, mid, rid)
-    if not (path / 'report.json').is_file():
-        return None
-    return results(*load(path, scoped_run(db, mid, rid)))
+def _version_router(version: Version):
+    router = APIRouter(prefix='/matches/{mid}/analysis/runs/{rid}/contacts-' + version)
 
+    @router.get('', response_model=ContactResults | None, dependencies=[Depends(require_analytics_reader)])
+    def contacts(mid: UUID, rid: UUID, request: Request, response: Response, db: Session = Depends(get_session)):
+        response.headers.update(PRIVATE)
+        path = folder(request.app.state.settings.attachment_root, mid, rid, version)
+        if not (path / 'report.json').is_file():
+            return None
+        return results(*load(path, scoped_run(db, mid, rid), version=version))
 
-@router.get('/{key}/clip', response_class=FileResponse, dependencies=[Depends(require_analytics_reader)])
-def clip(mid: UUID, rid: UUID, key: str, request: Request, db: Session = Depends(get_session)):
-    path = folder(request.app.state.settings.attachment_root, mid, rid)
-    if not (path / 'report.json').is_file():
-        raise missing()
-    load(path, scoped_run(db, mid, rid), key)
-    video = path / f'{key}.mp4'
-    if not video.is_file():
-        raise missing()
-    return FileResponse(video, media_type='video/mp4', headers=PRIVATE)
+    @router.get('/{key}/clip', response_class=FileResponse, dependencies=[Depends(require_analytics_reader)])
+    def clip(mid: UUID, rid: UUID, key: str, request: Request, db: Session = Depends(get_session)):
+        path = folder(request.app.state.settings.attachment_root, mid, rid, version)
+        if not (path / 'report.json').is_file():
+            raise missing()
+        load(path, scoped_run(db, mid, rid), key, version=version)
+        video = path / f'{key}.mp4'
+        if not video.is_file():
+            raise missing()
+        return FileResponse(video, media_type='video/mp4', headers=PRIVATE)
 
-
-@router.put('/{key}', response_model=ContactResults)
-def vote(
-    mid: UUID,
-    rid: UUID,
-    key: str,
-    data: ContactVote,
-    request: Request,
-    response: Response,
-    admin=Depends(require_analytics_admin),
-    db: Session = Depends(get_session),
-):
-    response.headers.update(PRIVATE)
-    path = folder(request.app.state.settings.attachment_root, mid, rid)
-    if not (path / 'report.json').is_file():
-        raise missing()
-    # Serialize writers across workers with the existing run lock. No run fields are changed.
-    report, state = load(path, scoped_run(db, mid, rid, lock=True), key)
-    if data.fingerprint != report.fingerprint:
-        raise DomainError('contact_outdated', 'Проверка обновилась. Загрузите её заново.', status=409)
-    if state['items'].get(key, {}).get('verdict') == data.verdict:
+    @router.put('/{key}', response_model=ContactResults)
+    def vote(
+        mid: UUID,
+        rid: UUID,
+        key: str,
+        data: ContactVote,
+        request: Request,
+        response: Response,
+        admin=Depends(require_analytics_admin),
+        db: Session = Depends(get_session),
+    ):
+        response.headers.update(PRIVATE)
+        path = folder(request.app.state.settings.attachment_root, mid, rid, version)
+        if not (path / 'report.json').is_file():
+            raise missing()
+        # Serialize writers across workers with the existing run lock. No run fields are changed.
+        report, state = load(path, scoped_run(db, mid, rid, lock=True), key, version=version)
+        if data.fingerprint != report.fingerprint:
+            raise DomainError('contact_outdated', 'Проверка обновилась. Загрузите её заново.', status=409)
+        if state['items'].get(key, {}).get('verdict') == data.verdict:
+            return results(report, state)
+        if state['revision'] != data.revision:
+            raise DomainError('contact_changed', 'Оценки изменились в другом окне. Обновите список.', status=409)
+        state['items'][key] = dict(verdict=data.verdict, actor=str(admin.id), at=utcnow().isoformat())
+        state['revision'] += 1
+        with NamedTemporaryFile(dir=path, delete=False) as f:
+            f.write(json.dumps(state).encode())
+        Path(f.name).replace(path / 'verdicts.json')
         return results(report, state)
-    if state['revision'] != data.revision:
-        raise DomainError('contact_changed', 'Оценки изменились в другом окне. Обновите список.', status=409)
-    state['items'][key] = dict(verdict=data.verdict, actor=str(admin.id), at=utcnow().isoformat())
-    state['revision'] += 1
-    with NamedTemporaryFile(dir=path, delete=False) as f:
-        f.write(json.dumps(state).encode())
-    Path(f.name).replace(path / 'verdicts.json')
-    return results(report, state)
+
+    return router
+
+
+router = APIRouter()
+router.include_router(_version_router('v20'))
+router.include_router(_version_router('v21'))

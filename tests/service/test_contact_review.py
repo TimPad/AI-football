@@ -64,3 +64,73 @@ def test_v20_review_is_scoped_private_and_independent(admin_client, analytics_ma
         item.tracks = {**item.tracks, 'manual_splits': [{'track_id': 1, 'at_s': 1}]}
         db.commit()
     assert c.get(url).status_code == c.get(key + '/clip').status_code == c.put(key, json=body).status_code == 409
+
+
+def test_v21_inherits_votes_once_and_writes_only_its_own_review(admin_client, analytics_match, service_settings):
+    import pytest
+    from scripts.prepare_contact_review_v21 import install
+
+    c = admin_client
+    run = import_run(c, analytics_match)
+    base = f'/api/v1/matches/{analytics_match["id"]}/analysis/runs/{run["id"]}'
+    original = c.get(base).json()
+    a, b = base + '/contacts-v20', base + '/contacts-v21'
+    key = '200-1'
+    with Session(c.app.state.engine) as db:
+        item = db.get(AnalysisRun, UUID(run['id']))
+        old = folder(service_settings.attachment_root, item.match_id, item.id)
+        dest = folder(service_settings.attachment_root, item.match_id, item.id, 'v21')
+        stage = dest.parent / 'staging'
+        one = ContactEpisode(
+            key=key,
+            team='A',
+            at=8,
+            source=1,
+            candidate=2,
+            source_review=1,
+            candidate_review=3,
+            kind='short',
+            support=[203, 204],
+            focus=3.1,
+            fps=25,
+        )
+        two = one.model_copy(update={'team': 'B', 'key': '300-1', 'kind': 'outage', 'support': [325, 326]})
+        for path, version, episodes in [(old, 'v20', [one]), (stage, 'v21', [one, two])]:
+            path.mkdir(parents=True)
+            data = ContactReport(
+                fingerprint=fingerprint(item, version), windows={'A': 2, 'B': 0}, protected=1, episodes=episodes
+            )
+            (path / 'report.json').write_text(data.model_dump_json())
+            for episode in episodes:
+                (path / f'{episode.key}.mp4').write_bytes(b'synthetic')
+        assert c.get(b).json() is None
+        vote = dict(revision=0, verdict='unsure', fingerprint=fingerprint(item))
+        assert c.put(f'{a}/{key}', json=vote).status_code == 200
+        saved = (old / 'verdicts.json').read_bytes()
+        install(item, old, stage, dest)
+        assert (dest / 'verdicts.json').read_bytes() == saved
+        with pytest.raises(FileExistsError):
+            install(item, old, stage, dest)
+    report = c.get(b).json()
+    assert report['decisions'] == {key: 'unsure'} and report['revision'] == 1
+    assert len(report['episodes']) == 2 and report['fingerprint'] != vote['fingerprint']
+    assert c.get(b + '/300-1/clip', headers={'Range': 'bytes=1-3'}).content == b'ynt'
+    assert c.get(a + '/300-1/clip').status_code == 404
+    assert c.put(f'{b}/{key}', json=vote | dict(revision=1)).status_code == 409
+    updated = dict(revision=1, verdict='correct', fingerprint=report['fingerprint'])
+    assert c.put(b + '/300-1', json=updated).json()['decisions'] == {key: 'unsure', '300-1': 'correct'}
+    assert c.put(b + '/300-1', json=updated).json()['revision'] == 2
+    assert c.put(f'{b}/{key}', json=updated).status_code == 409
+    assert c.put(f'{b}/{key}', json=updated | dict(revision=2, verdict=None)).json()['decisions'] == {
+        '300-1': 'correct'
+    }
+    assert c.get(a).json()['decisions'] == {key: 'unsure'}
+    assert (old / 'verdicts.json').read_bytes() == saved
+    assert c.get(base).json() == original
+    grant(c, False)
+    assert (
+        c.get(b).status_code
+        == c.get(b + '/300-1/clip').status_code
+        == c.put(b + '/300-1', json=updated).status_code
+        == 403
+    )

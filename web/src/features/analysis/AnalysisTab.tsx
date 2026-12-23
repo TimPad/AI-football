@@ -478,7 +478,12 @@ function RunContent({
         <AutoSources run={run} note={autoNote} />
       </section>
       {canManage && run.identity_workflow !== 'team' && (
-        <ContactReview key={run.id} run={run} initialOpen={nav?.params.get('identity') === 'v20'} />
+        <ContactReview
+          key={`${run.id}-${nav?.params.get('identity')}`}
+          run={run}
+          initialVersion={nav?.params.get('identity') === 'v20' ? 'v20' : 'v21'}
+          initialOpen={['v20', 'v21'].includes(nav?.params.get('identity') ?? '')}
+        />
       )}
       {run.status === 'confirmed' && renderReport ? (
         renderReport(run)
