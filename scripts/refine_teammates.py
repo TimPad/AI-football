@@ -3,16 +3,20 @@
 import argparse
 import hashlib
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 import polars as pl
 
+from aifootball.perception.contact_context import review_context
+from aifootball.perception.deferred_switches import decide_contacts
 from aifootball.perception.frames import FrameReader
-from aifootball.perception.occlusion_switches import review_occlusions
+from aifootball.perception.occlusion_switches import ranked_occlusions, review_occlusions
 from aifootball.perception.sports_appearance import MODEL_SHA256, appearance_features
+from aifootball.perception.switch_continuity import refine_continuity
+from aifootball.perception.switch_discovery import discover_switches
 from aifootball.perception.teammate_switches import appearance, apply_splits, find_switches, sample_indices
 
 
@@ -81,7 +85,19 @@ def run(
     output: Path,
     *,
     occlusions_only=False,
+    deferred=False,
+    discover=False,
+    continuity=False,
+    context=False,
 ):
+    if context and not continuity:
+        raise ValueError('Contact context requires --continuity')
+    if continuity and not discover:
+        raise ValueError('Continuity requires --discover')
+    if discover and not deferred:
+        raise ValueError('Discovery requires --deferred')
+    if deferred and not occlusions_only:
+        raise ValueError('Deferred review requires --occlusions-only')
     metadata = json.loads(meta.read_text())
     if not 24.9 <= metadata['target_fps'] <= 30.1:
         raise ValueError('Expected tracking at 25–30 Hz')
@@ -96,9 +112,29 @@ def run(
             raise ValueError('No observations')
         output.mkdir(mode=0o700, parents=True, exist_ok=False)
         patches = read_patches(video, rows.with_row_index('row').sort('ts', 'track_id'))
-        changes, withheld = review_occlusions(
-            rows, patches, frame_size=(metadata['frame_width'], metadata['frame_height'])
-        )
+        size = (metadata['frame_width'], metadata['frame_height'])
+        if deferred:
+            ranked, rejected = ranked_occlusions(rows, patches, frame_size=size)
+            changes, decisions = decide_contacts(rows, patches, ranked, rejected, frame_size=size)
+            if discover:
+                extra = discover_switches(rows, patches, ranked, frame_size=size)
+                (output / 'discovered.json').write_text(json.dumps([asdict(c) for c in extra], indent=2))
+                changes.extend(extra)
+            (output / 'decisions.json').write_text(json.dumps([asdict(d) for d in decisions], indent=2))
+            withheld = [replace(c, reason=d.evidence) for c, d in zip(ranked, decisions, strict=True) if not d.accepted]
+        else:
+            changes, withheld = review_occlusions(rows, patches, frame_size=size)
+        if continuity:
+            changes, transfers, withdrawn = refine_continuity(rows, changes, ranked, frame_size=size)
+            audit = {'added': [asdict(c) for c in transfers], 'withdrawn': [asdict(c) for c in withdrawn]}
+            (output / 'continuity.json').write_text(json.dumps(audit, indent=2))
+            withheld.extend(withdrawn)
+            if context:
+                review = review_context(rows, patches, changes, ranked, frame_size=size)
+                changes = review.accepted
+                withheld.extend(review.withdrawn)
+                withheld.extend(review.uncertain)
+                (output / 'context.json').write_text(json.dumps(asdict(review), indent=2))
         (output / 'withheld.json').write_text(json.dumps([asdict(c) for c in withheld], indent=2))
         return write_proposals(rows, changes, len(rows), output) | {'withheld': len(withheld)}
     if checkpoint is None or assignments is None:
@@ -121,6 +157,18 @@ if __name__ == '__main__':
         '--occlusions-only',
         action='store_true',
         help='Check a prior segmentation at detector rate, without assignments',
+    )
+    parser.add_argument(
+        '--deferred', action='store_true', help='Reconsider contacts after separation, including asynchronous exchanges'
+    )
+    parser.add_argument(
+        '--discover', action='store_true', help='Look for additional switches outside ranked occlusions'
+    )
+    parser.add_argument(
+        '--continuity', action='store_true', help='Check gap continuity, copied tails and separation after a merged box'
+    )
+    parser.add_argument(
+        '--context', action='store_true', help='Resolve merged detections and flag mixed tails for review'
     )
     for name in ('checkpoint', 'assignments'):
         parser.add_argument('--' + name, type=Path)

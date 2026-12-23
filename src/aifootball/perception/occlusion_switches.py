@@ -245,10 +245,10 @@ class _Contacts:
         )
 
 
-def review_occlusions(
+def ranked_occlusions(
     tracks: pl.DataFrame, patches: np.ndarray, *, frame_size=(1920, 1080)
 ) -> tuple[list[Switch], list[Switch]]:
-    """Return accepted boundaries and withheld candidates with their veto reason."""
+    """Return every ranked boundary and the subset vetoed by the first check."""
     if patches.shape != (len(tracks), 32, 16, 3) or patches.dtype != np.uint8:
         raise ValueError('Expected one BGR patch of size 16×32 per observation')
     if tracks.is_empty():
@@ -276,11 +276,22 @@ def review_occlusions(
             for n, i in enumerate(indices):
                 seen.setdefault(m.ids[i], []).append(m.time[i])
                 code = 'short_return' if n and reason != 'motion_exchange' else reason
-                dest = rejected if veto else chosen
-                dest.append(Switch(int(m.ids[i]), int(m.frame[i]), ordered['review_team'][int(i)], veto or code))
+                key = (int(m.ids[i]), int(m.frame[i]), ordered['review_team'][int(i)])
+                chosen.append(Switch(*key, code))
+                if veto:
+                    rejected.append(Switch(*key, veto))
     return sorted(chosen, key=lambda c: (c.track_id, c.frame_id)), sorted(
         rejected, key=lambda c: (c.track_id, c.frame_id)
     )
+
+
+def review_occlusions(
+    tracks: pl.DataFrame, patches: np.ndarray, *, frame_size=(1920, 1080)
+) -> tuple[list[Switch], list[Switch]]:
+    """Return accepted boundaries and withheld candidates with their veto reason."""
+    ranked, rejected = ranked_occlusions(tracks, patches, frame_size=frame_size)
+    veto = {(c.track_id, c.frame_id) for c in rejected}
+    return [c for c in ranked if (c.track_id, c.frame_id) not in veto], rejected
 
 
 def find_occlusions(tracks: pl.DataFrame, patches: np.ndarray, *, frame_size=(1920, 1080)) -> list[Switch]:

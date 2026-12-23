@@ -149,6 +149,30 @@ def test_offline_review_cli_preserves_input_and_refuses_overwrite(tmp_path, monk
     assert pl.read_parquet(tracks).equals(rows.reverse())
     with pytest.raises(FileExistsError):
         cli.run(*args, occlusions_only=True)
+    delayed = tmp_path / 'delayed'
+    assert cli.run(*args[:-1], delayed, occlusions_only=True, deferred=True) == stats
+    assert len(json.loads((delayed / 'decisions.json').read_text())) == 2
+    discovery = tmp_path / 'discovery'
+    assert cli.run(*args[:-1], discovery, occlusions_only=True, deferred=True, discover=True) == stats
+    assert json.loads((discovery / 'discovered.json').read_text()) == []
+    final = tmp_path / 'continuity'
+    assert cli.run(*args[:-1], final, occlusions_only=True, deferred=True, discover=True, continuity=True) == stats
+    assert json.loads((final / 'continuity.json').read_text()) == {'added': [], 'withdrawn': []}
+    context = tmp_path / 'context'
+    assert (
+        cli.run(*args[:-1], context, occlusions_only=True, deferred=True, discover=True, continuity=True, context=True)
+        == stats
+    )
+    audit = json.loads((context / 'context.json').read_text())
+    assert len(audit['accepted']) == 2 and not audit['uncertain']
+    with pytest.raises(ValueError, match='continuity'):
+        cli.run(*args, context=True)
+    with pytest.raises(ValueError, match='discover'):
+        cli.run(*args, occlusions_only=True, deferred=True, continuity=True)
+    with pytest.raises(ValueError, match='deferred'):
+        cli.run(*args, occlusions_only=True, discover=True)
+    with pytest.raises(ValueError, match='occlusions-only'):
+        cli.run(*args, deferred=True)
     video.write_bytes(b'wrong')
     with pytest.raises(ValueError, match='does not match'):
         cli.run(*args, occlusions_only=True)
@@ -233,3 +257,91 @@ def test_distant_reacquisition_has_no_shared_silhouette():
     blue = red[:2, :, :, ::-1].copy()
     blue[:, ::3] = 15
     assert contact_rejection(red, blue, old, new, 0.40) is None
+
+
+def test_delayed_exchange_and_direct_continuation():
+    from aifootball.perception.deferred_switches import decide_contacts
+    from aifootball.perception.teammate_switches import Switch
+
+    # Distinct candidate times, same shirt, different shorts. Neither colour
+    # nor a simultaneous observation at the peak is required.
+    proposals = [Switch(1, 35, 'A', 'short_contact'), Switch(2, 42, 'A', 'occlusion_gap')]
+    rejected = [Switch(c.track_id, c.frame_id, 'A', 'kit_continuity') for c in proposals]
+    rows, pixels = scene()
+    mask = ~((rows['track_id'] == 2) & rows['frame_id'].is_between(33, 41))
+    pixels[35:42] = 100
+    cuts, decisions = decide_contacts(rows.filter(mask), pixels[mask.to_numpy()], proposals, rejected)
+    assert cuts == proposals
+    assert {d.evidence for d in decisions} == {'exchange'}
+    assert all(not d.single for d in decisions)
+    assert decide_contacts(rows.filter(mask).reverse(), pixels[mask.to_numpy()][::-1], proposals, rejected)[0] == cuts
+    rows, pixels = scene(swap=False)
+    assert not decide_contacts(rows, pixels, proposals, rejected)[0]
+    assert not decide_contacts(rows, pixels, proposals, [])[0]
+
+
+def test_deferred_inconclusive_and_missing_proposal():
+    from aifootball.perception.deferred_switches import decide_contacts
+    from aifootball.perception.teammate_switches import Switch
+
+    rows, pixels = scene(swap=False)
+    edge = Switch(1, 38, 'A', 'short_contact')
+    pixels[:] = pixels[0]
+    assert not decide_contacts(rows, pixels, [edge], [Switch(1, 38, 'A', 'merged_edge')])[0]
+    with pytest.raises(ValueError):
+        decide_contacts(rows, pixels, [Switch(1, 100, 'A', 'short_tail')], [])
+    with pytest.raises(ValueError):
+        decide_contacts(rows, pixels, [edge, edge], [])
+
+
+def test_duplicate_tail_requires_a_persistent_neighbour():
+    from aifootball.perception.deferred_switches import decide_contacts
+    from aifootball.perception.teammate_switches import Switch
+
+    rows, pixels = scene(swap=False, shared_jersey=False)
+    first = rows['track_id'] == 1
+    frame = rows['frame_id']
+    keep = ~first | (frame <= 39)
+    pixels[38:40] = pixels[-1]
+    proposal = Switch(1, 38, 'A', 'short_tail')
+    veto = Switch(1, 38, 'A', 'merged_edge')
+    cuts, meta = decide_contacts(rows.filter(keep), pixels[keep.to_numpy()], [proposal], [veto])
+    assert cuts == [proposal]
+    assert not meta[0].single and meta[0].partner == 2
+    assert meta[0].evidence == 'duplicate_tail'
+    # Two boxes that end together are insufficient.
+    keep = frame <= 39
+    assert not decide_contacts(rows.filter(keep), pixels[keep.to_numpy()], [proposal], [veto])[0]
+
+
+def test_frozen_frame_and_short_return_protection():
+    from aifootball.perception.deferred_switches import decide_contacts
+    from aifootball.perception.teammate_switches import Switch
+
+    rows, pixels = scene(swap=False)
+    rows = rows.head(75).with_columns(x1=pl.lit(180), x2=pl.lit(220))
+    one = Switch(1, 38, 'A', 'short_contact')
+    back = Switch(1, 51, 'A', 'short_return')
+    cuts, meta = decide_contacts(rows, pixels[:75], [one], [])
+    assert not cuts and meta[0].evidence == 'still_frame'
+    assert decide_contacts(rows, pixels[:75], [one, back], [])[0] == [one, back]
+    with pytest.raises(ValueError, match='Missing start'):
+        decide_contacts(rows, pixels[:75], [back], [])
+
+
+def test_temporary_change_has_two_different_breaks():
+    from aifootball.perception.deferred_switches import decide_contacts
+    from aifootball.perception.teammate_switches import Switch
+
+    rows, pixels = scene(swap=False, shared_jersey=False)
+    rows = rows.head(75)
+    diverted = pl.col('frame_id').is_between(21, 46)
+    shift = pl.when(diverted).then(-52).otherwise(0)
+    rows = rows.with_columns(x1=pl.col('x1') + shift, x2=pl.col('x2') + shift)
+    pixels[21:47] = pixels[-1]
+    proposal = Switch(1, 21, 'A', 'short_contact')
+    veto = Switch(1, 21, 'A', 'kit_continuity')
+    assert not decide_contacts(rows, pixels[:75], [proposal], [veto])[0]
+    keep = ~rows['frame_id'].is_between(27, 32)
+    cuts, meta = decide_contacts(rows.filter(keep), pixels[:75][keep.to_numpy()], [proposal], [veto])
+    assert cuts == [proposal] and meta[0].evidence == 'temporary_change'
