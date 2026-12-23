@@ -1,0 +1,46 @@
+diff --git a/src/aifootball/analytics/track_groups.py b/src/aifootball/analytics/track_groups.py
+index b16b5b6..c04440c 100644
+--- a/src/aifootball/analytics/track_groups.py
++++ b/src/aifootball/analytics/track_groups.py
+@@ -7,2 +7,2 @@
+-Жёсткие правила: продолжение начинается после конца (дубль трекера допускает перекрытие до
+-OVERLAP_S в той же точке), переход физически возможен, через линию скамейки с паузой не склеиваем —
++Жёсткие правила: продолжение начинается после конца (дубль трекера допускает перекрытие меньше
++OVERLAP_S в той же точке) и не раньше начала, переход физически возможен, через линию скамейки с паузой не склеиваем —
+@@ -25,0 +26 @@ OVERLAP_S = 1.0  # дубль трекера при передаче игрок
++EDGE_EPS_S = 1e-3  # запас у границы перекрытия: проверка пакета считает от конца интервала, а не от кадра
+@@ -74 +75,4 @@ def link_cost(a: Track, b: Track, width_m: float) -> float | None:
+-    if gap < -OVERLAP_S or gap > MAX_GAP_S:
++    # Пакет проверяет цепочку по интервалам индекса: начала по порядку, конец интервала на 1e-6 с позже
++    # последнего кадра. Короткий дубль, начавшийся позже продолжения, и перекрытие ровно OVERLAP_S
++    # (матч ВШЭ) проверка отвергает — с ними результат не собирался.
++    if b.t0 < a.t0 or gap < -OVERLAP_S + EDGE_EPS_S or gap > MAX_GAP_S:
+diff --git a/tests/test_track_groups.py b/tests/test_track_groups.py
+index 4e77293..1fe296f 100644
+--- a/tests/test_track_groups.py
++++ b/tests/test_track_groups.py
+@@ -80,0 +81,24 @@ def test_a_long_chain_survives_several_breaks():
++def test_groups_always_pass_the_package_check():
++    # Матч ВШЭ: перекрытие ровно OVERLAP_S (конец интервала в индексе на 1e-6 с позже кадра) и короткий
++    # дубль, начавшийся позже своего продолжения, — проверка пакета отвергала обе цепочки после обработки.
++    from aifootball.analytics.exchange import validate_groups
++    from aifootball.processor.job import track_intervals
++
++    def steady(tid, ts, at):
++        return [{'track_id': tid, 'ts': t, 'team': 'A', 'role': 'player', 'x_m': at[0], 'y_m': at[1]} for t in ts]
++
++    data = state(
++        steady(1, [k / 2 for k in range(21)], (10, 5)),  # 0–10 с
++        steady(2, [9 + k / 2 for k in range(23)], (10, 5.5)),  # 9–20 с: перекрытие ровно 1 с
++        steady(3, [30.5 + k / 10 for k in range(5)], (20, 10)),  # 30,5–30,9 с: дубль начала трека 4
++        steady(4, [30.4 + k / 10 for k in range(100)], (20, 10.3)),
++    )
++    groups = track_groups(data, 20.0)
++    index = {
++        tid: {'team': 'A', 'role': 'player', 'intervals': track_intervals(g['ts'].to_list(), 100.0)}
++        for (tid,), g in data.group_by('track_id')
++    }
++    validate_groups(groups, index)
++    assert groups == []
++
++

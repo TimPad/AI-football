@@ -1,0 +1,202 @@
+diff --git a/src/aifootball/perception/stitch.py b/src/aifootball/perception/stitch.py
+index 74d3af4..9c631f9 100644
+--- a/src/aifootball/perception/stitch.py
++++ b/src/aifootball/perception/stitch.py
+@@ -14,0 +15,13 @@ SPLIT_REF_FRAMES = 15  # команда куска — большинство п
++# Белые против тёмных (команды поделены с яркостью): яркость торса в отдельном кадре шумит, поэтому сравниваются
++# медианы стороны за окно до и после точки. Reservoir Dogs 6.12: перескоков белый↔чёрный, разрезанных пользователем,
++# ловится 19 из 22; на треках, подписанных целиком одним игроком, из 22 разрезов ~20 — настоящие пропущенные перескоки.
++LIGHT_WINDOW_S = 1.5  # окно медианы с каждой стороны точки
++LIGHT_MARGIN = 0.25  # медиана стороны ниже 0.25 или выше 0.75 — уверенно своя команда
++LIGHT_MIN_FRAMES = 10  # годных кадров в каждом окне, меньше — точка не проверяется
++LIGHT_STEP_S = 0.2  # шаг проверяемых точек
++# Кадры, где яркость торса врёт: рамка обрезана краем кадра (в зоне торса пол или голова), крупный план оператора
++# (зона торса на голове), фигура не вертикальна (наклон, ноги без корпуса).
++BOX_EDGE_PX = 4
++BOX_MAX_HEIGHT = 0.35  # доля высоты кадра
++BOX_MIN_ASPECT = 1.6  # высота / ширина
++
+@@ -37,0 +51 @@ def split_on_color_change(
++    frame_size: tuple[int, int] | None = None,
+@@ -46,0 +61,3 @@ def split_on_color_change(
++
++    Команды, поделённые с яркостью, режутся по медианам за окно (split_on_lightness_change): по отдельным кадрам на
++    «Мархуре» 21 разрез из 30 проверенных оказался ложным. frame_size (ширина, высота) — для отбора рамок там.
+@@ -48,2 +64,0 @@ def split_on_color_change(
+-    # Команды, поделённые с яркостью, по кадрам не режутся: яркость торса в отдельном кадре шумит (крупные планы,
+-    # пол в зоне торса), и на «Мархуре» 21 разрез из 30 проверенных оказался ложным. Перескоки ловит сшивка с яркостью.
+@@ -51 +66 @@ def split_on_color_change(
+-        return tracks
++        return split_on_lightness_change(tracks, colors, frame_size)
+@@ -89,0 +105,78 @@ def split_on_color_change(
++def split_on_lightness_change(
++    tracks: pl.DataFrame,
++    colors: TeamColors,
++    frame_size: tuple[int, int] | None = None,
++    window_s: float = LIGHT_WINDOW_S,
++    margin: float = LIGHT_MARGIN,
++    min_frames: int = LIGHT_MIN_FRAMES,
++) -> pl.DataFrame:
++    """Разрез трека при перескоке белый↔тёмный: медиана стороны за window_s до точки у одной команды, после — у другой.
++
++    Сторона кадра — проекция цвета торса на отрезок между цветами команд (0 — A, 1 — B). Годные кадры — на поле, с
++    цветом и с рамкой, по которой цвет торса верен (не у края кадра, не крупный план, фигура вертикальна). Кадры с
++    чужой рамкой на торсе голосуют: медиана окна переживает сближение, а перескок как раз там и случается. Место
++    разреза — граница, по обе стороны которой меньше всего кадров не своей стороны. Окно до точки не заходит за
++    прежний разрез, поэтому ловится и возврат на своего игрока через пару секунд.
++    """
++    axis = colors.centers[1] - colors.centers[0]
++    if tracks.is_empty() or not axis @ axis > 0:
++        return tracks
++    features = colors.features(tracks['torso_l'].to_numpy(), tracks['torso_a'].to_numpy(), tracks['torso_b'].to_numpy())
++    along = (features - colors.centers[0]) @ axis / float(axis @ axis)
++    x1, y1, x2, y2 = (tracks[c].to_numpy() for c in ('x1', 'y1', 'x2', 'y2'))
++    usable = tracks['in_pitch'].to_numpy() & ~np.isnan(along) & ((y2 - y1) >= BOX_MIN_ASPECT * (x2 - x1))
++    if frame_size is not None:
++        width, height = frame_size
++        usable &= (x1 > BOX_EDGE_PX) & (y1 > BOX_EDGE_PX) & (x2 < width - BOX_EDGE_PX) & (y2 < height - BOX_EDGE_PX)
++        usable &= (y2 - y1) < BOX_MAX_HEIGHT * height
++
++    df = tracks.with_row_index('_row')
++    new_ids = df['track_id'].to_numpy().copy()
++    next_id = int(new_ids.max()) + 1
++    times = df['ts'].to_numpy()
++    order = df.select('_row', 'track_id', 'ts').sort('track_id', 'ts', '_row')
++    for group in order.partition_by('track_id', maintain_order=True):
++        rows = group['_row'].to_numpy()
++        ok = usable[rows]
++        cuts = _side_changes(times[rows][ok], along[rows][ok], window_s, margin, min_frames)
++        if not cuts:
++            continue
++        segment = np.searchsorted(np.asarray(cuts), times[rows], side='right')
++        for index in range(1, len(cuts) + 1):
++            new_ids[rows[segment == index]] = next_id
++            next_id += 1
++    return tracks.with_columns(track_id=pl.Series(new_ids, dtype=tracks.schema['track_id']))
++
++
++def _side_changes(ts: np.ndarray, along: np.ndarray, window_s: float, margin: float, min_frames: int) -> list[float]:
++    """Времена начала новых кусков по годным кадрам одного трека (ts по возрастанию)."""
++    cuts: list[float] = []
++    if len(ts) < 2 * min_frames:
++        return cuts
++    side = along > 0.5
++    start = ts[0]  # начало текущего куска: окно до точки не заходит раньше
++    for t in np.arange(ts[0] + LIGHT_STEP_S, ts[-1], LIGHT_STEP_S):
++        if t <= start:
++            continue
++        lo = int(np.searchsorted(ts, max(t - window_s, start)))
++        mid = int(np.searchsorted(ts, t))
++        hi = int(np.searchsorted(ts, t + window_s))
++        if mid - lo < min_frames or hi - mid < min_frames:
++            continue
++        before, after = np.median(along[lo:mid]), np.median(along[mid:hi])
++        if not (min(before, after) < 0.5 - margin and max(before, after) > 0.5 + margin):
++            continue
++        old = before > 0.5
++        window = side[lo:hi]
++        # Кадров не своей стороны до границы k и своей прежней — после неё.
++        wrong = np.concatenate([[0], np.cumsum(window != old)]) + np.concatenate(
++            [np.cumsum((window == old)[::-1])[::-1], [0]]
++        )
++        k = lo + int(np.argmin(wrong[1:-1])) + 1  # граница строго внутри окна: кусок до и после не пусты
++        if ts[k] <= start:
++            continue
++        cuts.append(float(ts[k]))
++        start = ts[k]
++    return cuts
++
++
+diff --git a/src/aifootball/perception/track.py b/src/aifootball/perception/track.py
+index a8ce33a..c377922 100644
+--- a/src/aifootball/perception/track.py
++++ b/src/aifootball/perception/track.py
+@@ -125 +125,2 @@ def _stitch(tracks: pl.DataFrame, venue: Venue) -> pl.DataFrame:
+-    tracks = split_on_color_change(tracks, colors)
++    frame_size = None if venue.frame_width is None else (venue.frame_width, venue.frame_height)
++    tracks = split_on_color_change(tracks, colors, frame_size=frame_size)
+diff --git a/tests/test_stitch.py b/tests/test_stitch.py
+index 9a2498c..78f7490 100644
+--- a/tests/test_stitch.py
++++ b/tests/test_stitch.py
+@@ -165,5 +165,69 @@ def _relight(rows, start, lightness, end=None):
+-def test_does_not_split_by_lightness_frames():
+-    # Яркость торса по кадрам шумит: при делении команд с яркостью треки по цвету не режутся
+-    rows = _relight(_track(1, start_ts=0.0, duration=4.0, a=128.0, b=128.0), start=0, end=20, lightness=20.0)
+-    rows = _relight(rows, start=20, lightness=200.0)
+-    df = pl.DataFrame(rows, schema=schemas.TRACKS)
++FRAME = (1920, 1080)
++
++
++def _upright(rows, height=30.0, width=16.0, top=None):
++    """Рамка вертикальной фигуры (высота / ширина > 1,6), как у игрока целиком в кадре."""
++    for row in rows:
++        row['x1'], row['x2'] = row['foot_x'] - width / 2, row['foot_x'] + width / 2
++        row['y2'] = row['foot_y']
++        row['y1'] = row['y2'] - height if top is None else top
++    return rows
++
++
++def _lit(spans, track_id=1):
++    """Трек с яркостью торса по отрезкам: [(секунд, яркость), ...], 10 кадров/с."""
++    rows, start = [], 0.0
++    for duration, lightness in spans:
++        part = _track(track_id, start_ts=start, duration=duration, a=128.0, b=128.0)
++        rows += _relight(part, start=0, lightness=lightness)
++        start += duration
++    for i, row in enumerate(rows):
++        row['frame_id'], row['ts'] = i, round(i * 0.1, 3)
++    return _upright(rows)
++
++
++def _pieces(df, frame_size=FRAME):
++    split = split_on_color_change(df, LIGHTNESS_CENTERS, frame_size=frame_size).sort('frame_id')
++    ids = split['track_id'].to_list()
++    return [ids[0]] + [b for a, b in zip(ids, ids[1:], strict=False) if a != b], ids
++
++
++def test_splits_dark_to_white_switch_by_lightness_window():
++    # Белые против тёмных: ByteTrack перешёл с тёмного игрока на белого и вёл его 3 с
++    df = pl.DataFrame(_lit([(3.0, 20.0), (3.0, 200.0)]), schema=schemas.TRACKS)
++
++    pieces, ids = _pieces(df)
++
++    assert len(pieces) == 2
++    assert ids[:30] == [1] * 30 and set(ids[30:]) == {pieces[1]}
++
++
++def test_lightness_split_catches_quick_return_to_own_player():
++    df = pl.DataFrame(_lit([(3.0, 20.0), (2.0, 200.0), (3.0, 20.0)]), schema=schemas.TRACKS)
++
++    pieces, ids = _pieces(df)
++
++    assert len(pieces) == 3
++    assert ids[29] == 1 and ids[30] == ids[49] == pieces[1] and ids[50] == pieces[2]
++
++
++def test_lightness_split_ignores_frame_noise_and_short_flash():
++    # Каждый третий кадр светлый (блик, сосед) или светлая вспышка 0,6 с — медиана окна остаётся тёмной
++    noisy = _lit([(6.0, 20.0)])
++    for row in noisy[::3]:
++        row['torso_l'] = 200.0
++    flash = _lit([(3.0, 20.0), (0.6, 200.0), (3.0, 20.0)])
++
++    assert _pieces(pl.DataFrame(noisy, schema=schemas.TRACKS))[0] == [1]
++    assert _pieces(pl.DataFrame(flash, schema=schemas.TRACKS))[0] == [1]
++
++
++def test_lightness_split_ignores_close_ups_and_boxes_cut_by_frame_edge():
++    # Крупный план: в зоне торса голова и пол, яркость «белая», но это тот же тёмный игрок
++    close_up = _lit([(3.0, 20.0), (3.0, 200.0)])
++    _upright(close_up[30:], height=600.0, width=300.0)
++    # Рамка обрезана нижним краем кадра
++    edge = _lit([(3.0, 20.0), (3.0, 200.0)])
++    for row in edge[30:]:
++        row['foot_y'] = 1080.0
++    _upright(edge[30:])
+@@ -171 +235,4 @@ def test_does_not_split_by_lightness_frames():
+-    assert split_on_color_change(df, LIGHTNESS_CENTERS)['track_id'].unique().to_list() == [1]
++    assert _pieces(pl.DataFrame(close_up, schema=schemas.TRACKS))[0] == [1]
++    assert _pieces(pl.DataFrame(edge, schema=schemas.TRACKS))[0] == [1]
++    # Без размера кадра край не проверяется, крупный план отсекает только наклон фигуры
++    assert len(_pieces(pl.DataFrame(edge, schema=schemas.TRACKS), frame_size=None)[0]) == 2
