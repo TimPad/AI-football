@@ -1,0 +1,144 @@
+.cr-review {
+  min-width: 0;
+  scroll-margin-top: 85px;
+  overflow-wrap: anywhere;
+}
+.cr-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 14px 16px;
+  background: var(--surface-2);
+  color: inherit;
+  text-align: left;
+}
+.cr-body,
+.cr-stage,
+.cr-evidence,
+.cr-decision {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cr-body {
+  padding: 14px 0 0;
+}
+.cr-body p,
+.cr-body h3,
+.cr-body figure {
+  margin: 0;
+}
+.cr-body select {
+  max-width: 100%;
+  min-width: 0;
+}
+.cr-stage {
+  grid-template-columns: minmax(0, 1.65fr) minmax(295px, 1fr);
+  gap: 20px;
+}
+.cr-review button[aria-pressed="true"] {
+  background: #155c58;
+  color: white;
+  border-color: #155c58;
+}
+.cr-thumbs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.cr-thumbs button {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  align-content: start;
+  padding: 7px 3px;
+  white-space: normal;
+  font-size: 13px;
+}
+.cr-thumbs small {
+  display: block;
+  font-weight: 400;
+  color: inherit;
+}
+.cr-thumbs .track-thumb {
+  width: 100%;
+  max-width: 100%;
+  height: 100px;
+  object-fit: contain;
+}
+.cr-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+}
+.cr-strip figure {
+  flex: 1 0 110px;
+  text-align: center;
+  font-size: 12px;
+}
+.cr-strip img {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  height: 190px;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+.cr-loading {
+  min-height: 206px;
+}
+.cr-decision {
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 14px;
+}
+.cr-body small {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.cr-evidence video {
+  max-width: 100%;
+}
+@media (max-width: 850px) {
+  .cr-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cr-thumbs button {
+    font-size: 12px;
+  }
+  .cr-thumbs .track-thumb {
+    height: 76px;
+  }
+  .cr-strip img {
+    height: 145px;
+  }
+  .cr-loading {
+    min-height: 165px;
+  }
+  .cr-thumbs small {
+    font-size: 11px;
+  }
+}
+.cr-body select {
+  font: inherit;
+  font-size: 14px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #c0cbc7);
+  border-radius: 10px;
+  background-color: var(--surface, #fff);
+  color: inherit;
+}
+.cr-decision fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
+}

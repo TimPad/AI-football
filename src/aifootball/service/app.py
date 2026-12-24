@@ -58,6 +58,7 @@ def create_app(settings=None, *, web_dist=None):
     from aifootball.service.halls.frames import router as camera_frames_router
 
     app.include_router(camera_frames_router, prefix='/api/v1')
+    from aifootball.service.analysis.consensus_review import router as consensus_review_router
     from aifootball.service.analysis.contact_review import router as contact_review_router
     from aifootball.service.analysis.routes import router as analysis_router
     from aifootball.service.analysis.team_review.routes import router as team_review_router
@@ -65,6 +66,7 @@ def create_app(settings=None, *, web_dist=None):
     app.include_router(team_review_router, prefix='/api/v1')
     app.include_router(analysis_router, prefix='/api/v1')
     app.include_router(contact_review_router, prefix='/api/v1')
+    app.include_router(consensus_review_router, prefix='/api/v1')
     from aifootball.service.ratings.routes import router as ratings_router
 
     app.include_router(ratings_router, prefix='/api/v1')

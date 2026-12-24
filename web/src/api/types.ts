@@ -2115,6 +2115,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/identity-v30": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review */
+        get: operations["review_api_v1_matches__mid__analysis_runs__rid__identity_v30_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matches/{mid}/analysis/runs/{rid}/identity-v30/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Vote */
+        put: operations["vote_api_v1_matches__mid__analysis_runs__rid__identity_v30__tid__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matches/{mid}/participation": {
         parameters: {
             query?: never;
@@ -4550,6 +4584,76 @@ export interface components {
              */
             kind: "confirm";
             payload: components["schemas"]["Confirm"];
+        };
+        /** ConsensusRow */
+        ConsensusRow: {
+            /** Track Id */
+            track_id: number;
+            /**
+             * Team
+             * @enum {string}
+             */
+            team: "A" | "B";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "free" | "different" | "same";
+            /** Player Id */
+            player_id: string | null;
+            /** Label */
+            label: string;
+            /** Current */
+            current: string | null;
+            /** Examples */
+            examples: [
+                number,
+                number,
+                number
+            ];
+            /** Votes */
+            votes: number;
+            /** Tested */
+            tested: number;
+            /** Alternatives */
+            alternatives: number;
+            /** Overlap */
+            overlap: boolean;
+        };
+        /** ConsensusState */
+        ConsensusState: {
+            /** Revision */
+            revision: number;
+            /** Decisions */
+            decisions: {
+                [key: string]: "correct" | "wrong" | "unsure";
+            };
+        };
+        /** ConsensusView */
+        ConsensusView: {
+            /** Revision */
+            revision: number;
+            /** Decisions */
+            decisions: {
+                [key: string]: "correct" | "wrong" | "unsure";
+            };
+            /** Source */
+            source: string;
+            /** Trials */
+            trials: number;
+            /** Rows */
+            rows: components["schemas"]["ConsensusRow"][];
+            /** Fingerprint */
+            fingerprint: string;
+        };
+        /** ConsensusVote */
+        ConsensusVote: {
+            /** Revision */
+            revision: number;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Verdict */
+            verdict: ("correct" | "wrong" | "unsure") | null;
         };
         /** ContactEpisode */
         ContactEpisode: {
@@ -15854,6 +15958,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContactResults"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_api_v1_matches__mid__analysis_runs__rid__identity_v30_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsensusView"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vote_api_v1_matches__mid__analysis_runs__rid__identity_v30__tid__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mid: string;
+                rid: string;
+                tid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsensusVote"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsensusState"];
                 };
             };
             /** @description Validation Error */

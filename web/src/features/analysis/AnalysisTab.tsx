@@ -4,6 +4,7 @@ import type { AnalysisJob, AnalysisOverview, AnalysisRun, PublicAnalysis } from 
 import { plural } from '../../components/plural';
 import { downloadJson, ErrorBox, Loading, useLoad } from '../../components/ui';
 import { AnalysisReport, Heatmap, measure } from './AnalysisReport';
+import { ConsensusReview } from './ConsensusReview';
 import { ContactReview } from './ContactReview';
 import { type Pending, prepare, readPending, retryJson, sendJson } from './commands';
 import { IdentityAudit } from './IdentityAudit';
@@ -478,6 +479,14 @@ function RunContent({
         )}
         <AutoSources run={run} note={autoNote} />
       </section>
+      {canManage && run.identity_workflow !== 'team' && run.side_map_verified && (
+        <ConsensusReview
+          key={`v30-${run.id}-${run.revision}-${nav?.params.get('identity')}`}
+          run={run}
+          initialOpen={nav?.params.get('identity') === 'v30'}
+          dirty={dirty || inspecting || busy || episodeDirty}
+        />
+      )}
       {canManage && run.identity_workflow !== 'team' && (
         <ContactReview
           key={`links-${run.id}-${nav?.params.get('identity')}`}
