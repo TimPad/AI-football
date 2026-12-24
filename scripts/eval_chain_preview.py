@@ -17,7 +17,7 @@ def counts(pred, truth, ids):
     return dict(correct=good, wrong=taken - good, missed=len(ids) - taken)
 
 
-def benchmark(snapshot, previous, team, reference, bank, space):
+def prepare_review(snapshot, previous, team):
     run = snapshot['run']
     if (
         not run['side_map_verified']
@@ -34,25 +34,36 @@ def benchmark(snapshot, previous, team, reference, bank, space):
     roster = snapshot['context']['rosters'] + run['tracks'].get('manual_roster', [])
     labels = {int(i): row['player_id'] for i, row in snapshot['ass'].items() if int(i) in tracks}
     truth = {i: o for i, o in labels.items() if o}
-    if set(reference) != set(truth.values()) or any(
-        len(v) != 3 or len(set(v)) != 3 or any(truth.get(i) != o for i in v) for o, v in reference.items()
-    ):
-        raise ValueError('Reference triples do not match the reviewed players')
     groups = frozen_chains(previous['tracks'], tracks)
-    matcher = ChainMatcher(tracks, bank, space)
-    # First simulate one human example per player. No candidate can see the evaluation labels.
-    anchors = matcher.first_examples(reference)
-    proposals = matcher.suggest(anchors)
-    # Simulate explicit confirmation. Report mistakes; no retries using the ground truth.
-    bad = [i for o, ids in proposals.items() for i in ids[1:] if truth.get(i) != o]
-    fallback = [o for o in reference if o not in proposals or set(proposals[o]).intersection(bad)]
-    selected = {o: reference[o] if o in fallback else proposals[o] for o in reference}
     public = SimpleNamespace(
         tracks={'tracks': list(tracks.values())},
         revision=run['revision'],
         side_map=run['side_map'],
         absent_players=run['absent_players'],
     )
+    return public, roster, labels, truth, tracks, groups
+
+
+def confirmed(matcher, reference, truth, anchors=None):
+    if set(reference) != set(truth.values()) or any(
+        len(v) != 3 or len(set(v)) != 3 or any(truth.get(i) != o for i in v) for o, v in reference.items()
+    ):
+        raise ValueError('Reference triples do not match the reviewed players')
+    # First simulate one human example per player. No candidate can see the evaluation labels.
+    anchors = matcher.first_examples(reference) if anchors is None else anchors
+    proposals = matcher.suggest(anchors)
+    # Simulate explicit confirmation. Report mistakes; no retries using the ground truth.
+    bad = [i for o, ids in proposals.items() for i in ids[1:] if truth.get(i) != o]
+    fallback = [o for o in reference if o not in proposals or set(proposals[o]).intersection(bad)]
+    selected = {o: reference[o] if o in fallback else proposals[o] for o in reference}
+    return selected, proposals, bad, fallback
+
+
+def benchmark(snapshot, previous, team, reference, bank, space):
+    run = snapshot['run']
+    public, roster, labels, truth, tracks, groups = prepare_review(snapshot, previous, team)
+    matcher = ChainMatcher(tracks, bank, space)
+    selected, proposals, bad, fallback = confirmed(matcher, reference, truth)
     variants = {}
 
     def evaluate(name, examples):

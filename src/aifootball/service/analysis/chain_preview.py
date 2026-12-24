@@ -68,6 +68,9 @@ class ChainMatcher:
             refs[player] = min(valid, key=lambda i: (-_duration(self.tracks[i]), i))
         return refs
 
+    def _candidate_mask(self, ref, eligible):
+        return eligible
+
     def suggest(self, anchors):
         """One verified track per UUID. Return only complete triples for human confirmation."""
         if len(anchors) < 2 or len(set(anchors.values())) != len(anchors) or not set(anchors.values()) <= self.clean:
@@ -82,7 +85,9 @@ class ChainMatcher:
         for k, owner in enumerate(players):
             ref = anchor_rows[k]
             gap = sim[:, k] - np.delete(sim, k, axis=1).max(1)
-            candidates = np.flatnonzero(eligible & (self.direct[:, ref] >= STRONG_EXAMPLE) & (gap >= MARGIN))
+            candidates = np.flatnonzero(
+                self._candidate_mask(ref, eligible) & (self.direct[:, ref] >= STRONG_EXAMPLE) & (gap >= MARGIN)
+            )
             # Bound work for long matches and break ties deterministically.
             pool = sorted(candidates, key=lambda j: (-sim[j, k] - 0.3 * gap[j], self.ids[j]))[:64]
             pairs = [
@@ -96,6 +101,9 @@ class ChainMatcher:
             pair = self._best_pair(pairs, ref, nearby, sim[:, k], gap)
             triples[owner] = [anchors[owner], *sorted(self.ids[j] for j in pair)]
         return triples
+
+    def _pair_bonus(self, left, right):
+        return 0.0
 
     def _best_pair(self, pairs, ref, nearby, match, gap):
         """Reward coverage by two different views, pair agreement and separation from competitors."""
@@ -114,7 +122,7 @@ class ChainMatcher:
                     for j, l in batch
                 ]
             )
-            values.extend(reach + 0.30 * trust + 0.08 * duration)
+            values.extend(reach + 0.30 * trust + 0.08 * duration + self._pair_bonus(u, v))
         return pairs[int(np.argmax(values))]
 
     def _bundles(self, groups, free):
@@ -205,13 +213,13 @@ class ChainMatcher:
             competing = np.delete(features, leader, axis=1).max(1)
             weak = totals[leader] < THRESHOLD
             ambiguous = totals[leader] - totals[other] < MARGIN
-            if (
-                len(votes) > 1
-                or (votes and owner not in votes)
-                or np.any(competing - features[:, leader] >= MARGIN)
-                or (weak and ambiguous)
-            ):
+            conflict = (
+                len(votes) > 1 or (votes and owner not in votes) or np.any(competing - features[:, leader] >= MARGIN)
+            )
+            if conflict or (weak and ambiguous):
                 row['status'] = 'conflict'
+                if not conflict:
+                    row['reason'] = 'weak_and_ambiguous'
                 for i in ids:
                     result.pop(i, None)
                 continue

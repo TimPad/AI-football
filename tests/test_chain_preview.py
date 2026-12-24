@@ -11,6 +11,7 @@ from scripts.eval_chain_preview import benchmark
 from aifootball.service.analysis.chain_preview import ChainMatcher, frozen_chains
 from aifootball.service.analysis.hybrid import track_key
 from aifootball.service.analysis.identity_geometry import Geometry
+from aifootball.service.analysis.stable_preview import StableMatcher, clipped_fraction, diffusion, pair_support
 
 
 def fixture_data():
@@ -120,14 +121,14 @@ def test_extra_owners_cannot_enter_disguised_as_examples():
         m.resolve(p, [])
 
 
-def test_benchmark_masks_current_groups_and_uses_same_hidden_population():
+def synthetic_review():
     t, s, q = fixture_data()
     refs = preview()['examples']
     origin = dict(tracks=list(t.values()), groups=[])
     run = dict(
         id='old',
         tracks=origin,
-        manifest={'source_video': {'sha256': 'video'}},
+        manifest={'source_video': {'sha256': 'video', 'width': 100, 'height': 100}},
         side_map={'A': 'away', 'B': 'home'},
         side_map_verified=True,
         match_id='test',
@@ -144,6 +145,13 @@ def test_benchmark_masks_current_groups_and_uses_same_hidden_population():
         ass={str(i): dict(player_id=o) for i, o in labels.items()},
     )
 
+    return t, s, q, refs, run, data
+
+
+def test_benchmark_masks_current_groups_and_uses_same_hidden_population():
+    t, s, q, refs, run, data = synthetic_review()
+    latest = data['run']
+
     def evaluate():
         return benchmark(data, run, 'A', refs, bank(t, s, q), Geometry({}, []))
 
@@ -156,3 +164,102 @@ def test_benchmark_masks_current_groups_and_uses_same_hidden_population():
     latest['manifest']['source_video']['sha256'] = 'other'
     with pytest.raises(ValueError, match='matching'):
         evaluate()
+
+
+def stable(t, s, q, *, cuts=None, separated=None, **options):
+    return StableMatcher(
+        t, bank(t, s, q), Geometry(separated or {}, []), dict.fromkeys(t, 0.0) | (cuts or {}), **options
+    )
+
+
+def test_missing_clipped_and_invalid_detections_are_not_clear_views():
+    obs = {1: [[0, 5, 5, 40, 40], [1, 0, 10, 50, 50]], 2: [], 3: [[0, 12, 12, np.nan, 40], [1, 30, 10, 20, 40]]}
+    assert clipped_fraction(obs, 100, 100) == {1: 0.5, 3: 1.0}
+    with pytest.raises(ValueError):
+        clipped_fraction(obs, 0, 100)
+    with pytest.raises(ValueError):
+        stable(*fixture_data(), cuts={8: -1})
+
+
+def test_pair_support_ignores_order_and_graph_handles_no_neighbours():
+    x = np.array([[0.9, 0.8, 0.1, 0.2, 0.5, 0.6]])
+    refs = np.arange(6).reshape(2, 3)
+    np.testing.assert_allclose(pair_support(x, refs), [[0.85, 0.55]])
+    np.testing.assert_allclose(pair_support(x, refs), pair_support(x, refs[:, ::-1]))
+    np.testing.assert_equal(diffusion(np.eye(4), np.ones(4), 12, 2), np.zeros((4, 4)))
+    np.testing.assert_equal(diffusion(np.ones((4, 4)), np.zeros(4), 50, 3), np.zeros((4, 4)))
+
+
+def test_stable_predictions_are_independent_of_order_within_a_confirmed_triple():
+    m = stable(*fixture_data())
+    p = preview()
+    got, _ = m.resolve(p, [(7, 8, 9)])
+    assert got == {7: 'a', 8: 'a', 9: 'a', 10: 'b'}
+    assert p == preview()
+    p['examples']['a'].reverse()
+    assert m.resolve(p, [(7, 8, 9)])[0] == got
+    assert not m.resolve(preview(), [(7, 8, 9, 10)])[0]
+
+
+def test_short_distant_or_clipped_tracks_are_deferred_and_not_used_for_examples():
+    t, s, q = fixture_data()
+    t[7]['intervals'] = [[601, 605]]
+    m = stable(t, s, q, cuts={8: 1.0})
+    assert not {7, 8}.intersection(m.resolve(preview(), [])[0])
+    assert not {7, 8}.intersection(m.suggest(dict(a=1, b=4))['a'])
+
+
+@pytest.mark.parametrize(
+    'block', ['protected', 'separated', 'conflict', 'time', 'manual', 'clash', 'mixed', 'duplicate']
+)
+def test_new_recovery_respects_vetoes(block):
+    t, s, q = fixture_data()
+    p = preview()
+    proposals = {7: 'a', 10: 'b'}
+    assert stable(t, s, q).stabilize(p, proposals, [], [])[0][8] == 'a'
+    if block == 'manual':
+        p['review'][0]['reason'] = 'manual'
+    if block == 'mixed':
+        q[7] = 'mixed'
+    if block == 'clash':
+        t[8]['intervals'] = t[1]['intervals']
+    audit = [{'status': block, 'ids': [8]}] if block in ('time', 'conflict') else []
+    m = stable(
+        t,
+        s,
+        q,
+        protected={8} if block == 'protected' else set(),
+        separated={(7, 8): {}} if block == 'separated' else {},
+    )
+    if block == 'duplicate':
+        m.twins.add(8)
+    got, _ = m.stabilize(p, proposals, audit, [])
+    assert 8 not in got
+
+
+def test_paired_trial_evaluates_only_unseen_tracks_and_swaps_one_start(monkeypatch):
+    from scripts import eval_stable_preview as evaluation
+
+    t, s, q, refs, run, data = synthetic_review()
+    current = deepcopy(data)
+    monkeypatch.setattr(evaluation, 'geometry', lambda *_: {i: [[0, 5, 5, 40, 40]] for i in t})
+    monkeypatch.setattr(evaluation, 'team_geometry', lambda *_: Geometry({}, []))
+    c = evaluation.Comparison(data, run, 'A', bank(t, s, q), None)
+    both = c.compare(refs, swap='a')
+    assert both['anchors'] == {'a': 1, 'b': 4}
+    shared = set(t)
+    for k in ('v28', 'v29'):
+        r = both[k]
+        assert sum(r['metrics'].values()) == 4
+        assert r['examples']['a'][0] == 1 and r['alternate_examples']['a'][0] == 2
+        for key, pred in [('examples', 'predictions'), ('alternate_examples', 'alternate')]:
+            visible = {i for ids in r[key].values() for i in ids}
+            assert len(visible) == 6 and not visible.intersection(r[pred])
+            shared -= visible
+    assert len(shared) == both['common']
+    for k in ('v28', 'v29'):
+        r = both[k]
+        assert r['changes'] == sum(r['predictions'].get(i) != r['alternate'].get(i) for i in shared)
+    assert data == current
+    with pytest.raises(ValueError, match='Reference triples'):
+        c.compare(refs | {'a': [1, 2, 10]})
