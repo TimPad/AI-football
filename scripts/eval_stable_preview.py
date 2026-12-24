@@ -1,4 +1,4 @@
-"""Paired V28 / V29 comparison on frozen organizer copies. Never writes to a service."""
+"""Paired V28 / V29 comparison with optional V30 on frozen organizer copies. Never writes to a service."""
 
 import argparse
 import gzip
@@ -10,12 +10,13 @@ from scripts.eval_chain_preview import confirmed, counts, prepare_review
 from scripts.prepare_motion_links import geometry
 
 from aifootball.service.analysis.chain_preview import ChainMatcher
+from aifootball.service.analysis.consensus_preview import ConsensusMatcher
 from aifootball.service.analysis.hybrid import plan, read_bank, review_folder, team_geometry
 from aifootball.service.analysis.stable_preview import StableMatcher, clipped_fraction
 
 
 class Comparison:
-    def __init__(self, snapshot, previous, team, bank, parquet):
+    def __init__(self, snapshot, previous, team, bank, parquet, *, include_consensus=False):
         self.public, self.roster, self.labels, self.truth, tracks, self.groups = prepare_review(
             snapshot, previous, team
         )
@@ -28,6 +29,9 @@ class Comparison:
             'v28': ChainMatcher(tracks, bank, self.space),
             'v29': StableMatcher(tracks, bank, self.space, clipped),
         }
+
+        if include_consensus:
+            self.methods['v30'] = ConsensusMatcher(tracks, bank, self.space, clipped)
 
     def predict(self, matcher, reference, anchors):
         selected, proposed, bad, fallback = confirmed(matcher, reference, self.truth, anchors)
@@ -97,6 +101,7 @@ def main():
         parser.add_argument('--' + name, required=True, type=Path)
     parser.add_argument('--team', choices=['A', 'B'], required=True)
     parser.add_argument('--swap', action='store_true', help='Also swap one starting example, rotating players by UUID')
+    parser.add_argument('--v30', action='store_true', help='Include V30 on the same initial examples')
     args = parser.parse_args()
     with gzip.open(args.snapshot, 'rt') as f:
         snapshot = json.load(f)
@@ -112,6 +117,7 @@ def main():
         args.team,
         read_bank(args.bank, SimpleNamespace(**run)),
         review_folder(args.attachments, key) / 'tracks.parquet',
+        include_consensus=args.v30,
     )
     reference = json.loads(args.reference.read_text())['examples']
     result = dict(

@@ -9,6 +9,7 @@ pytest.importorskip('sqlalchemy')
 from scripts.eval_chain_preview import benchmark
 
 from aifootball.service.analysis.chain_preview import ChainMatcher, frozen_chains
+from aifootball.service.analysis.consensus_preview import ConsensusMatcher, shift_graph, stable_lead
 from aifootball.service.analysis.hybrid import track_key
 from aifootball.service.analysis.identity_geometry import Geometry
 from aifootball.service.analysis.stable_preview import StableMatcher, clipped_fraction, diffusion, pair_support
@@ -237,18 +238,23 @@ def test_new_recovery_respects_vetoes(block):
     assert 8 not in got
 
 
-def test_paired_trial_evaluates_only_unseen_tracks_and_swaps_one_start(monkeypatch):
+@pytest.mark.parametrize('include_consensus', [False, True])
+def test_paired_trial_evaluates_only_unseen_tracks_and_swaps_one_start(monkeypatch, include_consensus):
     from scripts import eval_stable_preview as evaluation
 
     t, s, q, refs, run, data = synthetic_review()
     current = deepcopy(data)
     monkeypatch.setattr(evaluation, 'geometry', lambda *_: {i: [[0, 5, 5, 40, 40]] for i in t})
     monkeypatch.setattr(evaluation, 'team_geometry', lambda *_: Geometry({}, []))
-    c = evaluation.Comparison(data, run, 'A', bank(t, s, q), None)
+    c = evaluation.Comparison(data, run, 'A', bank(t, s, q), None, include_consensus=include_consensus)
+    assert set(c.methods) == ({'v28', 'v29', 'v30'} if include_consensus else {'v28', 'v29'})
     both = c.compare(refs, swap='a')
     assert both['anchors'] == {'a': 1, 'b': 4}
+    if include_consensus:
+        for field in ('examples', 'alternate_examples', 'fallback', 'proposals'):
+            assert both['v29'][field] == both['v30'][field]
     shared = set(t)
-    for k in ('v28', 'v29'):
+    for k in c.methods:
         r = both[k]
         assert sum(r['metrics'].values()) == 4
         assert r['examples']['a'][0] == 1 and r['alternate_examples']['a'][0] == 2
@@ -257,9 +263,89 @@ def test_paired_trial_evaluates_only_unseen_tracks_and_swaps_one_start(monkeypat
             assert len(visible) == 6 and not visible.intersection(r[pred])
             shared -= visible
     assert len(shared) == both['common']
-    for k in ('v28', 'v29'):
+    for k in c.methods:
         r = both[k]
         assert r['changes'] == sum(r['predictions'].get(i) != r['alternate'].get(i) for i in shared)
     assert data == current
     with pytest.raises(ValueError, match='Reference triples'):
         c.compare(refs | {'a': [1, 2, 10]})
+
+
+def test_all_pairs_must_win_even_if_the_two_strongest_examples_agree():
+    refs = np.arange(6).reshape(2, 3)
+    x = np.array([[0.95, 0.9, 0.1, 0.7, 0.6, 0.1], [0.95, 0.9, 0.8, 0.7, 0.6, 0.1], [0.5] * 6])
+    for order in (refs, refs[:, ::-1]):
+        _, winner, _, _, _, steady = stable_lead(x, order)
+        np.testing.assert_equal(winner[:2], [0, 0])
+        np.testing.assert_equal(steady, [False, True, False])
+
+
+def test_shift_graph_requires_visible_peers_and_filters_simultaneous_boxes():
+    mask = np.ones(5, dtype=bool)
+    gap = np.zeros((5, 5))
+    conflict = np.zeros((5, 5), dtype=bool)
+    for affinity, blocked, use in [
+        (np.eye(5), conflict, mask),
+        (np.ones_like(gap), ~conflict, mask),
+        (np.ones_like(gap), conflict, ~mask),
+    ]:
+        np.testing.assert_equal(shift_graph(affinity, gap, blocked, use), gap)
+    assert shift_graph(gap[:0, :0], gap[:0, :0], conflict[:0, :0], mask[:0]).shape == (0, 0)
+    t, s, q = fixture_data()
+    t[7]['intervals'] = [[5, 9], [45, 49]]
+    m = ConsensusMatcher(t, bank(t, s, q), Geometry({}, []), dict.fromkeys(t, 0.0))
+    assert m.conflict[6, 0] and m.conflict[6, 8] and not m.conflict[6, 7]
+    assert m.nearby[6, 6] == m.nearby[6, 0] == m.nearby[6, 8] == 0
+    assert m.nearby[6, 7] > 0
+
+
+@pytest.mark.parametrize('reason', ['protected', 'manual', 'clipped', 'mixed', 'duplicate', 'time', 'conflict'])
+def test_consensus_preserves_vetoes_and_never_uses_saved_answers(reason):
+    t, s, q = fixture_data()
+    cuts = dict.fromkeys(t, 0.0)
+    p = preview()
+
+    def model(protected=()):
+        return ConsensusMatcher(t, bank(t, s, q), Geometry({}, []), cuts, protected=protected)
+
+    got = model().resolve(p, [(7, 8, 9)])[0]
+    assert got == {7: 'a', 8: 'a', 9: 'a', 10: 'b'} and p == preview()
+    if reason == 'manual':
+        p['review'][0]['reason'] = 'manual'
+    if reason == 'mixed':
+        q[7] = 'mixed'
+    if reason == 'time':
+        t[8]['intervals'] = t[1]['intervals']
+    if reason == 'clipped':
+        cuts[8] = 1
+    m = model({8} if reason == 'protected' else set())
+    if reason == 'duplicate':
+        m.twins.add(8)
+    groups = [(7, 8, 9, 10)] if reason == 'conflict' else []
+    assert 8 not in m.resolve(p, groups)[0]
+    p['saved'] = {8: 'a'}
+    with pytest.raises(ValueError, match='isolated'):
+        m.resolve(p, groups)
+
+
+def test_consensus_does_not_assign_overlapping_tracks_to_the_same_player():
+    t, s, q = fixture_data()
+    t[8]['intervals'] = t[7]['intervals']
+    m = ConsensusMatcher(t, bank(t, s, q), Geometry({}, []), dict.fromkeys(t, 0.0))
+    p = preview()
+    out = m.resolve(p, [])[0]
+    assert len({7, 8}.intersection(out)) <= 1
+    p['examples']['a'].reverse()
+    assert m.resolve(p, [])[0] == out
+
+
+def test_unusable_group_cannot_propagate_or_override_an_example():
+    t, s, q = fixture_data()
+    p = preview()
+    p['review'][0]['reason'] = 'manual'
+    m = ConsensusMatcher(t, bank(t, s, q), Geometry({}, []), dict.fromkeys(t, 0.0))
+    # 7 has independent support. 8 is under review and 9 must not inherit 7's name.
+    assert m.resolve(p, [(7, 8, 9)])[0] == {7: 'a', 10: 'b'}
+    # A confirmed example of player B inside the unusable group blocks player A.
+    assert m.resolve(p, [(4, 7, 8, 9)])[0] == {10: 'b'}
+    assert p['review'][0]['reason'] == 'manual'
