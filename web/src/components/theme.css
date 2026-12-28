@@ -1,0 +1,48 @@
+.theme-picker {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  color: var(--link);
+  border-radius: var(--radius);
+}
+.theme-picker:hover {
+  background: var(--hover);
+}
+.theme-picker:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.theme-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.login > .theme-picker {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  --focus: var(--hse-color-base-white);
+  color: var(--focus);
+  background: color-mix(in srgb, var(--pitch) 48%, transparent);
+  border: 1px solid color-mix(in srgb, var(--focus) 32%, transparent);
+  border-radius: var(--hse-radius-full);
+}
+.login > .theme-picker:hover {
+  background: var(--pitch);
+}
+@media (max-width: 760px) {
+  .theme-picker {
+    width: 44px;
+    height: 44px;
+  }
+  .login > .theme-picker {
+    top: 8px;
+    right: 8px;
+  }
+}

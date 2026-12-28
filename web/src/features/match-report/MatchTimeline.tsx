@@ -1,5 +1,5 @@
 import { CircleDot, Target, Timer } from 'lucide-react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { PublicProtocol } from '../../api/domain';
 import { BOARD_HINT, BOARD_NOTE, type BoardGoal, boardMinute } from './board';
 
@@ -64,7 +64,7 @@ export function goalScorers(p: PublicProtocol): Record<Side, Scorer[]> {
 const CARD = { yellow: 'Жёлтая карточка', second_yellow: 'Вторая жёлтая', red: 'Красная карточка' } as const;
 const SHOWN = new Set(['goal', 'card', 'timeout', 'penalty_awarded', 'penalty_attempt']);
 
-function Line({ p, e, score }: { p: PublicProtocol; e: Event; score: string | null }) {
+function Line({ p, e, score, replay }: { p: PublicProtocol; e: Event; score: string | null; replay?: ReactNode }) {
   const name = playerName(p, 'player_id' in e ? e.player_id : null);
   let icon: ReactElement;
   let title: string;
@@ -107,9 +107,9 @@ function Line({ p, e, score }: { p: PublicProtocol; e: Event; score: string | nu
   );
   return (
     <li className={`ev-row ${e.side ?? 'none'}`}>
-      <span className="ev-side home">{e.side === 'home' && content}</span>
+      <span className="ev-side home">{e.side === 'home' ? content : e.side === 'away' ? replay : null}</span>
       <span className="ev-minute">{eventMinute(p, e)}</span>
-      <span className="ev-side away">{e.side === 'away' && content}</span>
+      <span className="ev-side away">{e.side === 'away' ? content : e.side === 'home' ? replay : null}</span>
     </li>
   );
 }
@@ -140,10 +140,12 @@ export function MatchTimeline({
   value: p,
   keyOnly = false,
   board = null,
+  renderReplay,
 }: {
   value: PublicProtocol;
   keyOnly?: boolean;
   board?: BoardGoal[] | null;
+  renderReplay?: (id: string) => ReactNode;
 }) {
   const kinds = keyOnly ? new Set(['goal', 'card']) : SHOWN;
   type Item = { period: number | null | undefined; at: number; event?: Event; goal?: BoardGoal };
@@ -182,7 +184,15 @@ export function MatchTimeline({
     const e = item.event!;
     const side = scoringSide(e);
     if (side) score[side]++;
-    items.push(<Line key={e.id} p={p} e={e} score={side ? `${score.home} : ${score.away}` : null} />);
+    items.push(
+      <Line
+        key={e.id}
+        p={p}
+        e={e}
+        replay={renderReplay?.(e.id)}
+        score={side ? `${score.home} : ${score.away}` : null}
+      />,
+    );
   }
   return (
     <>

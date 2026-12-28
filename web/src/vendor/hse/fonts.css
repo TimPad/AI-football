@@ -1,0 +1,24 @@
+/* HSE Sans - Regular (400) */
+@font-face {
+  font-family: "HSE Sans";
+  src: url(./HSESans-Regular.woff2) format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+/* HSE Sans - SemiBold (600) */
+@font-face {
+  font-family: "HSE Sans";
+  src: url(./HSESans-SemiBold.woff2) format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+/* HSE Sans - Bold (700) */
+@font-face {
+  font-family: "HSE Sans";
+  src: url(./HSESans-Bold.woff2) format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}

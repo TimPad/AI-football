@@ -1,0 +1,149 @@
+/* Окно повтора монтируется в body, за пределами оболочки зрителя. */
+:root:has(.public-shell) {
+  .public-header-inner {
+    height: calc(var(--bar-height) - 16px);
+    gap: var(--hse-spacing-small);
+  }
+  .public-header :where(nav) > a {
+    font-size: var(--hse-font-size-16);
+  }
+  .public-header nav > a:is(:hover, .active) {
+    color: var(--link);
+  }
+  .signin-button {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: transparent;
+    padding-inline: var(--hse-spacing-small-x);
+    font-weight: var(--hse-font-weight-semibold);
+  }
+  .signin-button:hover {
+    background: var(--accent-strong);
+  }
+  .center-heading h1 {
+    font-size: var(--hse-font-size-32);
+    line-height: var(--hse-line-height-40);
+  }
+  .center-tournaments button,
+  .center-tournaments > a,
+  .center-match-time,
+  .center-tournaments > input,
+  .calendar-status [role="radio"] {
+    font-size: var(--hse-font-size-14);
+  }
+  .center-tournaments .selected {
+    background: var(--accent-soft);
+    color: var(--link);
+    font-weight: var(--hse-font-weight-semibold);
+  }
+  .center-group-head a,
+  .center-match-teams > span {
+    font-size: var(--hse-font-size-16);
+  }
+  .center-tournaments > a,
+  .spectator-intro > svg,
+  .public-tournament > span:last-child,
+  .center-side-panel a,
+  .center-group-head a,
+  .calendar-status [role="radio"]:is(:hover, [aria-checked="true"]),
+  .aside-card a {
+    color: var(--link);
+  }
+  .center-match-score .spectator-score,
+  .center-tournaments h2,
+  .center-side-panel h2 {
+    font-size: var(--hse-font-size-18);
+    font-weight: var(--hse-font-weight-semibold);
+  }
+  .calendar-glass,
+  .match-header:has(> .section-nav[data-glass-host]) {
+    --text: var(--hse-color-text-inverse);
+    --text-muted: var(--hse-color-brand-4);
+    --muted: var(--text-muted);
+    --accent: var(--hse-color-background-white);
+    --accent-ink: var(--hse-color-brand-dark);
+    --marking: color-mix(in srgb, var(--hse-color-base-white) 16%, transparent);
+    --glass-bg: color-mix(in srgb, var(--pitch) 42%, transparent);
+    --focus: var(--text);
+    color: var(--text);
+  }
+  .ev-row button.event-replay {
+    transition: none;
+  }
+  @media (min-width: 761px) {
+    .match-header:has(> .section-nav[data-glass-host]) .match-score {
+      font-size: var(--hse-font-size-42);
+      line-height: var(--hse-line-height-56);
+    }
+    .match-header .match-meta,
+    .match-header .match-scorers,
+    .replay-glass .vr-help {
+      font-size: var(--hse-font-size-14);
+    }
+    .match-header .section-nav[data-glass-host] a {
+      font-size: var(--hse-font-size-16);
+    }
+  }
+  @media (max-width: 760px) {
+    .public-header-inner {
+      height: 56px;
+      gap: var(--hse-spacing-small-x);
+    }
+    .public-header nav > a,
+    .signin-button {
+      font-size: var(--hse-font-size-14);
+      padding-inline: 6px;
+    }
+    .center-heading h1 {
+      font-size: var(--hse-font-size-24);
+    }
+  }
+  @media (max-width: 420px) {
+    .public-header-inner {
+      gap: 12px;
+      padding-inline: 12px;
+    }
+    .app-logo {
+      font-size: var(--hse-font-size-16);
+    }
+    .public-header nav > a,
+    .signin-button {
+      padding-inline: 4px;
+    }
+  }
+  @media (max-width: 379px) {
+    .public-header-inner {
+      gap: 6px;
+      padding-inline: 8px;
+    }
+    .center-match-teams > span {
+      font-size: var(--hse-font-size-14);
+      gap: 4px;
+    }
+    .center-match-meta {
+      grid-column: 1 / -1;
+    }
+    .modal.replay-glass > .row:first-child,
+    .replay-glass .vr-head {
+      margin-bottom: 8px;
+    }
+    .replay-glass .vr-help {
+      line-height: var(--hse-line-height-16);
+      margin-inline: 0;
+    }
+  }
+  @media (max-width: 364px) {
+    .public-header-inner {
+      padding-inline: 6px;
+    }
+    .signin-button svg {
+      display: none;
+    }
+    .public-header nav {
+      gap: 0;
+    }
+    .public-header nav > a {
+      padding-inline: 2px;
+    }
+  }
+}

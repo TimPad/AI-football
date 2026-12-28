@@ -808,4 +808,23 @@ describe('public match page', () => {
     expect(within(list).getByText('Гол · 3 : 2')).toBeInTheDocument();
     expect(within(list).getByText('Конец 1-го тайма · 1 : 1')).toBeInTheDocument();
   });
+  it('keeps glass controls usable with a missing WebGL context', async () => {
+    vi.stubGlobal('WebGL2RenderingContext', class {});
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const paths = stub(standard);
+    const user = userEvent.setup();
+    show(`/watch/matches/${A}?tab=events&period=2`);
+    const nav = await screen.findByRole('navigation', { name: 'Разделы матча' });
+    await waitFor(() => expect(nav).toHaveAttribute('data-glass-host'));
+    const players = within(nav).getByRole('link', { name: 'Составы' });
+    const href = players.getAttribute('href');
+    expect(href).toContain('tab=players');
+    await user.click(players);
+    expect(location).toBe(href);
+    expect(new URLSearchParams(location).get('period')).toBe('2');
+    expect(players).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'События' })).not.toHaveAttribute('aria-current');
+    expect(paths.every((path) => !path.includes('glass='))).toBe(true);
+    expect(screen.getByRole('link', { name: /К календарю матчей/ })).toHaveAttribute('href', `/`);
+  });
 });

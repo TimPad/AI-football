@@ -30,3 +30,17 @@ it('offers one sign-in entry that leads to either cabinet', () => {
   fireEvent.pointerDown(screen.getByText('Главная'));
   expect(screen.queryByRole('link', { name: /Организатор/ })).toBeNull();
 });
+
+it('links AI Football to the home page and keeps navigation independent of filters', () => {
+  render(
+    <MemoryRouter initialEntries={['/?day=2026-10-20&status=live']}>
+      <PublicShell />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('link', { name: 'AI Football' })).toHaveAttribute('href', '/');
+  expect(screen.getByRole('banner').querySelector('img')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Матчи' })).toHaveAttribute('href', '/');
+  expect(screen.getByRole('link', { name: 'Турниры' })).toHaveAttribute('href', '/watch/tournaments');
+  fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
+  expect(screen.getByRole('link', { name: /Организатор/ })).toHaveAttribute('href', '/tournaments');
+});

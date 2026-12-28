@@ -14,6 +14,8 @@
     "types:api": "openapi-typescript ../data/service/openapi.json -o src/api/types.ts --default-non-nullable false"
   },
   "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
     "lucide-react": "^0.577.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

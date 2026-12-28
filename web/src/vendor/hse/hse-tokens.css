@@ -1,0 +1,223 @@
+/**
+ * HSE Design System v1.5.0 - Official Design Tokens & Typography
+ * Национальный исследовательский университет «Высшая школа экономики»
+ *
+ * Точные значения из официального пакета @hse-design/tokens и документации:
+ * https://design-system.hse.ru/v1.5.0/src-tokens-typography
+ */
+
+:root {
+  /* ==========================================================================
+     1. Фирменные цвета (Brand Colors)
+     ========================================================================== */
+  --hse-color-brand-dark: #002d6e; /* Основной темно-синий */
+  --hse-color-brand-twilight: #0044b0; /* Сумеречный синий */
+  --hse-color-brand: #0050cf; /* Доминантный синий дизайн-системы (brand-1) */
+  --hse-color-brand-1: #0050cf; /* Базовый интерактивный */
+  --hse-color-brand-2: #3a74d0; /* Синий 2-го уровня */
+  --hse-color-brand-3: #8eb2ec; /* Синий 3-го уровня */
+  --hse-color-brand-4: #c2daff; /* Светло-синий 4-го уровня */
+  --hse-color-brand-5: #f0f5ff; /* Пастельная синяя подложка */
+
+  /* Полиграфический темный синий из брендбука (Pantone 287 C / CMYK 100 80 0 10) */
+  --hse-color-brand-print-navy: #102d69;
+
+  /* Удобные алиасы первого порядка для верстки */
+  --hse-color-primary: var(--hse-color-brand);
+  --hse-color-primary-dark: var(--hse-color-brand-dark);
+  --hse-color-primary-light: var(--hse-color-brand-2);
+  --hse-color-primary-subtle: var(--hse-color-brand-5);
+
+  /* ==========================================================================
+     2. Базовые цвета и поверхности (Base & Background Colors)
+     ========================================================================== */
+  --hse-color-base-black: #0f0f14; /* Фирменный черный текст */
+  --hse-color-base-white: #ffffff; /* Белый */
+
+  --hse-color-bg: #ffffff;
+  --hse-color-background-white: #ffffff;
+  --hse-color-background-gray-1: #edeff3; /* Фоновый серый 1 */
+  --hse-color-background-gray-2: #f8f9fb; /* Фоновый серый 2 (карточки, плашки) */
+
+  /* ==========================================================================
+     3. Серая палитра (Gray Dusk & Gray Morn)
+     ========================================================================== */
+  --hse-color-gray-dusk: #6b7a99; /* Вторичный текст */
+  --hse-color-gray-dusk-1: #6b7a99;
+  --hse-color-gray-dusk-2: #7c89a3;
+  --hse-color-gray-dusk-3: #a2a9b8;
+  --hse-color-gray-dusk-4: #c0c6d1;
+  --hse-color-gray-dusk-5: #f0f2f5;
+
+  --hse-color-gray-morn: #d3d8e6;
+  --hse-color-gray-morn-1: #d3d8e6; /* Границы hover */
+  --hse-color-gray-morn-2: #e1e4eb; /* Границы карточек по умолчанию */
+  --hse-color-gray-morn-3: #edeff3; /* Разделители */
+  --hse-color-gray-morn-4: #f5f6fa;
+
+  /* Текстовые алиасы */
+  --hse-color-text-primary: var(--hse-color-base-black);
+  --hse-color-text-secondary: var(--hse-color-gray-dusk);
+  --hse-color-text-muted: var(--hse-color-gray-dusk-2);
+  --hse-color-text-inverse: var(--hse-color-base-white);
+  --hse-color-border: var(--hse-color-gray-morn-2);
+  --hse-color-border-hover: var(--hse-color-gray-morn-1);
+
+  /* ==========================================================================
+     4. Системные цвета (System Status Colors)
+     ========================================================================== */
+  --hse-color-system-success: #28c75d;
+  --hse-color-system-success-dark: #228b45;
+  --hse-color-system-success-deepdark: #096237;
+  --hse-color-system-success-light: #e9f9ef;
+
+  --hse-color-system-error: #ff564e;
+  --hse-color-system-error-dark: #d82e2e;
+  --hse-color-system-error-deepdark: #b9212e;
+  --hse-color-system-error-light: #ffeeed;
+
+  --hse-color-system-warning: #f8b73f;
+  --hse-color-system-warning-dark: #e9a21d;
+  --hse-color-system-warning-deepdark: #8f5714;
+  --hse-color-system-warning-light: #fef8ec;
+
+  /* ==========================================================================
+     5. Акцентные цвета дизайн-системы (Accent Colors)
+     ========================================================================== */
+  --hse-color-accent-dodger: #27a3ff;
+  --hse-color-accent-dodger-dark: #008ef6;
+  --hse-color-accent-dodger-deepdark: #0065b0;
+  --hse-color-accent-dodger-2: #6cb4f5;
+  --hse-color-accent-dodger-3: #90c3f0;
+  --hse-color-accent-dodger-4: #c3ddf4;
+  --hse-color-accent-dodger-5: #ebf3fa;
+
+  --hse-color-accent-slateblue: #6e73f7;
+  --hse-color-accent-slateblue-dark: #6650ec;
+  --hse-color-accent-slateblue-deepdark: #581add;
+  --hse-color-accent-slateblue-2: #9497ff;
+  --hse-color-accent-slateblue-3: #b2b6ff;
+  --hse-color-accent-slateblue-4: #ccceff;
+  --hse-color-accent-slateblue-5: #f0f0fa;
+
+  --hse-color-accent-purple: #935ce5;
+  --hse-color-accent-purple-dark: #6929c4;
+  --hse-color-accent-purple-deepdark: #3b0b80;
+  --hse-color-accent-purple-2: #a37ff5;
+  --hse-color-accent-purple-3: #c2a9f9;
+  --hse-color-accent-purple-4: #d8c9fb;
+  --hse-color-accent-purple-5: #f3f0fa;
+
+  --hse-color-accent-red: #f0522b;
+  --hse-color-accent-red-dark: #e03a15;
+  --hse-color-accent-red-deepdark: #a42f15;
+  --hse-color-accent-red-2: #ff6c47;
+  --hse-color-accent-red-3: #ff8d70;
+  --hse-color-accent-red-4: #ffbead;
+  --hse-color-accent-red-5: #ffeeea;
+
+  --hse-color-accent-orange: #fa8500;
+  --hse-color-accent-orange-dark: #eb6d00;
+  --hse-color-accent-orange-deepdark: #964002;
+  --hse-color-accent-orange-2: #ff941a;
+  --hse-color-accent-orange-3: #ffb366;
+  --hse-color-accent-orange-4: #ffcc99;
+  --hse-color-accent-orange-5: #fff3e6;
+
+  --hse-color-accent-green: #00b86e;
+  --hse-color-accent-green-dark: #00a35f;
+  --hse-color-accent-green-deepdark: #0e603d;
+  --hse-color-accent-green-2: #49b88b;
+  --hse-color-accent-green-3: #86d1b3;
+  --hse-color-accent-green-4: #afe1cd;
+  --hse-color-accent-green-5: #ebf5f1;
+
+  /* ==========================================================================
+     6. Шрифтовые семейства и параметры (Typography Tokens)
+     ========================================================================== */
+  --hse-font-family-hse-sans: "HSE Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --hse-font-family-hse-slab: "HSE Slab", Georgia, "Times New Roman", serif;
+  --hse-font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Алиасы */
+  --hse-font-family-sans: var(--hse-font-family-hse-sans);
+  --hse-font-family-slab: var(--hse-font-family-hse-slab);
+  --hse-font-family-heading: var(--hse-font-family-hse-sans);
+
+  /* Шкала размеров шрифтов дизайн-системы */
+  --hse-font-size-56: 56px;
+  --hse-font-size-42: 42px;
+  --hse-font-size-32: 32px;
+  --hse-font-size-24: 24px;
+  --hse-font-size-20: 20px;
+  --hse-font-size-18: 18px; /* Оптимальный размер наборного текста */
+  --hse-font-size-16: 16px; /* Мелкий текст (для крайних случаев) */
+  --hse-font-size-14: 14px;
+  --hse-font-size-12: 12px;
+  --hse-font-size-9: 9px;
+
+  /* Интерлиньяж дизайн-системы */
+  --hse-line-height-64: 64px;
+  --hse-line-height-56: 56px;
+  --hse-line-height-40: 40px;
+  --hse-line-height-32: 32px;
+  --hse-line-height-28: 28px;
+  --hse-line-height-24: 24px;
+  --hse-line-height-20: 20px;
+  --hse-line-height-16: 16px;
+  --hse-line-height-12: 12px;
+  --hse-line-height-9: 9px;
+
+  /* Насыщенность */
+  --hse-font-weight-normal: 400;
+  --hse-font-weight-semibold: 600;
+
+  /* ==========================================================================
+     7. Радиусы скругления (Radius)
+     ========================================================================== */
+  --hse-radius-none: 0;
+  --hse-radius-small: 4px;
+  --hse-radius-medium: 8px;
+  --hse-radius-large: 12px;
+  --hse-radius-full: 9999px;
+
+  /* ==========================================================================
+     8. Тени (Shadows)
+     ========================================================================== */
+  --hse-shadow-default: 0 1px 2px rgba(106, 122, 152, 0.15);
+  --hse-shadow-dropdown: 0 1px 12px rgba(106, 122, 152, 0.12);
+  --hse-shadow-hover: 0 4px 24px rgba(106, 122, 152, 0.15);
+
+  /* ==========================================================================
+     9. Отступы (Spacing)
+     ========================================================================== */
+  --hse-spacing-small-3x: 8px;
+  --hse-spacing-small-2x: 12px;
+  --hse-spacing-small-x: 16px;
+  --hse-spacing-small: 24px;
+  --hse-spacing-medium: 32px;
+  --hse-spacing-medium-x: 40px;
+  --hse-spacing-large: 48px;
+  --hse-spacing-large-x: 64px;
+  --hse-spacing-large-2x: 72px;
+  --hse-spacing-large-3x: 96px;
+  --hse-spacing-large-4x: 124px;
+
+  /* ==========================================================================
+     10. Брейкпоинты и Сетка (Breakpoints & Grid)
+     ========================================================================== */
+  --hse-breakpoint-mobile-small: 320px;
+  --hse-breakpoint-mobile-large: 375px;
+  --hse-breakpoint-tablet-small: 768px;
+  --hse-breakpoint-tablet-large: 1024px;
+  --hse-breakpoint-desktop-small: 1280px;
+  --hse-breakpoint-desktop-medium: 1440px;
+  --hse-breakpoint-desktop-large: 1920px;
+
+  --hse-container-max: 1280px;
+  --hse-container-padding-mobile: 16px;
+  --hse-container-padding-tablet: 40px;
+  --hse-container-padding-desktop: 76px;
+
+  --hse-transition-quick: 0.2s ease-in-out;
+}

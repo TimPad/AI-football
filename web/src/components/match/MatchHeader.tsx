@@ -40,9 +40,11 @@ export function MatchHeader({
   scorers,
   scorersNote,
   compact = false,
+  back,
   children,
 }: {
   match: PublicMatch;
+  back?: { href: string; label: string; state?: unknown };
   resultNote?: string | null;
   tournamentHref?: string;
   scorers?: { home: HeaderScorer[]; away: HeaderScorer[] } | null;
@@ -56,11 +58,19 @@ export function MatchHeader({
   return (
     <header className={compact ? 'match-header match-compact' : 'match-header'}>
       <nav className="match-crumbs" aria-label="Путь">
-        <Link state={forward} to={tournamentHref ?? `/watch/tournaments/${m.tournament.id}`}>
-          {m.tournament.name}
-        </Link>
-        <span aria-hidden="true">/</span>
-        <span>Матчи</span>
+        {back && (
+          <Link to={back.href} state={back.state}>
+            {back.label}
+          </Link>
+        )}
+        {back?.label !== '← К турниру' && (
+          <>
+            {back && <span aria-hidden="true">·</span>}
+            <Link state={forward} to={tournamentHref ?? `/watch/tournaments/${m.tournament.id}`}>
+              {m.tournament.name}
+            </Link>
+          </>
+        )}
       </nav>
       <div className="match-scoreline">
         <span className="match-team home">

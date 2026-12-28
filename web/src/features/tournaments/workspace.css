@@ -17,8 +17,8 @@ td small {
   display: block;
 }
 
-.tournament-workspace > .section-nav {
-  margin-bottom: 16px;
+.tournament-workspace > .surface + .surface {
+  margin-top: 16px;
 }
 .tournament-name {
   display: flex;

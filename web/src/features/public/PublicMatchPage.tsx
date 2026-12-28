@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { PublicMatch } from '../../api/domain';
 import { STATIC_SITE, snapshotInfo } from '../../api/static';
@@ -7,6 +7,7 @@ import { MatchHeader } from '../../components/match/MatchHeader';
 import { SectionNavigation } from '../../components/match/SectionNavigation';
 import { Loading } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
+import { useGlass } from '../../components/useGlass';
 import { videoAliases, videoPortrait } from '../match-report/adapters';
 import { BOARD_NOTE, boardGoals, boardScorers } from '../match-report/board';
 import { STAT_GROUPS, type StatGroup } from '../match-report/facts';
@@ -20,6 +21,7 @@ import { resultNote } from '../protocol/PublicProtocolContent';
 import { Broadcast } from './Broadcast';
 import { MatchAside } from './MatchAside';
 import { loadPublicSection, SECTION_SOURCES } from './matchLoader';
+import { eventReplay, PublicReplays } from './PublicReplays';
 import { VideoSummary } from './VideoSummary';
 
 const SECTIONS = [
@@ -63,6 +65,7 @@ export function PublicMatchPage() {
 
 function MatchContent({ id }: { id: string }) {
   const location = useLocation();
+  const glass = useGlass();
   const href = location.pathname + location.search;
   const back = publicBack(location.state, href, ['team', 'tournament', 'calendar'], {
     href: '/',
@@ -162,18 +165,18 @@ function MatchContent({ id }: { id: string }) {
   const board = boardGoals(sources.cv.status === 'ready' ? sources.cv.value : null, protocol);
   return (
     <>
-      <Link className="breadcrumb" to={back.href} state={back.state}>
-        {back.label}
-      </Link>
       <MatchHeader
         match={match}
         compact={tab === 'stats' || tab === 'players'}
+        back={back}
         resultNote={note}
         scorers={protocol ? (board ? boardScorers(protocol, board) : goalScorers(protocol)) : null}
         scorersNote={board ? `Минуты голов — ${BOARD_NOTE}` : null}
       >
+        <PublicReplays match={match} glass={glass} />
         <SectionNavigation
           label="Разделы матча"
+          matchHeader
           items={SECTIONS.filter((s) => hasSection(match, s.id))}
           selected={tab}
           onSelect={(value) => navigate({ tab: value })}
@@ -194,6 +197,7 @@ function MatchContent({ id }: { id: string }) {
       )}
       <MatchReport
         match={match}
+        renderReplay={(id) => eventReplay(match, id, (n) => navigate({ replay: String(n), eyes: null }, true))}
         model={model}
         section={tab}
         group={group}

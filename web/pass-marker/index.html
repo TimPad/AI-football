@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#002d6e">
+  <title>Разметка матча</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/hse/hse-tokens.css">
+  <link rel="stylesheet" href="/hse/fonts.css">
+  <link rel="stylesheet" href="/marker.css">
+  <script type="module" src="/marker.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Разметка матча</h1>
+    <label class="picker"><select id="match" aria-label="Матч" disabled><option>Загружаем матчи…</option></select></label>
+    <div class="tools">
+      <span id="save" role="status">Загрузка…</span>
+      <button type="button" id="retry" hidden>Повторить</button>
+      <button type="button" id="reload" hidden>Открыть с диска</button>
+      <button type="button" id="help" title="Горячие клавиши" aria-label="Горячие клавиши">
+        <svg width="21" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="5" width="22" height="14" rx="3"/><path d="M5 9h.6M9 9h.6M13 9h.6M17 9h.6M5 12h.6M9 12h.6M13 12h.6M17 12h.6M8 15h8"/></svg>
+      </button>
+      <button type="button" id="export" disabled><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Экспорт</button>
+    </div>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <main>
+    <section class="work" aria-label="Разметка видео">
+      <div class="player">
+        <div class="screen">
+          <video id="film" width="1920" height="1080" playsinline muted preload="auto" aria-label="Запись матча"></video>
+          <button type="button" id="surface" aria-label="Воспроизвести или поставить на паузу"></button>
+          <div id="toast" role="status" hidden></div>
+        </div>
+        <div class="bar">
+          <div class="clock"><output id="clock">00:00.000</output><span id="duration"></span><span id="frame">Кадр —</span></div>
+          <div class="line"><canvas id="marks" aria-hidden="true"></canvas>
+            <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Позиция видео" disabled>
+          </div>
+          <div class="controls">
+            <button type="button" id="play" aria-label="Воспроизвести" title="Воспроизведение · Пробел" disabled>
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" d="M6 4l13 8-13 8z"/></svg>
+            </button>
+            <div class="buttons">
+              <button type="button" id="back5" title="Назад на 5 секунд · Shift + ←" aria-label="Назад на 5 секунд">−5 с</button>
+              <button type="button" id="back" title="Предыдущий кадр · ←" aria-label="Предыдущий кадр"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5 9 12l10 7z"/></svg></button>
+              <button type="button" id="next" title="Следующий кадр · →" aria-label="Следующий кадр"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l10 7-10 7z"/></svg></button>
+              <button type="button" id="next5" title="Вперёд на 5 секунд · Shift + →" aria-label="Вперёд на 5 секунд">+5 с</button>
+            </div>
+            <div class="buttons" id="halves"></div>
+            <div class="buttons speed">
+              <button type="button" id="slower" title="Медленнее · ↓" aria-label="Медленнее">−</button>
+              <button type="button" id="normal" title="Обычная скорость" aria-label="Обычная скорость">1×</button>
+              <button type="button" id="faster" title="Быстрее · ↑" aria-label="Быстрее">+</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" id="pass" class="pass" aria-keyshortcuts="1" disabled><kbd>1</kbd>Передача</button>
+        <button type="button" id="shot" class="shot" aria-keyshortcuts="2" disabled><kbd>2</kbd>Удар</button>
+      </div>
+      <div class="keys"><span><kbd>Пробел</kbd> Пауза</span><span><kbd>←</kbd> <kbd>→</kbd> По кадру</span><span><kbd>↓</kbd> <kbd>↑</kbd> Скорость</span><span><kbd>⌘ Z</kbd> Отмена</span></div>
+    </section>
+    <aside aria-label="Журнал разметки">
+      <div class="heading"><h2>События <span id="count">0</span></h2>
+      <div class="buttons">
+        <button type="button" id="undo" aria-label="Отменить действие" title="Отменить · ⌘ Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 10l6 6M4 10h10q7 0 7 9"/></svg></button>
+        <button type="button" id="redo" aria-label="Повторить действие" title="Повторить · ⇧ ⌘ Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4 6 6-6 6M20 10H10q-7 0-7 9"/></svg></button>
+      </div></div>
+      <div class="totals">
+        <button type="button" id="passes" aria-pressed="false" class="pass">Передачи <b>0</b></button>
+        <button type="button" id="shots" aria-pressed="false" class="shot">Удары <b>0</b></button>
+      </div>
+      <div id="empty"><svg width="39" height="39" viewBox="0 0 40 40" aria-hidden="true"><path d="M3 19h34M3 14v10M37 14v10M12 9v20M28 9v20"/><circle cx="20" cy="19" r="4"/></svg><strong>Пока нет отметок</strong><p>Нажмите 1 в момент передачи или 2 в момент удара.</p></div>
+      <ol id="list" aria-label="Отметки по времени"></ol>
+      <div id="edit" hidden>
+        <div class="heading"><strong id="selected"></strong><button type="button" id="closeEdit" aria-label="Снять выделение">×</button></div>
+        <div class="edits"><button type="button" id="move" disabled>На текущий кадр</button><button type="button" id="swap">Сменить тип</button><button type="button" id="del">Удалить</button></div>
+      </div>
+    </aside>
+  </main>
+  <dialog id="guide" aria-labelledby="helpTitle"><form method="dialog">
+    <div class="heading"><h2 id="helpTitle">Горячие клавиши</h2><button type="submit" aria-label="Закрыть">×</button></div>
+    <dl><dt>1 / 2</dt><dd>Передача / удар</dd><dt>Пробел</dt><dd>Пуск и пауза</dd>
+      <dt>← / →</dt><dd>Шаг на один кадр с паузой</dd><dt>Shift + ← / →</dt><dd>Назад или вперёд на 5 секунд</dd>
+      <dt>↓ / ↑</dt><dd>Медленнее или быстрее</dd><dt>⌘ Z / Ctrl Z</dt><dd>Отменить действие</dd>
+      <dt>Esc</dt><dd>Снять выделение</dd></dl>
+    <p>Ставьте отметку в момент удара по мячу. Видео продолжит идти. Вторая цифра на том же кадре заменит тип события.</p>
+    <p>Нажмите на событие в журнале, чтобы вернуться к нему. Стрелками найдите точный момент и нажмите «На текущий кадр».</p>
+    <p>Разметка сохраняется на этом компьютере отдельно для каждого видео. Время отсчитывается от начала файла.</p>
+  </form></dialog>
+  <dialog id="downloads" aria-labelledby="exportsTitle"><form method="dialog">
+    <div class="heading"><h2 id="exportsTitle">Экспорт событий</h2><button type="submit" aria-label="Закрыть">×</button></div>
+    <p id="exportNote"></p>
+    <div class="downloads"><button type="button" id="csv">CSV</button><button type="button" id="json">JSON</button><button type="button" id="parquet">Parquet</button></div>
+    <p>CSV — для таблиц, JSON — для копии разметки, Parquet — для анализа в проекте. Номер первого кадра в файлах равен нулю.</p>
+  </form></dialog>
+</body></html>

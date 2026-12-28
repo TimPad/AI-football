@@ -2,7 +2,10 @@ import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { STATIC_SITE, snapshotInfo } from '../../api/static';
+import { Brand } from '../../components/Brand';
+import { ThemePicker } from '../../components/Theme';
 import './shell.css';
+import './hse.css';
 
 export function PublicShell() {
   const { pathname } = useLocation();
@@ -14,9 +17,7 @@ export function PublicShell() {
       </a>
       <header className="public-header">
         <div className="public-header-inner">
-          <Link className="app-logo" aria-label="AI Football" to="/">
-            <b>AI</b> <span>Football</span>
-          </Link>
+          <Brand />
           <nav aria-label="Навигация зрителя">
             <Link
               to="/"
@@ -26,6 +27,7 @@ export function PublicShell() {
               Матчи
             </Link>
             <NavLink to="/watch/tournaments">Турниры</NavLink>
+            <ThemePicker />
             {!STATIC_SITE && <SignInMenu />}
           </nav>
         </div>

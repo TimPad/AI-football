@@ -1,0 +1,336 @@
+/* Базовое оформление Liquid Glass для шапки матча и плеера. */
+.match-header:has(> .section-nav[data-glass-host]) {
+  --glass-edge: 1px solid #ffffff3d;
+  background:
+    radial-gradient(circle at 0% 50%, transparent 122px, var(--marking) 123px 124px, transparent 125px),
+    radial-gradient(circle at 100% 50%, transparent 122px, var(--marking) 123px 124px, transparent 125px),
+    radial-gradient(ellipse at 86% 100%, var(--pitch-light), transparent 56%),
+    radial-gradient(ellipse at 12% 0%, var(--pitch-shade), transparent 56%), var(--pitch-gradient);
+  border: 0;
+  padding-bottom: 16px;
+  overflow: clip;
+}
+.match-header:has(> .section-nav[data-glass-host]) a:hover {
+  color: var(--accent);
+}
+.match-header:has(> .section-nav[data-glass-host]) .match-score {
+  font-size: 32px;
+}
+.match-header:has(> .section-nav[data-glass-host]) .match-status {
+  color: var(--accent);
+}
+.match-header button.public-replays[data-glass-host] {
+  margin-top: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.public-replays[data-glass-host] span {
+  color: white;
+  background: var(--hse-color-brand);
+}
+.match-header .section-nav[data-glass-host] {
+  background: var(--glass-bg);
+  border: var(--glass-edge);
+  padding: 4px;
+  border-radius: 32px;
+  overflow: visible;
+}
+.match-header .section-nav[data-glass-host] a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 20px;
+  margin: 0;
+  border: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Выбранный элемент всегда виден, даже если WebGL недоступен. */
+.match-header .section-nav[data-glass-host] a,
+.replay-glass .vr-modes button[aria-pressed] {
+  position: relative;
+  isolation: isolate;
+  border-radius: 28px;
+}
+.replay-glass .vr-modes button[aria-pressed] {
+  flex: 1 0 auto;
+}
+.section-nav:where([data-glass-host]) [data-glass-highlight],
+.replay-glass [data-glass-highlight] {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--hse-color-base-white);
+  box-shadow: 0 2px 6px #051c2633;
+}
+.section-nav[data-glass-moving] [data-glass-highlight],
+.replay-glass [data-glass-moving] [data-glass-highlight] {
+  opacity: 0;
+}
+.match-header .section-nav[data-glass-host]:not([data-glass-traveling]) a[aria-current] {
+  color: var(--hse-color-brand);
+}
+
+.modal.replay-glass {
+  display: flex;
+  flex-direction: column;
+  --glass-bg: var(--accent-soft);
+  --glass-edge: 1px solid var(--border);
+  background: var(--surface);
+  padding: 16px 20px;
+  border-radius: var(--radius-card);
+  border: var(--glass-edge);
+  box-shadow: var(--hse-shadow-hover);
+  overflow-x: hidden;
+}
+.modal.replay-glass > * {
+  flex: none;
+}
+.modal.replay-glass > .row:first-child {
+  flex-wrap: nowrap;
+}
+.modal.replay-glass > .row button {
+  flex: none;
+}
+.replay-glass > .row:first-child h2 {
+  min-width: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.modal.replay-glass > .row button,
+.modal.replay-glass :is(.vr-head, .vr-transport, .vr-modes) :is(select, button) {
+  min-height: 40px;
+  min-width: 40px;
+  border-radius: 24px;
+  background: var(--glass-bg);
+  border: var(--glass-edge);
+  color: var(--text);
+}
+.modal.replay-glass :is(.vr-head, .vr-transport) select {
+  padding-inline: 12px;
+  background: var(--surface);
+}
+.replay-glass .vr-head {
+  gap: 8px;
+}
+.modal.replay-glass .vr-head .vr-label-toggle[aria-pressed="true"],
+.modal.replay-glass .vr-transport button.vr-play {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+/* После запуска WebGL библиотека делает фон кнопки прозрачным.
+   Сохраняем под линзой синюю подложку для контраста белого значка. */
+.replay-glass .vr-play[data-glass-ready]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -2;
+  background: var(--accent-strong);
+}
+
+.replay-glass .vr-play > canvas {
+  opacity: 0.42;
+}
+/* Высота поля зависит от места, оставшегося после панелей и подсказок. */
+.modal.replay-glass > .vr-stage {
+  flex-shrink: 1;
+  border-radius: var(--radius);
+  height: min(53vw, 565px);
+  min-height: 220px;
+  box-shadow: 0 0 0 1px #ffffff24;
+}
+.modal.viewer-replay.replay-glass .vr-stage > canvas {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+.replay-glass .vr-transport,
+.modal.replay-glass fieldset.vr-modes {
+  background: var(--glass-bg);
+  border: var(--glass-edge);
+  border-radius: 28px;
+  padding: 4px;
+  gap: 4px;
+}
+.replay-glass .vr-transport {
+  margin: 12px 0 8px;
+}
+.replay-glass .vr-transport .vr-play svg {
+  fill: currentColor;
+}
+.modal.replay-glass .vr-transport button.vr-frame,
+.modal.replay-glass .vr-modes button,
+.modal.replay-glass .vr-modes button[aria-pressed] {
+  border: 0;
+  background: transparent;
+}
+.replay-glass .vr-transport input[type="range"] {
+  appearance: none;
+  background:
+    linear-gradient(to right, var(--accent) var(--played), var(--hse-color-brand-3) var(--played)) center / 100% 5px
+    no-repeat;
+  border: 0;
+  accent-color: var(--accent);
+}
+.replay-glass .vr-transport input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    inset 0 1px 2px white,
+    0 1px 4px #031d2a80;
+}
+.replay-glass .vr-transport input[type="range"]::-moz-range-thumb {
+  background: var(--accent);
+  border: none;
+}
+.replay-glass .vr-time {
+  margin-inline: 8px;
+}
+.modal.replay-glass fieldset.vr-modes {
+  overflow: clip;
+  overflow-clip-margin: 10px;
+}
+.replay-glass .vr-modes [data-glass-highlight] {
+  background: var(--accent);
+}
+.modal.replay-glass .vr-modes:not([data-glass-moving]) button[aria-pressed="true"] {
+  color: var(--accent-ink);
+}
+.replay-glass .vr-help {
+  font-size: 12px;
+  margin: 8px 4px 0;
+  gap: 4px;
+  text-wrap: pretty;
+}
+.modal.replay-glass .vr-help a {
+  color: var(--link);
+}
+.modal.replay-glass .vr-message button {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+@media (hover: hover) {
+  .modal.replay-glass .vr-modes button:not([aria-pressed="true"]):hover,
+  .modal.replay-glass .vr-transport button.vr-frame:hover {
+    background: var(--surface);
+  }
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .modal.replay-glass > .row button,
+  .modal.replay-glass :is(.vr-head, .vr-transport, .vr-modes) :is(select, button),
+  .modal.replay-glass .vr-xyz,
+  .match-header .section-nav[data-glass-host] a,
+  .match-header button.public-replays[data-glass-host] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .replay-glass .vr-transport input[type="range"] {
+    height: 44px;
+  }
+}
+@media (max-width: 760px) {
+  .match-header:has(> .section-nav[data-glass-host]) .match-scoreline {
+    width: 100%;
+    align-items: start;
+    gap: 8px;
+  }
+  .match-header:has(> .section-nav[data-glass-host]) .match-team {
+    flex-direction: column;
+    justify-content: flex-start;
+    text-align: center;
+    font-size: 14px;
+    gap: 4px;
+  }
+  .match-header:has(> .section-nav[data-glass-host]) .match-team.away .crest {
+    order: -1;
+  }
+  .match-header:has(> .section-nav[data-glass-host]) .match-meta {
+    text-align: center;
+    text-wrap: balance;
+  }
+  .match-header:has(> .section-nav[data-glass-host]) .match-scorers {
+    font-size: 12px;
+    gap: 8px;
+  }
+  .match-header:has(> .section-nav[data-glass-host]) .match-scorers .num {
+    white-space: nowrap;
+  }
+  .match-header:has(> .section-nav[data-glass-host]) .match-score {
+    font-size: 24px;
+  }
+  .match-header .section-nav[data-glass-host] {
+    gap: 0;
+    padding: 2px;
+    max-width: calc(100% + 16px);
+  }
+  .match-header .section-nav[data-glass-host] a {
+    font-size: clamp(11px, 3.3vw, 14px);
+    padding-inline: clamp(3px, 1.65vw, 12px);
+  }
+  .modal.replay-glass {
+    padding: 12px;
+  }
+  .modal.replay-glass > .vr-stage {
+    height: min(46dvh, 400px);
+    min-height: clamp(180px, 26dvh, 220px);
+  }
+  .modal.replay-glass .vr-head {
+    gap: 6px;
+  }
+  .modal.replay-glass .vr-head select {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 4px;
+  }
+  .modal.replay-glass .vr-eyes select:nth-child(2) {
+    flex: 0 0 74px;
+  }
+  .replay-glass .vr-time {
+    margin-inline: 4px;
+  }
+  .modal.replay-glass .vr-transport select {
+    padding-inline: 4px;
+  }
+  .modal.replay-glass fieldset.vr-modes {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) repeat(2, minmax(0, 1fr)) 44px;
+    border-radius: 22px;
+  }
+  .modal.replay-glass .vr-modes button {
+    min-width: 0;
+    font-size: 12px;
+    padding: 4px 2px;
+    gap: 4px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+  .replay-glass .vr-modes button:last-child {
+    grid-area: 1 / 4 / 3 / 5;
+    align-self: center;
+    width: 44px;
+  }
+  .replay-glass .vr-modes svg.lucide-eye {
+    display: none;
+  }
+}
+@media (max-width: 470px) {
+  .modal.replay-glass .vr-head:not(.vr-eyes) {
+    display: grid;
+    grid-template-columns: 44px 1fr 1fr 44px;
+  }
+  .modal.replay-glass .vr-head:not(.vr-eyes) :is(select, .vr-label-toggle, .vr-share) {
+    grid-column: span 2;
+    width: 100%;
+  }
+  .modal.replay-glass .vr-head :is(.vr-label-toggle, .vr-share) span {
+    display: inline;
+  }
+}

@@ -8,6 +8,8 @@
       "!!**/dist-static",
       "!!**/test-results",
       "!!**/playwright-report",
+      // Не переформатируем исходники Liquid Glass. Адаптация описана в README поставщика.
+      "!!src/vendor/liquid-glass",
       "!src/api/types.ts",
       "!package-lock.json"
     ]

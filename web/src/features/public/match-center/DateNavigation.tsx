@@ -1,22 +1,36 @@
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { ComponentType } from 'react';
 import { ZONE } from '../../../components/match/MatchRow';
 import { useSelectedStrip } from '../../../components/useSelectedStrip';
 import { localDay, shiftDay } from '../../matches/timezone';
 
 export { ZONE };
 export const today = () => localDay(new Date().toISOString(), ZONE);
-export function DateNavigation({ day, onDayChange }: { day: string; onDayChange: (d: string) => void }) {
+export function DateNavigation({
+  day,
+  onDayChange,
+  Glass,
+}: {
+  day: string;
+  onDayChange: (d: string) => void;
+  Glass?: ComponentType<{ track?: boolean }>;
+}) {
   const strip = useSelectedStrip<HTMLDivElement>(day);
   const current = today();
-  const label = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(
-    new Date(day + 'T12:00:00Z'),
-  );
+  const date = new Date(day + 'T12:00:00Z');
+  const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' }).format(date);
+  const label = `${month[0].toUpperCase()}${month.slice(1)} ${day.slice(0, 4)}`;
+  const host = Glass ? '' : undefined;
   return (
-    <div className="center-dates">
+    <div className={Glass ? 'center-dates calendar-glass' : 'center-dates'}>
       <div className="center-date-head">
         <h2>{label}</h2>
-        <button onClick={() => onDayChange(today())}>Сегодня</button>
-        <label className="center-date-picker">
+        <button type="button" data-glass-host={host} onClick={() => onDayChange(today())}>
+          {Glass && <Glass />}
+          Сегодня
+        </button>
+        <label className="center-date-picker" data-glass-host={host}>
+          {Glass && <Glass />}
           <CalendarDays />
           <span className="sr-only">Выбрать дату</span>
           <input
@@ -32,13 +46,16 @@ export function DateNavigation({ day, onDayChange }: { day: string; onDayChange:
       <div className="center-date-strip">
         <button
           type="button"
+          data-glass-host={host}
           className="icon-button"
           aria-label="Предыдущий день"
           onClick={() => onDayChange(shiftDay(day, -1))}
         >
+          {Glass && <Glass />}
           <ChevronLeft />
         </button>
-        <div ref={strip} className="center-date-days">
+        <div ref={strip} className="center-date-days" data-glass-host={host}>
+          {Glass && <Glass track />}
           {Array.from({ length: 7 }, (_, i) => shiftDay(day, i - 3)).map((d) => (
             <button
               type="button"
@@ -54,10 +71,12 @@ export function DateNavigation({ day, onDayChange }: { day: string; onDayChange:
         </div>
         <button
           type="button"
+          data-glass-host={host}
           className="icon-button"
           aria-label="Следующий день"
           onClick={() => onDayChange(shiftDay(day, 1))}
         >
+          {Glass && <Glass />}
           <ChevronRight />
         </button>
       </div>

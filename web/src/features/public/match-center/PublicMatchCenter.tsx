@@ -6,6 +6,7 @@ import type { PublicMatch, PublicTournament } from '../../../api/domain';
 import type { components } from '../../../api/types';
 import { ErrorBox, Loading, Modal } from '../../../components/ui';
 import { useDocumentTitle } from '../../../components/useDocumentTitle';
+import { useGlass } from '../../../components/useGlass';
 import { useQueryPatch } from '../../navigation/useQueryPatch';
 import { DateNavigation, today } from './DateNavigation';
 import { useNarrowScreen, usePublicRequest, useWideScreen } from './request';
@@ -13,14 +14,16 @@ import { TournamentLeaders } from './TournamentLeaders';
 import { TournamentMatchGroup } from './TournamentMatchGroup';
 import { MatchShortList, UpcomingMatches } from './UpcomingMatches';
 import './match-center.css';
+import './calendar-glass.css';
 
 type Day = components['schemas']['PublicMatchDayPage'];
 const STATUSES = [
-  ['all', 'Все'],
-  ['live', 'Идут'],
-  ['upcoming', 'Предстоящие'],
-  ['finished', 'Завершённые'],
+  { value: 'all', label: 'Все' },
+  { value: 'live', label: 'Идут' },
+  { value: 'upcoming', label: 'Предстоящие' },
+  { value: 'finished', label: 'Завершённые' },
 ];
+
 function validDay(value: string | null) {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + 'T12:00:00Z'));
 }
@@ -29,9 +32,11 @@ const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) =>
 
 export function PublicMatchCenter() {
   const [params, update] = useQueryPatch();
+  const glass = useGlass();
   const [initialDay] = useState(today);
   const day = validDay(params.get('day')) ? params.get('day')! : initialDay;
-  const status = STATUSES.some(([s]) => s === params.get('status')) ? params.get('status')! : 'all';
+  const selectedStatus = STATUSES.find(({ value }) => value === params.get('status')) ?? STATUSES[0];
+  const status = selectedStatus.value;
   const tid = params.get('tournament_id') ?? '';
   const q = params.get('q') ?? '';
   const [search, setSearch] = useState(q);
@@ -109,19 +114,26 @@ export function PublicMatchCenter() {
       <Link to="/watch/tournaments">Каталог турниров →</Link>
     </>
   );
-  const statusControl = (
-    <div className="segmented" role="group" aria-label="Статус матчей">
-      {STATUSES.map(([value, label]) => (
-        <button
-          key={value}
-          aria-pressed={status === value}
-          onClick={() => change({ status: value === 'all' ? null : value })}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
+  const changeStatus = (value: string) => change({ status: value === 'all' ? null : value });
+  const statusControl =
+    glass && !narrow ? (
+      <glass.GlassTabs
+        className="calendar-status"
+        highlightClassName="calendar-selection"
+        aria-label="Статус матчей"
+        options={STATUSES}
+        value={status}
+        onValueChange={changeStatus}
+      />
+    ) : (
+      <div className="segmented" role="group" aria-label="Статус матчей">
+        {STATUSES.map(({ value, label }) => (
+          <button type="button" key={value} aria-pressed={status === value} onClick={() => changeStatus(value)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    );
   const searchForm = (
     <form onSubmit={find} className="center-search">
       <input
@@ -161,7 +173,7 @@ export function PublicMatchCenter() {
             <span className="muted small">Время московское</span>
           )}
         </div>
-        <DateNavigation day={day} onDayChange={(d) => change({ day: d })} />
+        <DateNavigation day={day} onDayChange={(d) => change({ day: d })} Glass={glass?.DateGlass} />
         {!narrow && (
           <div className="center-filterbar">
             {statusControl}
@@ -175,7 +187,7 @@ export function PublicMatchCenter() {
                 tournamentName,
                 q,
                 params.has('team_id') ? 'Выбрана команда' : '',
-                narrow && status !== 'all' ? STATUSES.find(([s]) => s === status)![1] : '',
+                narrow && status !== 'all' ? selectedStatus.label : '',
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -223,7 +235,7 @@ export function PublicMatchCenter() {
           {leaders ? (
             <TournamentLeaders tournamentId={leaders} tick={tick} />
           ) : (
-            <p className="muted">Выберите турнир, чтобы увидеть его лидеров.</p>
+            <p className="muted">Пять лучших игроков по опубликованному рейтингу</p>
           )}
         </details>
       </aside>

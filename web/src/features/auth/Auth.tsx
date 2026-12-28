@@ -1,7 +1,9 @@
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { api, post, setCsrf } from '../../api/client';
 import type { Session } from '../../api/domain';
+import { Brand } from '../../components/Brand';
+import { ThemePicker } from '../../components/Theme';
 import { ErrorBox, Field } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
 
@@ -108,9 +110,8 @@ export function Login() {
   }
   return (
     <main className="login">
-      <Link className="login-brand" to="/">
-        <b>AI</b> Football
-      </Link>
+      <ThemePicker />
+      <Brand />
       <form className="surface" onSubmit={submit}>
         <h1>Кабинет организатора</h1>
         <p className="muted">Турниры, команды и протоколы матчей</p>

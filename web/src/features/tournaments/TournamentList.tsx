@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { all, api, post } from '../../api/client';
 import type { Tournament } from '../../api/domain';
+import { GlassHighlight, GlassSwitch } from '../../components/GlassSwitch';
 import { ListSearch, matchesSearch } from '../../components/ListSearch';
 import { Empty, ErrorBox, Field, Loading, useLoad } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
@@ -122,24 +123,16 @@ export function TournamentList() {
         </Link>
       </div>
       <div className="list-tools">
-        <div className="tabs">
-          <button
-            type="button"
-            aria-pressed={!archive}
-            className={!archive ? 'active' : ''}
-            onClick={() => setArchive(false)}
-          >
-            Действующие
-          </button>
-          <button
-            type="button"
-            aria-pressed={archive}
-            className={archive ? 'active' : ''}
-            onClick={() => setArchive(true)}
-          >
-            Архив
-          </button>
-        </div>
+        <fieldset className="tournament-filter" aria-label="Состояние турниров">
+          <GlassSwitch value={archive ? 'archive' : 'current'} backdrop=".tournament-filter">
+            <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>
+              {!archive && <GlassHighlight />}Действующие
+            </button>
+            <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>
+              {archive && <GlassHighlight />}Архив
+            </button>
+          </GlassSwitch>
+        </fieldset>
         <ListSearch label="Найти турнир" value={search} onChange={setSearch} />
       </div>
       <section className="surface tournaments-results">

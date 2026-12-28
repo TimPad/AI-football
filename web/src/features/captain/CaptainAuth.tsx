@@ -2,6 +2,8 @@ import { createContext, type FormEvent, type ReactNode, useContext, useEffect, u
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { ApiError, api, post, setCsrf } from '../../api/client';
 import type { components } from '../../api/types';
+import { Brand } from '../../components/Brand';
+import { ThemePicker } from '../../components/Theme';
 import { ErrorBox, Field } from '../../components/ui';
 import { useDocumentTitle } from '../../components/useDocumentTitle';
 import { useDraft } from '../protocol/drafts';
@@ -109,9 +111,8 @@ export function CaptainLogin() {
   }
   return (
     <main className="login">
-      <Link className="login-brand" to="/">
-        <b>AI</b> Football
-      </Link>
+      <ThemePicker />
+      <Brand />
       <form className="surface" onSubmit={submit}>
         <h1>Кабинет команды</h1>
         <p className="muted">Состав, заявки и проверка игроков вашей команды</p>
@@ -156,9 +157,8 @@ export function CaptainRegister() {
   }
   return (
     <main className="login">
-      <Link className="login-brand" to="/">
-        <b>AI</b> Football
-      </Link>
+      <ThemePicker />
+      <Brand />
       {sent ? (
         <section className="surface">
           <h1>Проверьте почту</h1>
@@ -258,9 +258,8 @@ export function CaptainTokenPage({ kind }: { kind: 'verify' | 'reset' | 'invitat
     return <Navigate replace to="/captain/login" state={{ from: location.pathname + location.hash }} />;
   return (
     <main className="login">
-      <Link className="login-brand" to="/">
-        <b>AI</b> Football
-      </Link>
+      <ThemePicker />
+      <Brand />
       <section className="surface">
         <h1>
           {message ||

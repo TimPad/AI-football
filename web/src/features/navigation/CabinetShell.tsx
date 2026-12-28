@@ -1,6 +1,8 @@
 import { BookOpen, ChevronDown, ExternalLink, LogOut, MapPin, Menu, Trophy, UserRound, Users, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Brand } from '../../components/Brand';
+import { ThemePicker } from '../../components/Theme';
 import { useAuth } from '../auth/Auth';
 import { RailContext } from './rail';
 import './shell.css';
@@ -110,9 +112,7 @@ export function CabinetShell() {
         >
           {open ? <X /> : <Menu />}
         </button>
-        <NavLink className="app-logo" to="/tournaments">
-          <b>AI</b> Football
-        </NavLink>
+        <Brand to="/tournaments" />
         <nav className="cabinet-global" aria-label="Кабинет">
           <NavLink to="/tournaments" end>
             <Trophy />
@@ -125,6 +125,7 @@ export function CabinetShell() {
             <ExternalLink />
             Открыть сайт
           </NavLink>
+          <ThemePicker />
           <span className="cabinet-user">
             <UserRound />
             <span>

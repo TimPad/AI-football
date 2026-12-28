@@ -1,10 +1,10 @@
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  font-family: var(--hse-font-family-sans);
   color: var(--text);
   background: var(--app-bg);
   font-synthesis: none;
   font-weight: 400;
-  --nav: #12212b;
+  --nav: var(--hse-color-brand-dark);
   --muted: var(--text-muted);
   --line: var(--border);
 }
@@ -32,13 +32,13 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 8px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   color: inherit;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   min-height: 40px;
   white-space: normal;
@@ -52,6 +52,7 @@ button:disabled {
   cursor: default;
 }
 button.primary {
+  font-weight: var(--hse-font-weight-semibold);
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
@@ -112,7 +113,7 @@ a {
   text-decoration: none;
 }
 a:hover {
-  color: var(--ok);
+  color: var(--link);
   text-decoration: underline;
 }
 h1,
@@ -122,25 +123,22 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: clamp(1.5rem, 1.25rem + 1vw, 2rem);
-  font-weight: 680;
-  letter-spacing: -0.033em;
-  line-height: 1.18;
-  overflow-wrap: anywhere;
+  font-size: var(--font-h1);
+  font-weight: var(--hse-font-weight-semibold);
+  line-height: var(--hse-line-height-40);
 }
 h2 {
   font-size: 20px;
-  letter-spacing: -0.35px;
-  font-weight: 620;
+  font-weight: 600;
 }
 h3 {
   font-size: 16px;
-  font-weight: 620;
-  margin: 24px 0 14px;
+  font-weight: 600;
+  margin: 24px 0 16px;
 }
 p {
   line-height: 1.6;
-  margin: 8px 0 18px;
+  margin: 8px 0 16px;
 }
 .muted {
   color: var(--muted);
@@ -150,13 +148,13 @@ p {
   font-weight: 600;
 }
 .dot {
-  padding: 0 10px;
+  padding: 0 8px;
 }
 .breadcrumb {
   display: block;
   font-size: 13px;
   color: var(--muted);
-  margin-bottom: 22px;
+  margin-bottom: 24px;
 }
 .page-head {
   display: flex;
@@ -166,7 +164,7 @@ p {
   margin-bottom: 28px;
 }
 .page-head p {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
 }
 .tabs {
   display: flex;
@@ -180,13 +178,13 @@ p {
   background: transparent;
   border-radius: 0;
   min-height: 46px;
-  padding: 0 0 15px;
+  padding: 0 0 16px;
   color: var(--muted);
   white-space: nowrap;
 }
 .tabs button.active {
   color: var(--text);
-  box-shadow: inset 0 -3px var(--accent);
+  box-shadow: inset 0 -3px var(--accent-line);
 }
 .surface {
   background: var(--surface);
@@ -204,17 +202,17 @@ p {
   justify-content: space-between;
   align-items: center;
   gap: 20px;
-  margin-bottom: 22px;
+  margin-bottom: 24px;
 }
 .panel-head p {
-  margin: 7px 0 0;
+  margin: 8px 0 0;
 }
 .calendar .panel-head {
   padding: 28px 28px 0;
 }
 .filters {
   display: flex;
-  gap: 14px;
+  gap: 16px;
   align-items: flex-end;
   padding: 0 28px 24px;
 }
@@ -228,10 +226,10 @@ p {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   font-size: 13px;
   color: var(--text-muted);
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   min-width: 0;
 }
 .field input,
@@ -242,9 +240,9 @@ p {
   min-width: 0;
   color: var(--text);
   background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  padding: 10px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  padding: 8px 12px;
   min-height: 40px;
   font-size: 14px;
 }
@@ -255,9 +253,9 @@ p {
 .check {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   font-size: 14px;
-  margin: 14px 0;
+  margin: 16px 0;
   line-height: 1.5;
 }
 .check input {
@@ -299,7 +297,7 @@ th {
   font-size: 12px;
   color: var(--muted);
   background: var(--surface-2);
-  padding: 14px 18px;
+  padding: 12px 16px;
   border-block: 1px solid var(--line);
   white-space: nowrap;
   font-weight: 600;
@@ -330,15 +328,15 @@ td .strong {
 .status {
   display: inline-block;
   font-size: 12px;
-  padding: 6px 10px;
-  border-radius: 5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
   background: var(--hover);
   color: var(--text-muted);
   white-space: nowrap;
 }
 .status.ended {
   background: var(--accent-soft);
-  color: var(--ok);
+  color: var(--accent-soft-ink);
 }
 .status.live {
   background: var(--warn-soft);
@@ -353,7 +351,7 @@ td .strong {
   color: var(--muted);
   display: flex;
   justify-content: space-between;
-  padding: 18px 28px;
+  padding: 16px 28px;
 }
 .empty {
   padding: 44px 24px;
@@ -370,20 +368,20 @@ td .strong {
   border-radius: 6px;
   font-size: 13px;
   line-height: 1.6;
-  margin: 14px 0;
+  margin: 16px 0;
   overflow-wrap: anywhere;
 }
 .duration {
   background: var(--accent-soft);
-  color: var(--ok);
+  color: var(--accent-soft-ink);
   padding: 12px 16px;
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
   font-size: 14px;
 }
 .overlay {
   position: fixed;
   inset: 0;
-  background: #0f202b66;
+  background: var(--scrim);
   z-index: 30;
   display: grid;
   place-items: center;
@@ -401,8 +399,16 @@ td .strong {
   padding: 28px;
   box-shadow: 0 18px 80px #10212b33;
 }
+:root[data-theme="dark"] .modal {
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--hse-shadow-hover);
+}
+:where([data-theme="dark"]) .login::before {
+  --pitch-gradient: linear-gradient(112deg, var(--surface), var(--pitch));
+}
 .modal > .row {
-  margin-bottom: 26px;
+  margin-bottom: 24px;
 }
 .modal > .row button {
   font-size: 24px;
@@ -424,47 +430,113 @@ td .strong {
   min-height: 32px;
   border-color: transparent;
 }
+.app-logo {
+  line-height: var(--hse-line-height-32);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.app-logo b {
+  color: var(--accent-line);
+}
+.app-logo:hover {
+  text-decoration: none;
+  color: var(--text);
+}
+
 .login {
-  min-height: 100dvh;
+  min-height: 100svh;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  padding: 24px;
+  padding: 48px 20px;
+  position: relative;
+  isolation: isolate;
 }
-:is(.app-logo, .login-brand) b {
-  display: inline-grid;
-  place-items: center;
-  background: #19342f;
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px #c5edc52e;
-  border-radius: 34%;
-  letter-spacing: -0.055em;
-  line-height: 1;
-  font-weight: 740;
-  width: 1.75em;
-  height: 1.75em;
+.login::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 54%;
+  z-index: -1;
+  --mark: color-mix(in srgb, var(--hse-color-base-white) 14%, transparent);
+  background:
+    radial-gradient(
+      circle at 0% 50%,
+      transparent 16vw,
+      var(--mark) calc(16vw + 1px) calc(16vw + 2px),
+      transparent calc(16vw + 3px)
+    ),
+    radial-gradient(
+      circle at 100% 50%,
+      transparent 16vw,
+      var(--mark) calc(16vw + 1px) calc(16vw + 2px),
+      transparent calc(16vw + 3px)
+    ),
+    linear-gradient(
+      90deg,
+      transparent 6%,
+      var(--mark) 6% calc(6% + 2px),
+      transparent calc(6% + 2px) 94%,
+      var(--mark) 94% calc(94% + 2px),
+      transparent calc(94% + 2px)
+    )
+    center / 100% 52% no-repeat,
+    radial-gradient(ellipse at 80% 0, var(--pitch-light), transparent 62%),
+    var(--pitch-gradient);
 }
-.login-brand {
-  letter-spacing: -1px;
-  margin-bottom: 24px;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text);
-  font-size: 24px;
-  font-weight: 650;
+.login .app-logo {
+  margin-bottom: 32px;
+  font-size: var(--hse-font-size-24);
+  --text: var(--hse-color-text-inverse);
+  --accent-line: var(--text);
+  --focus: var(--text);
 }
 .login .surface {
   width: min(440px, 100%);
-  padding: 34px;
+  padding: 32px;
+  box-shadow: var(--hse-shadow-hover);
 }
 .login h1 {
-  font-size: 24px;
+  font-size: var(--hse-font-size-24);
+  line-height: var(--hse-line-height-32);
+  margin-bottom: 4px;
 }
-.login button {
+.login :is(input, button) {
+  min-height: 44px;
+}
+.login :where(.surface) button {
   width: 100%;
   margin-top: 8px;
+}
+.login :where(.surface) a {
+  color: var(--link);
+}
+.protocol-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+@media (max-width: 760px) {
+  h1 {
+    font-size: var(--hse-font-size-24);
+    line-height: var(--hse-line-height-32);
+  }
+  .app-logo {
+    font-size: var(--hse-font-size-18);
+  }
+  .login {
+    padding: 32px 16px;
+  }
+  .login .surface {
+    padding: 24px 20px;
+  }
+  .login .app-logo {
+    margin-bottom: 20px;
+  }
 }
 hr {
   border: 0;
@@ -487,10 +559,10 @@ summary {
     align-items: flex-start;
   }
   h1 {
-    font-size: 26px;
+    font-size: 24px;
   }
   .surface {
-    padding: 22px;
+    padding: 24px;
   }
   .calendar {
     padding: 0;
@@ -514,7 +586,7 @@ summary {
   }
   .tabs {
     gap: 24px;
-    margin-bottom: 22px;
+    margin-bottom: 24px;
   }
   .surface {
     padding: 20px 16px;
@@ -545,7 +617,7 @@ summary {
     font-size: 11px;
   }
   .modal {
-    padding: 16px 18px;
+    padding: 24px 16px;
   }
   .overlay {
     padding: 12px;
@@ -555,7 +627,7 @@ summary {
   }
   th:first-child,
   td:first-child {
-    padding-left: 18px;
+    padding-left: 16px;
   }
   .roster-row .field {
     width: 90px;
@@ -576,18 +648,18 @@ summary {
   gap: 16px;
   font-size: 12px;
   color: var(--muted);
-  margin: -8px 0 18px;
+  margin: -8px 0 16px;
 }
 .save-state button {
   font-size: 12px;
   min-height: 32px;
-  padding: 7px 10px;
+  padding: 8px;
 }
 .score-band {
   display: flex;
   align-items: center;
   gap: 28px;
-  padding: 26px 30px;
+  padding: 24px 32px;
 }
 .score-teams {
   display: flex;
@@ -595,8 +667,8 @@ summary {
   align-items: center;
   justify-content: space-around;
   gap: 24px;
-  font-size: 19px;
-  font-weight: 620;
+  font-size: 20px;
+  font-weight: 600;
 }
 .score-teams > div:first-child,
 .score-teams > div:last-child {
@@ -604,27 +676,27 @@ summary {
   text-align: center;
 }
 .big-score {
-  font-size: 42px;
+  font-size: 40px;
   white-space: nowrap;
   line-height: 1.3;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .big-score > span {
-  font-size: 26px;
+  font-size: 24px;
   color: var(--text-muted);
-  margin: 0 6px;
+  margin: 0 8px;
 }
 .big-score small {
   display: block;
   font-weight: 400;
   color: var(--muted);
   font-size: 11px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .clock-panel {
   border-left: 1px solid var(--line);
-  padding-left: 30px;
+  padding-left: 32px;
   width: 330px;
   flex-shrink: 0;
 }
@@ -636,15 +708,15 @@ summary {
   color: var(--muted);
 }
 .clock-reading {
-  font-size: 34px;
-  font-weight: 620;
+  font-size: 32px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   margin: 8px 0 12px;
   letter-spacing: 1px;
 }
 .clock-reading span {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
   letter-spacing: 0;
 }
@@ -654,7 +726,7 @@ summary {
 }
 .clock-panel button {
   font-size: 11px;
-  padding: 7px 10px;
+  padding: 8px;
   min-height: 32px;
 }
 .clock-correction {
@@ -663,7 +735,7 @@ summary {
 .mode-row {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: 24px;
   margin: 24px 0;
 }
 .mode-row > .muted {
@@ -680,11 +752,11 @@ summary {
   border: 0;
   min-height: 34px;
   font-size: 12px;
-  padding: 8px 14px;
+  padding: 8px 16px;
 }
 .segmented button.active {
-  background: var(--surface);
-  box-shadow: 0 1px 3px #17212b16;
+  background: var(--raised);
+  box-shadow: 0 1px 2px #17212b1f;
 }
 .protocol-layout {
   display: grid;
@@ -698,13 +770,13 @@ summary {
 }
 .event-panel > .panel-head {
   padding: 24px 24px 0;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 .event-toolbar {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 0 24px 22px;
+  padding: 0 24px 24px;
 }
 .event-toolbar button,
 .event-toolbar select {
@@ -733,8 +805,8 @@ summary {
   padding-left: 24px;
 }
 .journal td small {
-  font-size: 10px;
-  margin-top: 5px;
+  font-size: 11px;
+  margin-top: 4px;
   max-width: 180px;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -765,7 +837,7 @@ summary {
   height: 14px;
 }
 .journal-foot {
-  padding: 18px 24px;
+  padding: 16px 24px;
   color: var(--muted);
   font-size: 11px;
 }
@@ -773,7 +845,7 @@ summary {
   padding: 20px;
 }
 .protocol-side h3 {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
 }
 .totals-form > p {
   font-size: 11px;
@@ -797,9 +869,9 @@ summary {
 .totals-grid input {
   width: 100%;
   border: 1px solid var(--line);
-  padding: 8px 5px;
+  padding: 8px 4px;
   text-align: center;
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
   min-height: 34px;
   font-size: 14px;
 }
@@ -807,7 +879,7 @@ summary {
   font-size: 12px;
 }
 .protocol-side .form-grid {
-  gap: 10px;
+  gap: 8px;
 }
 .protocol-side details {
   font-size: 12px;
@@ -824,7 +896,7 @@ summary {
 }
 .completeness .field select {
   width: 120px;
-  padding: 7px 8px;
+  padding: 8px;
   min-height: 34px;
   font-size: 11px;
 }
@@ -836,9 +908,9 @@ summary {
   background: var(--warn-soft);
   border: 1px solid var(--border);
   color: var(--warn);
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
   font-size: 12px;
-  padding: 10px 14px;
+  padding: 8px 16px;
   margin: 0 24px 16px;
 }
 .versions-panel,
@@ -854,15 +926,15 @@ summary {
   margin-top: 24px;
 }
 .version-row {
-  padding: 18px 0;
+  padding: 16px 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
 }
 .version-row p {
   font-size: 12px;
-  margin: 6px 0 0;
+  margin: 8px 0 0;
 }
 .version-row button,
 .version-row a {
@@ -872,12 +944,12 @@ summary {
   flex-wrap: wrap;
 }
 .notes-panel .field {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 .attachment-row {
   display: flex;
   align-items: center;
-  gap: 15px;
+  gap: 16px;
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -904,14 +976,14 @@ summary {
 .public-page {
   max-width: 1100px;
   margin: auto;
-  padding: 48px 30px;
+  padding: 48px 32px;
 }
 .public-page .surface {
   margin: 24px 0;
 }
 .public-score {
   font-size: 48px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .conflict {
   margin: 20px 0;
@@ -922,16 +994,16 @@ summary {
   font-size: 12px;
 }
 .draft-banner {
-  padding: 12px 18px;
+  padding: 12px 16px;
   background: var(--accent-soft);
   border: 1px solid var(--border);
   border-radius: 6px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
   font-size: 13px;
 }
 .draft-banner button {
   margin-left: 12px;
-  padding: 6px 10px;
+  padding: 8px;
   min-height: 32px;
 }
 @media (max-width: 1180px) {
@@ -942,7 +1014,7 @@ summary {
     width: 100%;
     border-left: 0;
     border-top: 1px solid var(--line);
-    padding: 18px 0 0;
+    padding: 16px 0 0;
     display: flex;
     gap: 20px;
     align-items: center;
@@ -956,16 +1028,16 @@ summary {
   }
   .protocol-layout {
     grid-template-columns: minmax(0, 1fr) 270px;
-    gap: 18px;
+    gap: 16px;
   }
   .event-toolbar {
-    padding: 0 18px 18px;
+    padding: 0 16px 16px;
   }
   .event-toolbar button {
-    padding: 7px 9px;
+    padding: 8px;
   }
   .journal td {
-    padding: 16px 9px;
+    padding: 16px 8px;
   }
   .journal .actions {
     flex-wrap: wrap;
@@ -1009,11 +1081,11 @@ summary {
     font-size: 32px;
   }
   .big-score small {
-    font-size: 9px;
+    font-size: 11px;
     white-space: normal;
   }
   .clock-panel {
-    gap: 14px;
+    gap: 16px;
   }
   .clock-reading {
     font-size: 28px;
@@ -1034,10 +1106,10 @@ summary {
     min-width: 620px !important;
   }
   .segmented button {
-    padding: 8px 10px;
+    padding: 8px;
   }
   .version-row .row {
-    gap: 10px;
+    gap: 8px;
   }
   .upload-row {
     flex-wrap: wrap;
@@ -1046,7 +1118,7 @@ summary {
     padding: 24px 16px;
   }
   .public-page h1 {
-    font-size: 25px;
+    font-size: 24px;
   }
   .save-state .row {
     gap: 8px;
@@ -1058,7 +1130,7 @@ summary {
     padding: 20px 16px 0;
   }
   .event-toolbar {
-    padding: 0 16px 18px;
+    padding: 0 16px 16px;
   }
   .draft-banner button {
     margin: 8px 8px 0 0;
@@ -1087,12 +1159,12 @@ summary {
 }
 .public-tournament h2 {
   font-size: 24px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 .public-tournament p {
   color: var(--muted);
   font-size: 13px;
-  margin: 16px 0 30px;
+  margin: 16px 0 32px;
 }
 .public-tournament > span:last-child {
   display: flex;
@@ -1101,8 +1173,8 @@ summary {
   font-weight: 600;
 }
 .spectator-score {
-  font-size: 23px;
-  font-weight: 650;
+  font-size: 24px;
+  font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -1111,7 +1183,7 @@ summary {
   gap: 8px;
   align-items: center;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
 }
 .broadcast-section {
   margin-top: 40px;
@@ -1151,7 +1223,7 @@ summary {
 }
 .broadcast-cover h3 {
   font-size: 24px;
-  margin: 22px 0 0;
+  margin: 24px 0 0;
 }
 .broadcast-cover p {
   color: var(--text-muted);
@@ -1175,7 +1247,7 @@ summary {
     gap: 16px;
   }
   .broadcast-cover h3 {
-    font-size: 17px;
+    font-size: 16px;
     margin-top: 12px;
   }
   .broadcast-cover > svg {
@@ -1220,7 +1292,7 @@ summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 .profile-image-preview {
   width: 64px;
@@ -1257,7 +1329,7 @@ summary {
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--surface);
-  padding: 6px 9px;
+  padding: 8px;
   cursor: pointer;
 }
 .image-picker input {
@@ -1273,7 +1345,7 @@ summary {
   outline-offset: 2px;
 }
 .profile-image-control .quiet {
-  padding: 5px;
+  padding: 4px;
   min-height: 28px;
 }
 .profile-image-control .error {
@@ -1347,11 +1419,11 @@ summary {
 .team-player-table select {
   width: 100%;
   min-height: 40px;
-  padding: 8px 10px;
+  padding: 8px;
   font-size: 13px;
   color: inherit;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
   background: var(--surface);
 }
 .team-player-table small {
@@ -1375,13 +1447,13 @@ summary {
 .catalog-person {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 .catalog-person img {
   width: 40px;
   height: 40px;
   object-fit: cover;
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
 }
 .catalog-person small {
   font-weight: 400;
@@ -1451,13 +1523,13 @@ summary {
     padding: 0 16px;
     font-size: 12px;
     color: var(--muted);
-    margin: 18px 0 0;
+    margin: 16px 0 0;
   }
 }
 .hall-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 18px;
+  gap: 16px;
 }
 .hall-card {
   display: block;
@@ -1472,7 +1544,7 @@ summary {
 }
 .hall-card small {
   display: block;
-  margin-top: 10px;
+  margin-top: 8px;
 }
 .hall-profiles {
   margin-top: 24px;
@@ -1496,7 +1568,7 @@ summary {
   padding: 8px;
 }
 .camera-advanced {
-  margin: 18px 0;
+  margin: 16px 0;
 }
 .camera-advanced .field {
   margin-top: 16px;
@@ -1551,7 +1623,7 @@ summary {
 }
 .reference-stage text {
   fill: #fff;
-  font-weight: 700;
+  font-weight: 600;
   paint-order: stroke;
   stroke: #000;
   stroke-width: 3;
@@ -1572,7 +1644,7 @@ summary {
   font-size: 13px;
 }
 .hall-selection-note p {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 
 .hall-selection-note button {
@@ -1583,9 +1655,9 @@ summary {
 .yandex-map-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 14px;
-  margin: 6px 16px 12px 0;
+  margin: 8px 16px 12px 0;
 }
 .analysis-workflow {
   display: grid;
@@ -1607,7 +1679,7 @@ summary {
 .identity-table small {
   display: block;
   color: var(--text-muted);
-  margin: 5px 0;
+  margin: 4px 0;
 }
 .processor-command {
   display: block;
@@ -1628,8 +1700,8 @@ summary {
 .analysis-partial {
   background: var(--warn-soft);
   color: var(--warn);
-  border-radius: 20px;
-  padding: 6px 12px;
+  border-radius: var(--radius-chip);
+  padding: 4px 12px;
   font-size: 13px;
 }
 .table-scroll {
@@ -1642,7 +1714,7 @@ summary {
   object-fit: contain;
   float: left;
   margin-right: 12px;
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
   background: var(--hover);
 }
 .identity-table select,
@@ -1656,8 +1728,8 @@ summary {
   max-width: 640px;
   width: 100%;
   display: block;
-  background: #183d38;
-  border-radius: 10px;
+  background: var(--pitch);
+  border-radius: var(--radius-card);
 }
 .analysis-map {
   padding-top: 12px;
@@ -1692,8 +1764,8 @@ summary {
 .episode-card {
   border: 1px solid var(--border, var(--border));
   border-radius: 12px;
-  padding: 18px;
-  margin: 14px 0;
+  padding: 16px;
+  margin: 16px 0;
 }
 .episode-card h3 {
   margin: 0;
@@ -1710,7 +1782,7 @@ summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 12px;
-  margin-top: 18px;
+  margin-top: 16px;
 }
 .evidence-gallery figure {
   margin: 0;
@@ -1730,7 +1802,7 @@ summary {
 .episode-editor {
   border: 2px solid var(--accent-line);
   border-radius: 12px;
-  padding: 18px;
+  padding: 16px;
   margin: 20px 0;
 }
 .episode-editor fieldset {
@@ -1793,12 +1865,12 @@ summary {
   min-width: 0;
 }
 .ratings details {
-  margin: 14px 0;
+  margin: 16px 0;
 }
 .rating-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
-  gap: 18px;
+  gap: 16px;
 }
 .rating-card {
   border: 1px solid var(--line, var(--border));
@@ -1809,18 +1881,18 @@ summary {
 }
 .rating-number {
   font-size: 24px;
-  color: var(--ok);
+  color: var(--link);
   white-space: nowrap;
 }
 .rating-components {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 14px;
+  gap: 16px;
   padding: 16px 0;
 }
 .rating-components > div {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .rating-components meter {
   width: 100%;
@@ -1836,7 +1908,7 @@ summary {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 10px 0;
+  margin: 8px 0;
 }
 .rating-evidence {
   max-width: 100%;
@@ -1851,14 +1923,14 @@ summary {
 .category-coverage {
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 14px;
+  padding: 16px;
   margin: 12px 0;
 }
 .interval-row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: end;
-  margin: 10px 0;
+  margin: 8px 0;
   flex-wrap: wrap;
 }
 .interval-row .field {
@@ -1869,7 +1941,7 @@ summary {
   position: relative;
   height: 14px;
   background: var(--hover);
-  margin: 14px 0;
+  margin: 16px 0;
   border-radius: 3px;
   overflow: hidden;
 }
@@ -1877,11 +1949,11 @@ summary {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: #258575;
+  background: var(--accent);
 }
 .presence-person {
   border-bottom: 1px solid var(--border);
-  padding: 14px 0;
+  padding: 16px 0;
 }
 .presence-person summary {
   cursor: pointer;
@@ -1917,14 +1989,14 @@ summary {
 }
 @media (max-width: 650px) {
   .rating-card {
-    padding: 14px;
+    padding: 16px;
   }
   .rating-card .panel-head {
     align-items: start;
-    gap: 10px;
+    gap: 8px;
   }
   .rating-number {
-    font-size: 21px;
+    font-size: 20px;
   }
   .interval-row {
     display: grid;
@@ -1990,13 +2062,13 @@ summary {
 .rating-actions > div {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 16px;
+  padding: 16px;
 }
 .rating-actions p {
-  margin: 4px 0 10px;
+  margin: 4px 0 8px;
 }
 .rating-settings {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 .rating-settings summary {
   cursor: pointer;
@@ -2004,7 +2076,7 @@ summary {
   color: var(--text-muted);
 }
 .rating-settings[open] summary {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .analysis-upload > summary,
 .analysis-jobs > summary {
@@ -2033,17 +2105,22 @@ summary {
 .frame-points {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
   margin: 8px 0;
 }
 .frame-points button {
+  gap: 4px;
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 4px 8px;
   font-size: 13px;
 }
 .frame-points button.done {
   color: var(--ok);
+}
+svg.point-check {
+  width: 14px;
+  height: 14px;
 }
 .frame-points button[aria-pressed="true"] {
   background: var(--accent-soft);
@@ -2060,13 +2137,13 @@ summary {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 8px 16px;
   min-height: 40px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 .camera-editor label.button.primary {
@@ -2201,7 +2278,7 @@ summary {
   min-width: 0;
 }
 .rating-filter-button {
-  gap: 6px;
+  gap: 8px;
 }
 .rating-filter-button .center-filter-count {
   display: inline-grid;
@@ -2212,7 +2289,7 @@ summary {
   background: var(--selected-bg);
   color: var(--selected-ink);
   font-size: 12px;
-  padding: 0 6px;
+  padding: 0 8px;
 }
 .rating-method p {
   margin: 0 0 12px;
@@ -2250,7 +2327,7 @@ summary {
     padding-left: 12px;
   }
   .rating-table td {
-    padding: 14px 10px;
+    padding: 16px 8px;
   }
 }
 
@@ -2275,8 +2352,7 @@ summary {
 }
 .public-shell,
 .cabinet,
-.captain-shell,
-.login {
+.captain-shell {
   background: radial-gradient(ellipse 90% 100% at 18% 0%, var(--wash), transparent) top / 100% 380px no-repeat;
 }
 .skip-main {
@@ -2291,23 +2367,6 @@ summary {
 }
 .skip-main:focus {
   transform: none;
-}
-.login {
-  background:
-    radial-gradient(ellipse at 20% 0%, var(--wash), transparent 55%),
-    radial-gradient(ellipse at 86% 96%, var(--accent-soft), transparent 50%);
-}
-.login .surface {
-  padding: clamp(22px, 5vw, 38px);
-  border-radius: var(--radius-dialog);
-  box-shadow: var(--glass-shadow);
-}
-.login .surface a {
-  color: var(--link);
-}
-.login input,
-.login button.primary {
-  min-height: 46px;
 }
 a.button {
   max-width: 100%;

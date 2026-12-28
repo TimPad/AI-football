@@ -1,0 +1,476 @@
+button.public-replays {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--selected-bg);
+  color: var(--selected-ink);
+  font-weight: 650;
+  font-size: 14px;
+  min-height: 40px;
+  padding: 8px 10px 8px 16px;
+}
+.public-replays span {
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+button.public-replays:hover {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+body:has(.viewer-replay) {
+  overflow: hidden;
+}
+.overlay:has(.viewer-replay) {
+  background: color-mix(in srgb, var(--pitch) 56%, transparent);
+  backdrop-filter: blur(4px);
+  grid-template-columns: minmax(0, 1fr);
+}
+.modal.viewer-replay {
+  width: min(1090px, 100%);
+  padding: 20px 24px;
+  min-width: 0;
+}
+.viewer-replay > .row:first-child {
+  margin-bottom: 12px;
+  gap: 10px;
+  justify-content: space-between;
+}
+.viewer-replay > .row:first-child h2 {
+  font-size: clamp(17px, 2.1vw, 22px);
+  margin: 0;
+  line-height: 1.2;
+}
+.vr-head,
+.vr-transport,
+.vr-modes {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.viewer-replay :is(.vr-head, .vr-transport, .vr-modes) :is(button, select) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 550;
+  min-height: 38px;
+  min-width: 38px;
+  width: auto;
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.viewer-replay :is(.vr-head, .vr-transport, .vr-modes) button {
+  padding-inline: 9px;
+}
+.viewer-replay :is(.vr-head, .vr-transport, .vr-modes) button:hover {
+  border-color: var(--accent-line);
+}
+.viewer-replay :is(.vr-head, .vr-transport, .vr-modes) button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.viewer-replay svg {
+  width: 18px;
+  height: 18px;
+}
+.vr-head {
+  margin-bottom: 12px;
+}
+.vr-head .vr-label-toggle {
+  margin-left: auto;
+}
+.viewer-replay .vr-head .vr-label-toggle[aria-pressed="true"] {
+  color: var(--selected-ink);
+  background: var(--selected-bg);
+  border-color: var(--accent-line);
+}
+.vr-labels {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  pointer-events: none;
+}
+.vr-labels button.vr-player-label {
+  --kit: #64e0ff;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid #ffffff3b;
+  border-radius: 12px;
+  min-height: 0;
+  height: 22px;
+  padding: 0;
+  color: #fff;
+  background: color-mix(in srgb, var(--hse-color-base-black) 92%, transparent);
+  box-shadow: 0 1px 3px #00131666;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.vr-labels button.vr-player-label[hidden] {
+  display: none;
+}
+.vr-labels button[data-team="1"] {
+  --kit: #ff8863;
+}
+.vr-labels button[data-team="2"] {
+  --kit: #c9abff;
+}
+.vr-labels button.vr-player-label::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: var(--kit);
+  border-radius: 50%;
+}
+.vr-labels button.vr-player-label::after {
+  content: "";
+  position: absolute;
+  left: calc(50% + var(--anchor));
+  top: 100%;
+  height: var(--stem);
+  width: 1px;
+  background: var(--kit);
+  pointer-events: none;
+}
+.vr-labels button.vr-player-label:is(:hover, :focus-visible) {
+  border-color: var(--kit);
+  outline: 1px solid var(--kit);
+}
+.vr-stage {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--hse-color-base-black);
+  color: #fff;
+  isolation: isolate;
+}
+.vr-stage canvas {
+  display: block;
+  width: 100%;
+  height: clamp(255px, min(53vw, 100dvh - 368px), 565px);
+  touch-action: none;
+  cursor: grab;
+}
+.vr-stage canvas:active {
+  cursor: grabbing;
+}
+.vr-stage canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.vr-message {
+  position: absolute;
+  inset: 0;
+  background: var(--hse-color-base-black);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  padding: 24px;
+}
+.vr-tag {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  padding: 6px 11px;
+  background: color-mix(in srgb, var(--hse-color-base-black) 80%, transparent);
+  font-weight: 600;
+  font-size: 12px;
+  border-radius: 50px;
+  pointer-events: none;
+}
+.vr-transport {
+  margin: 12px 0;
+}
+.viewer-replay .vr-transport button.vr-play {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  border-radius: 50%;
+}
+.vr-transport input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  margin-inline: 6px;
+  padding: 0;
+  accent-color: var(--accent-line);
+  cursor: pointer;
+  height: 34px;
+}
+.vr-time {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 88px;
+  text-align: center;
+}
+.viewer-replay .vr-modes button[aria-pressed="true"] {
+  color: var(--selected-ink);
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+}
+.vr-modes button:last-child {
+  margin-left: auto;
+}
+.vr-help,
+.vr-note {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: 12px 0 0;
+}
+.vr-help {
+  display: grid;
+  gap: 3px;
+}
+.vr-note {
+  margin: 0 0 8px;
+}
+.vr-help a {
+  color: var(--link);
+}
+.vr-touch {
+  display: none;
+}
+@media (pointer: coarse), (max-width: 670px) {
+  .vr-mouse {
+    display: none;
+  }
+  .vr-touch {
+    display: inline;
+  }
+}
+@media (max-width: 670px) {
+  .overlay:has(.viewer-replay) {
+    padding: 8px;
+  }
+  .modal.viewer-replay {
+    padding: 14px 12px;
+    max-height: calc(100dvh - 16px);
+    border-radius: 18px;
+  }
+  .vr-stage canvas {
+    height: clamp(230px, 48dvh, 410px);
+  }
+  .vr-head,
+  .vr-modes,
+  .vr-transport {
+    gap: 4px;
+  }
+  .viewer-replay :is(.vr-head, .vr-modes, .vr-transport) :is(button, select) {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .viewer-replay .vr-head select {
+    flex: 1;
+    min-width: 0;
+  }
+  .viewer-replay .vr-transport button.vr-frame,
+  .vr-label-toggle span,
+  .vr-share span {
+    display: none;
+  }
+  .vr-transport input[type="range"] {
+    margin-inline: 2px;
+  }
+  .vr-time {
+    font-size: 12px;
+    min-width: 77px;
+  }
+  .viewer-replay .vr-modes button {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .viewer-replay .vr-modes button:last-child {
+    flex: 0 0 34px;
+  }
+  .vr-help {
+    font-size: 12px;
+  }
+}
+@media (max-width: 400px) {
+  .viewer-replay .vr-modes {
+    flex-wrap: wrap;
+  }
+  .viewer-replay .vr-modes button {
+    flex: 1 0 auto;
+  }
+}
+.vr-stage button.vr-xyz {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  padding: 4px 11px;
+  color: #fff;
+  background: color-mix(in srgb, var(--hse-color-base-black) 80%, transparent);
+  font-weight: 650;
+  font-size: 12px;
+  border: 1px solid #ffffff55;
+  letter-spacing: 1px;
+  border-radius: 20px;
+}
+.vr-stage button.vr-xyz[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.vr-coords {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  padding: 12px 8px 0;
+}
+.vr-coords label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.vr-coords input[type="range"] {
+  cursor: pointer;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent-line);
+  height: 22px;
+}
+.vr-eyes {
+  margin: 10px 0;
+}
+.viewer-replay:not(.replay-glass) .vr-modes button:first-child {
+  color: var(--accent-soft-ink);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+@media (max-width: 740px) {
+  .viewer-replay .vr-modes {
+    flex-wrap: wrap;
+  }
+  .viewer-replay:not(.replay-glass) fieldset.vr-modes {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 36px;
+  }
+  .viewer-replay:not(.replay-glass) .vr-modes button:first-child {
+    grid-column: span 2;
+  }
+  .viewer-replay:not(.replay-glass) .vr-modes button:nth-child(2) {
+    grid-column: span 3;
+  }
+  .viewer-replay .vr-modes button {
+    white-space: normal;
+    width: 100%;
+    min-width: 0;
+    padding-inline: 3px;
+  }
+  .vr-tag {
+    max-width: calc(100% - 86px);
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .viewer-replay .vr-eyes select:nth-child(2) {
+    flex: 0 0 74px;
+  }
+}
+.viewer-replay fieldset.vr-modes {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.viewer-replay button {
+  transition: none;
+}
+.viewer-replay:not(.replay-glass) .vr-modes button:first-child[aria-pressed="true"] {
+  color: var(--selected-ink);
+  background: var(--selected-bg);
+  border-color: var(--selected-bg);
+}
+.viewer-replay:has(.vr-eyes, .vr-coords) .vr-stage canvas {
+  height: clamp(240px, min(53vw, 100dvh - 425px), 550px);
+}
+@media (max-width: 740px) {
+  .viewer-replay .vr-stage canvas {
+    height: clamp(210px, min(46dvh, 100dvh - 450px), 400px);
+  }
+  .viewer-replay:has(.vr-eyes, .vr-coords) .vr-stage canvas {
+    height: clamp(205px, min(45dvh, 100dvh - 490px), 390px);
+  }
+}
+
+.event-replays {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+.ev-side.home .event-replays {
+  justify-content: flex-end;
+}
+.ev-row button.event-replay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  min-height: 32px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent-soft-ink);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-line) 28%, transparent);
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.ev-row button.event-replay:hover,
+.ev-row button.event-replay:focus-visible {
+  background: var(--selected-bg);
+  color: var(--selected-ink);
+  border-color: var(--selected-bg);
+}
+.ev-row button.event-replay svg {
+  flex: none;
+}
+@media (max-width: 600px) {
+  .ev-row button.event-replay {
+    font-size: 12px;
+    padding: 5px 7px;
+    gap: 4px;
+    min-height: 36px;
+  }
+}
+@media (max-width: 365px) {
+  .ev-row button.event-replay svg {
+    display: none;
+  }
+}

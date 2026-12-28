@@ -12,7 +12,9 @@
 .match-crumbs {
   justify-self: start;
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
   font-size: 13px;
   color: var(--text-muted);
 }
@@ -57,7 +59,7 @@
 }
 .match-note {
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-chip);
   background: var(--warn-soft);
   color: var(--warn);
   font-size: 12px;
@@ -70,7 +72,7 @@
 .player-inspector {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
   padding: 20px;
   display: grid;
   gap: 16px;
@@ -108,11 +110,15 @@
     margin-bottom: 16px;
     padding-inline: 16px;
   }
+  /* Четыре раздела матча помещаются в 375 px без обрезанной вкладки. */
+  .match-header .section-nav a {
+    padding-inline: 8px;
+  }
   .match-scoreline {
     gap: 12px;
   }
   .match-team {
-    font-size: 15px;
+    font-size: 16px;
     gap: 8px;
   }
   .match-score {

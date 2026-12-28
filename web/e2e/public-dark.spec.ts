@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { verifiedCaptain } from './captain-helpers';
 import { login } from './helpers';
 
 // Контраст текста к фону, считанный из вычисленных стилей (прозрачный фон — берётся у ближайшего непрозрачного предка).
@@ -6,7 +7,11 @@ async function contrastOf(page: Page, selector: string) {
   return page.evaluate((sel) => {
     const el = document.querySelector(sel) as HTMLElement;
     if (!el) return 0;
-    const rgb = (v: string) => (v.match(/[\d.]+/g) ?? []).map(Number);
+    // color-mix в Chrome возвращает color(srgb ...) с каналами в диапазоне 0–1.
+    const rgb = (v: string) => {
+      const channels = (v.match(/[\d.]+/g) ?? []).map(Number);
+      return v.startsWith('color(srgb ') ? channels.map((c) => c * 255) : channels;
+    };
     const lum = ([r, g, b]: number[]) => {
       const f = (c: number) => {
         c /= 255;
@@ -32,7 +37,7 @@ const darkBody = (page: Page) =>
     return (r + g + b) / 3 < 40;
   });
 
-test('тёмная тема сайта зрителя: фон, контраст, без прокрутки вбок; кабинет остаётся светлым', async ({
+test('Сайт зрителя учитывает системную тему и сохраняет контраст на телефоне и компьютере', async ({
   page,
   browser,
 }) => {
@@ -91,9 +96,109 @@ test('тёмная тема сайта зрителя: фон, контраст,
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await guest.close();
   }
-  const dark = await browser.newContext({ colorScheme: 'dark' });
-  const cabinet = await dark.newPage();
-  await cabinet.goto('/login');
-  expect(await darkBody(cabinet)).toBe(false);
-  await dark.close();
+});
+
+const picker = (page: Page) => page.getByRole('combobox', { name: 'Тема оформления', exact: true });
+
+test('Общая тема сохраняется после перезагрузки и синхронизируется между вкладками', async ({ page, context }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/?day=2026-10-20&status=finished');
+  const url = page.url();
+  await expect(picker(page)).toHaveValue('system');
+  await picker(page).selectOption('dark');
+  expect(await darkBody(page)).toBe(true);
+  await expect(page).toHaveURL(url);
+  await page.reload();
+  await expect(picker(page)).toHaveValue('dark');
+  expect(await darkBody(page)).toBe(true);
+  const captain = await context.newPage();
+  await captain.emulateMedia({ colorScheme: 'light' });
+  await captain.goto('/captain/login');
+  await expect(picker(captain)).toHaveValue('dark');
+  for (const width of [761, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const loginButton = page.getByRole('button', { name: 'Войти', exact: true });
+    await expect(loginButton).toBeInViewport({ ratio: 1 });
+    await expect(picker(page)).toBeInViewport({ ratio: 1 });
+  }
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await expect(page.getByRole('link', { name: /Капитан команды/ })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await picker(captain).selectOption('light');
+  await expect(picker(page)).toHaveValue('light');
+  expect(await darkBody(page)).toBe(false);
+  await picker(page).selectOption('system');
+  await expect(picker(captain)).toHaveValue('system');
+  expect(await darkBody(page)).toBe(true);
+  expect(await darkBody(captain)).toBe(false);
+  await captain.close();
+});
+
+test('Переходы между сайтом зрителя и кабинетами сохраняют тему', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/login');
+  await expect(picker(page)).toHaveValue('system');
+  expect(await darkBody(page)).toBe(true);
+  await page.getByLabel('Логин', { exact: true }).fill('проверка');
+  await picker(page).selectOption('light');
+  await expect(page.getByLabel('Логин', { exact: true })).toHaveValue('проверка');
+  expect(await darkBody(page)).toBe(false);
+  await page.goto('/captain/register');
+  await expect(picker(page)).toHaveValue('light');
+  expect(await darkBody(page)).toBe(false);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await picker(page).selectOption('dark');
+  await login(page);
+  await expect(picker(page)).toHaveValue('dark');
+  expect(await darkBody(page)).toBe(true);
+  await expect(page.getByRole('link', { name: 'AI Football' })).toHaveAttribute('href', '/tournaments');
+  const archive = page.getByRole('button', { name: 'Архив', exact: true });
+  await archive.click();
+  await expect(archive).toHaveAttribute('aria-pressed', 'true');
+  await expect(archive.locator('[data-glass-highlight]')).toBeVisible();
+  expect(await contrastOf(page, '.tournament-filter [data-glass-highlight]')).toBeGreaterThanOrEqual(4.5);
+  await page.getByRole('link', { name: 'Открыть сайт' }).click();
+  await expect(page.getByRole('navigation', { name: 'Навигация зрителя' })).toBeVisible();
+  await expect(picker(page)).toHaveValue('dark');
+  expect(await darkBody(page)).toBe(true);
+  await picker(page).selectOption('light');
+  await page.goBack();
+  await expect(archive).toBeVisible();
+  await expect(picker(page)).toHaveValue('light');
+  expect(await darkBody(page)).toBe(false);
+  await picker(page).selectOption('system');
+  expect(await darkBody(page)).toBe(false);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(() => darkBody(page)).toBe(true);
+});
+
+test('В кабинете капитана тёмная тема сохраняет навигацию и выделение на узком экране', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await verifiedCaptain(page, `theme-${crypto.randomUUID()}@example.test`);
+  expect(await darkBody(page)).toBe(true);
+  const nav = page.getByRole('navigation', { name: 'Кабинет капитана' });
+  const check = nav.getByRole('link', { name: 'Проверка игроков' });
+  await check.click();
+  await expect(check).toHaveAttribute('aria-current', 'page');
+  await expect(check.locator('[data-glass-highlight]')).toBeVisible();
+  expect(await contrastOf(page, '.captain-shell .glass-switch [data-glass-highlight]')).toBeGreaterThanOrEqual(4.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await picker(page).selectOption('light');
+  await expect(check).toHaveAttribute('aria-current', 'page');
+  expect(await darkBody(page)).toBe(false);
+  await page.reload();
+  await expect(picker(page)).toHaveValue('light');
+  await nav.getByRole('link', { name: 'Мои команды' }).click();
+  await expect(page.getByRole('heading', { name: 'Мои команды' })).toBeVisible();
+  await page.getByRole('link', { name: 'AI Football' }).click();
+  await expect(picker(page)).toHaveValue('light');
+  expect(await darkBody(page)).toBe(false);
+  await picker(page).selectOption('dark');
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await page.getByRole('link', { name: /Капитан команды/ }).click();
+  await expect(nav).toBeVisible();
+  await expect(picker(page)).toHaveValue('dark');
+  expect(await darkBody(page)).toBe(true);
 });

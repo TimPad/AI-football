@@ -1,12 +1,3 @@
-.app-logo {
-  font-weight: 720;
-  color: var(--text);
-  white-space: nowrap;
-}
-.app-logo:hover {
-  text-decoration: none;
-  color: var(--text);
-}
 .top-link {
   display: inline-flex;
   align-items: center;
@@ -490,16 +481,6 @@
   border-radius: var(--radius-panel);
   box-shadow: 0 12px 32px -8px #122e3438;
 }
-.app-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 19px;
-  letter-spacing: -0.035em;
-}
-.app-logo b {
-  color: var(--accent);
-}
 .cabinet-top {
   margin: 8px 16px;
   top: 8px;
@@ -528,7 +509,7 @@
   color: var(--selected-ink);
 }
 .cabinet-rail a[aria-current="page"] svg {
-  color: var(--accent);
+  color: currentColor;
 }
 @media (min-width: 1024px) {
   .cabinet-rail {
@@ -581,6 +562,13 @@
   .public-header nav > * {
     pointer-events: auto;
   }
+  .public-header .theme-picker {
+    position: absolute;
+    right: 0;
+  }
+  .public-header .theme-picker:has(+ .signin) {
+    right: 104px;
+  }
   .public-header .signin {
     position: absolute;
     right: 0;
@@ -610,23 +598,12 @@
   }
   .app-logo {
     font-size: 17px;
-    gap: 5px;
   }
   .public-main {
     padding-top: 14px;
   }
 }
 @media (max-width: 440px) {
-  .public-header .app-logo span {
-    display: none;
-  }
-  .public-header .app-logo {
-    min-width: 44px;
-  }
-  .public-header .app-logo b {
-    width: 34px;
-    height: 34px;
-  }
   .public-header nav {
     flex: 1;
     justify-content: space-between;
@@ -635,7 +612,7 @@
     padding-inline: 7px;
   }
   .public-header .signin-button {
-    padding-inline: 9px;
+    padding-inline: 6px;
   }
   .public-header-inner {
     padding-inline: 6px 2px;

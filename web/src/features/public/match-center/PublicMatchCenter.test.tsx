@@ -24,8 +24,37 @@ const day = (items: unknown[], cursor: string | null = null) => ({
   tournament_totals: { a: 2, b: 1 },
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+});
+it('keeps glass controls usable with a missing WebGL context', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', class {});
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const request = vi.fn(async (path: string) =>
+    Response.json(path.includes('/matches?') ? day([match('1')]) : { items: [], total: 0 }),
+  );
+  vi.stubGlobal('fetch', request);
+  render(
+    <MemoryRouter initialEntries={[`/?day=2026-10-20&status=live`]}>
+      <PublicMatchCenter />
+      <Where />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('radio', { name: 'Идут' })).toBeChecked();
+  expect(await screen.findByRole('link', { name: 'Открыть матч Север 1 — Юг' })).toHaveAttribute(
+    'href',
+    `/watch/matches/1`,
+  );
+  fireEvent.click(screen.getByRole('radio', { name: 'Завершённые' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Следующий день' }));
+  await waitFor(() => expect(screen.getByLabelText('Дата матчей')).toHaveValue('2026-10-21'));
+  expect(screen.getByRole('radio', { name: 'Завершённые' })).toBeChecked();
+  const urls = request.mock.calls.map(([url]) => url);
+  expect(urls).toContain('/api/v1/public/matches?day=2026-10-21&status=finished');
+  expect(urls.every((url) => !url.includes('glass='))).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: 'Все' }));
+  await waitFor(() => expect(screen.getByTestId('where')).not.toHaveTextContent('status='));
 });
 it('keeps same-name groups distinct and merges the next page without duplicating matches', async () => {
   vi.stubGlobal(
@@ -169,6 +198,8 @@ it('opens a match from the whole row and keeps the guess of leaders out of the l
     </MemoryRouter>,
   );
   const row = await screen.findByRole('link', { name: 'Открыть матч Север 1 — Юг' });
+  expect(screen.getByRole('button', { name: 'Все' })).toHaveAttribute('aria-pressed', 'true');
+  expect(document.querySelector('[data-glass-host]')).toBeNull();
   expect(row).toHaveAttribute('href', '/watch/matches/1');
   const card = row.closest('article')!;
   expect(card).toHaveTextContent('Север 1');

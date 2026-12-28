@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ThemeLayout } from './components/Theme';
 import { Loading } from './components/ui';
 import { PublicShell } from './features/navigation/PublicShell';
 import { PublicProtocolPage } from './features/protocol/PublicProtocolPage';
@@ -42,38 +43,40 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<PublicShell />}>
-          <Route path="/" element={<PublicHome />} />
-          <Route path="/watch" element={<PublicHome />} />
-          <Route path="/watch/tournaments" element={<PublicTournamentCatalog />} />
-          <Route path="/watch/tournaments/:id" element={<PublicTournamentPage />} />
-          <Route path="/watch/tournaments/:id/teams/:teamId" element={<PublicTeamPage />} />
-          <Route path="/watch/matches/:id" element={<PublicMatchPage />} />
-          <Route path="/watch/players/:id" element={<PublicPlayerHistoryPage />} />
-        </Route>
-        {!STATIC_SITE && (
+        <Route element={<ThemeLayout />}>
+          <Route element={<PublicShell />}>
+            <Route path="/" element={<PublicHome />} />
+            <Route path="/watch" element={<PublicHome />} />
+            <Route path="/watch/tournaments" element={<PublicTournamentCatalog />} />
+            <Route path="/watch/tournaments/:id" element={<PublicTournamentPage />} />
+            <Route path="/watch/tournaments/:id/teams/:teamId" element={<PublicTeamPage />} />
+            <Route path="/watch/matches/:id" element={<PublicMatchPage />} />
+            <Route path="/watch/players/:id" element={<PublicPlayerHistoryPage />} />
+          </Route>
+          {!STATIC_SITE && (
+            <Route
+              path="/captain/*"
+              element={
+                <Suspense fallback={loadingCabinet}>
+                  <CaptainRoutes />
+                </Suspense>
+              }
+            />
+          )}
+          <Route path="/protocols/:publicId" element={<PublicProtocolPage />} />
           <Route
-            path="/captain/*"
+            path="*"
             element={
-              <Suspense fallback={loadingCabinet}>
-                <CaptainRoutes />
-              </Suspense>
+              STATIC_SITE ? (
+                <Navigate to="/" replace />
+              ) : (
+                <Suspense fallback={loadingCabinet}>
+                  <CabinetRoutes />
+                </Suspense>
+              )
             }
           />
-        )}
-        <Route path="/protocols/:publicId" element={<PublicProtocolPage />} />
-        <Route
-          path="*"
-          element={
-            STATIC_SITE ? (
-              <Navigate to="/" replace />
-            ) : (
-              <Suspense fallback={loadingCabinet}>
-                <CabinetRoutes />
-              </Suspense>
-            )
-          }
-        />
+        </Route>
       </Routes>
     </BrowserRouter>
   );

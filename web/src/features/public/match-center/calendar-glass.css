@@ -1,0 +1,179 @@
+/* Разметка площадки лежит под стеклом. Сплошной фон задаёт тон для WebGL и контраст без него. */
+.center-dates.calendar-glass {
+  /* При повороте телефона линза ещё один кадр имеет прежнюю ширину. */
+  overflow: clip;
+  background:
+    radial-gradient(circle at 50% 62%, transparent 53px, var(--marking) 54px 55px, transparent 56px),
+    linear-gradient(90deg, transparent calc(50% - 1px), var(--marking) 50%, transparent calc(50% + 1px)),
+    radial-gradient(circle at 0% 62%, transparent 66px, var(--marking) 67px 68px, transparent 69px),
+    radial-gradient(circle at 100% 62%, transparent 66px, var(--marking) 67px 68px, transparent 69px),
+    radial-gradient(ellipse at 90% 0%, var(--pitch-light), transparent 54%),
+    radial-gradient(ellipse at 16% 100%, var(--pitch-shade), transparent 60%),
+    var(--pitch-gradient) var(--pitch);
+  color: #fff;
+  border: 0;
+  border-radius: var(--radius-card);
+  padding: 20px;
+}
+.calendar-glass .center-date-head h2 {
+  font-size: 20px;
+  padding-left: 4px;
+}
+.calendar-glass .center-date-strip {
+  gap: 12px;
+}
+.calendar-glass [data-glass-host] {
+  border: 1px solid #ffffff47;
+  background: var(--glass-bg);
+  border-radius: 100px;
+  overflow: visible;
+  transition: none;
+}
+.calendar-glass .center-date-head button {
+  min-height: 40px;
+  padding-inline: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.calendar-glass .center-date-picker {
+  width: 40px;
+  height: 40px;
+}
+.calendar-glass .center-date-picker:focus-within,
+.calendar-glass button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.calendar-glass .center-date-picker input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.calendar-glass .center-date-strip > .icon-button {
+  flex: none;
+  width: 44px;
+}
+.calendar-glass .icon-button svg {
+  width: 20px;
+  height: 20px;
+}
+.calendar-glass .center-date-days {
+  padding: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-glass .center-date-days button {
+  border: 0;
+  border-radius: 100px;
+  min-height: 56px;
+  gap: 0;
+}
+.calendar-glass .center-date-days button:hover:not([aria-pressed="true"]) {
+  background: #ffffff1f;
+}
+.calendar-glass .center-date-days button[aria-pressed="true"] {
+  box-shadow:
+    inset 0 1px 2px #ffffffb3,
+    0 2px 6px #001c183d;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .calendar-glass .center-date-days button[aria-pressed="true"] {
+    animation: calendar-select 180ms ease-out;
+  }
+}
+@keyframes calendar-select {
+  from {
+    transform: scale(0.9);
+  }
+}
+.calendar-glass .center-date-days b {
+  font-size: 20px;
+}
+.calendar-glass .center-date-days span {
+  font-weight: 500;
+}
+.calendar-glass + .center-filterbar .center-search {
+  border-radius: 24px;
+  padding-inline: 8px;
+  min-height: 40px;
+}
+
+/* Геометрия GlassTabs md и цвета нашего сайта без глобальных стилей Tailwind. */
+.calendar-status {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 24px;
+  background: var(--hover);
+}
+.calendar-status [role="radio"] {
+  position: relative;
+  border: 0;
+  border-radius: 24px;
+  min-height: 32px;
+  padding: 4px 12px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: none;
+}
+.calendar-status .calendar-selection {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--raised);
+  box-shadow: 0 1px 3px #102e261f;
+}
+.calendar-status[data-glass-moving] .calendar-selection {
+  opacity: 0;
+}
+.calendar-status [role="radio"] > span:last-child {
+  position: relative;
+  z-index: 20;
+}
+.calendar-status [role="radio"]:hover {
+  color: var(--link);
+}
+@media (max-width: 760px) {
+  .center-filterbar {
+    display: none;
+  }
+  .center-dates.calendar-glass {
+    /* При повороте телефона линза ещё один кадр имеет прежнюю ширину. */
+    overflow: clip;
+    padding: 12px 8px;
+    margin-bottom: 12px;
+  }
+  .calendar-glass .center-date-head h2 {
+    font-size: 16px;
+  }
+  .calendar-glass .center-date-head button {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+  .calendar-glass .center-date-picker {
+    width: 44px;
+    height: 44px;
+  }
+  .calendar-glass .center-date-strip {
+    gap: 8px;
+  }
+  .calendar-glass .center-date-days {
+    gap: 0;
+  }
+}
+@media (max-width: 383px) {
+  .calendar-glass .center-date-strip {
+    margin-inline: -4px;
+  }
+}
+@media (max-width: 373px) {
+  .calendar-glass .center-date-days button:nth-of-type(2),
+  .calendar-glass .center-date-days button:nth-last-of-type(2) {
+    display: none;
+  }
+}

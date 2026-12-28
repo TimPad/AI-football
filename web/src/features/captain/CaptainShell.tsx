@@ -2,6 +2,9 @@ import { LogOut, ScanFace, Users } from 'lucide-react';
 import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { TeamProfile } from '../../api/domain';
+import { Brand } from '../../components/Brand';
+import { GlassHighlight, GlassSwitch } from '../../components/GlassSwitch';
+import { ThemePicker } from '../../components/Theme';
 import { useLoad } from '../../components/ui';
 import { useCaptainAuth } from './CaptainAuth';
 import './captain.css';
@@ -17,20 +20,23 @@ export function CaptainShell() {
         К содержимому
       </a>
       <header className="captain-top">
-        <Link className="app-logo" to="/" aria-label="AI Football · Открыть сайт">
-          <b>AI</b> Football
-        </Link>
+        <Brand />
         <nav aria-label="Кабинет капитана">
-          <Link to="/captain" aria-current={checking ? undefined : 'page'}>
-            <Users aria-hidden="true" />
-            Мои команды
-          </Link>
-          <NavLink to="/captain/identity-tasks">
-            <ScanFace aria-hidden="true" />
-            Проверка игроков
-          </NavLink>
+          <GlassSwitch value={checking ? 'identity' : 'teams'} backdrop=".captain-top">
+            <Link to="/captain" aria-current={checking ? undefined : 'page'}>
+              {!checking && <GlassHighlight />}
+              <Users aria-hidden="true" />
+              Мои команды
+            </Link>
+            <NavLink to="/captain/identity-tasks">
+              {checking && <GlassHighlight />}
+              <ScanFace aria-hidden="true" />
+              Проверка игроков
+            </NavLink>
+          </GlassSwitch>
         </nav>
         <span>{session!.display_name}</span>
+        <ThemePicker />
         <button type="button" className="icon-button" aria-label="Выйти" title="Выйти" onClick={() => void logout()}>
           <LogOut aria-hidden="true" />
         </button>

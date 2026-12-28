@@ -1,6 +1,7 @@
 import { Calendar, ChartColumn, ListOrdered, Settings, Trophy, Users, Video } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { GlassHighlight, GlassSwitch } from '../../components/GlassSwitch';
 import { analysisQueueReturn, scheduleReturn } from './query';
 
 // Страница задаёт контекст рейла (турнир), оболочка его показывает.
@@ -48,6 +49,7 @@ export function TournamentRail({
   analytics: boolean;
 }) {
   const { pathname, search, state } = useLocation();
+  const selected = ITEMS.find((item) => item.tab === active || (active && item.also?.includes(active)))?.tab;
   const base = `/tournaments/${id}`;
   // У календаря и очереди разные фильтры status. Сохраняем их раздельно в истории переходов.
   const current = pathname === base ? pathname + search : null;
@@ -67,17 +69,20 @@ export function TournamentRail({
         <Trophy />
         <span>{name}</span>
       </Link>
-      {ITEMS.filter((item) => !item.analytics || analytics).map((item) => (
-        <Link
-          key={item.tab}
-          to={destination(item.tab)}
-          state={back}
-          aria-current={active === item.tab || (active && item.also?.includes(active)) ? 'page' : undefined}
-        >
-          {item.icon}
-          {item.label}
-        </Link>
-      ))}
+      <GlassSwitch value={selected ?? ''} vertical backdrop=".cabinet-rail">
+        {ITEMS.filter((item) => !item.analytics || analytics).map((item) => (
+          <Link
+            key={item.tab}
+            to={destination(item.tab)}
+            state={back}
+            aria-current={selected === item.tab ? 'page' : undefined}
+          >
+            {selected === item.tab && <GlassHighlight />}
+            {item.icon}
+            {item.label}
+          </Link>
+        ))}
+      </GlassSwitch>
     </>
   );
 }

@@ -1,7 +1,7 @@
 .match-center {
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr) 290px;
-  gap: 22px;
+  gap: 24px;
   align-items: start;
 }
 .center-main,
@@ -28,8 +28,8 @@
   padding-top: 4px;
 }
 .center-tournaments h2 {
-  font-size: 15px;
-  margin-bottom: 14px;
+  font-size: 16px;
+  margin-bottom: 16px;
 }
 .center-tournaments button,
 .center-sheet-tournaments button {
@@ -45,7 +45,7 @@
 .center-sheet-tournaments small {
   display: block;
   font-weight: 400;
-  margin-top: 3px;
+  margin-top: 4px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -53,7 +53,7 @@
 .center-sheet-tournaments > a {
   font-size: 12px;
   color: var(--muted);
-  padding: 14px;
+  padding: 16px;
 }
 .center-tournaments > input,
 .center-sheet-tournaments > input {
@@ -71,12 +71,12 @@
 .center-dates {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  padding: 18px;
+  border-radius: var(--radius-card);
+  padding: 16px;
 }
 .center-date-head {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
 }
 .center-date-head h2 {
@@ -85,7 +85,7 @@
 }
 .center-date-head button {
   font-size: 13px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   min-height: 36px;
   border-radius: 999px;
 }
@@ -115,7 +115,7 @@
   margin-top: 16px;
 }
 .center-date-strip > .icon-button {
-  padding: 6px;
+  padding: 8px;
   border: 0;
   background: transparent;
   min-width: 44px;
@@ -153,7 +153,6 @@
 .center-date-days span {
   font-size: 12px;
   font-weight: 400;
-  text-transform: uppercase;
 }
 .center-date-days b {
   font-size: 18px;
@@ -163,7 +162,7 @@
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 18px 0 8px;
+  margin: 16px 0 8px;
 }
 .segmented {
   display: flex;
@@ -174,12 +173,13 @@
 .center-sheet .segmented button {
   font-size: 13px;
   min-height: 36px;
-  padding: 7px 12px;
+  padding: 8px 12px;
 }
 .match-center .segmented button[aria-pressed="true"],
 .center-sheet .segmented button[aria-pressed="true"] {
-  background: var(--selected-bg);
-  color: var(--selected-ink);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 1px 2px #17212b1f;
 }
 .center-search {
   display: flex;
@@ -197,14 +197,14 @@
   min-width: 0;
   background: transparent;
   border: 0;
-  padding: 8px 10px;
+  padding: 8px;
   font-size: 14px;
   outline-offset: -2px;
 }
 .center-search button {
   border: 0;
   background: transparent;
-  padding: 6px 10px;
+  padding: 8px;
   min-height: 36px;
 }
 .center-active-filters {
@@ -222,9 +222,9 @@
   font-size: 13px;
 }
 .center-filter-button {
-  gap: 6px;
+  gap: 8px;
   min-height: 44px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   font-size: 14px;
 }
 .center-filter-count {
@@ -236,7 +236,7 @@
   background: var(--selected-bg);
   color: var(--selected-ink);
   font-size: 12px;
-  padding: 0 6px;
+  padding: 0 8px;
 }
 .center-day-list {
   margin-top: 16px;
@@ -244,7 +244,7 @@
 .center-group {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
   overflow: hidden;
   margin-bottom: 16px;
 }
@@ -253,9 +253,9 @@
 }
 .center-group-head {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  padding: 6px 14px 6px 6px;
+  padding: 8px 16px 8px 8px;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
@@ -264,13 +264,13 @@
   background: transparent;
   min-height: 44px;
   min-width: 44px;
-  padding: 6px;
+  padding: 8px;
 }
 .center-group-head svg.closed {
   transform: rotate(-90deg);
 }
 .center-group-head a {
-  font-weight: 650;
+  font-weight: 600;
   font-size: 14px;
   overflow-wrap: anywhere;
 }
@@ -278,14 +278,14 @@
   display: block;
   font-size: 12px;
   color: var(--muted);
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .center-match {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr) auto;
   column-gap: 12px;
   row-gap: 8px;
-  padding: 14px 16px;
+  padding: 16px;
   border-bottom: 1px solid var(--border);
   color: inherit;
   position: relative;
@@ -344,7 +344,7 @@
   min-width: 0;
 }
 .center-match-teams b {
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .center-match-score {
@@ -381,7 +381,9 @@
   gap: 16px;
 }
 .center-empty-head {
-  border-radius: var(--radius-panel);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   padding: 20px 16px;
   text-align: center;
 }
@@ -398,17 +400,16 @@
 .center-jump button {
   min-height: 44px;
   gap: 4px;
-  text-transform: none;
 }
 .center-short-list {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 .center-short-list > h2 {
-  font-size: 15px;
-  padding: 14px 16px;
+  font-size: 16px;
+  padding: 16px;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
@@ -418,17 +419,17 @@
 .center-aside {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 .center-side-panel {
   margin: 0;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  padding: 18px;
+  border-radius: var(--radius-card);
+  padding: 16px;
 }
 .center-side-panel > summary {
-  font-size: 15px;
+  font-size: 16px;
   margin-bottom: 0;
   list-style: none;
   display: flex;
@@ -463,17 +464,17 @@
 }
 .center-aside .center-short-list .center-match {
   grid-template-columns: 56px minmax(0, 1fr) auto;
-  padding: 12px 14px;
+  padding: 12px 16px;
 }
 .center-leaders-list {
   list-style: none;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   padding: 0;
 }
 .center-leaders-list li {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 12px 0;
   border-top: 1px solid var(--border);
 }
@@ -490,7 +491,7 @@
   display: block;
   font-size: 12px;
   color: var(--muted);
-  margin-top: 5px;
+  margin-top: 4px;
 }
 .center-rank {
   color: var(--muted);
@@ -636,7 +637,7 @@
     gap: 2px;
   }
   .center-date-head h2 {
-    font-size: 15px;
+    font-size: 16px;
   }
   .center-date-head button {
     min-height: 44px;
@@ -645,8 +646,8 @@
     width: 44px;
     height: 44px;
   }
-  .center-dates .center-date-days button:first-child,
-  .center-dates .center-date-days button:last-child {
+  .center-dates .center-date-days button:first-of-type,
+  .center-dates .center-date-days button:last-of-type {
     display: none;
   }
   .center-aside {
@@ -658,7 +659,7 @@
   .center-match {
     grid-template-columns: 56px minmax(0, 1fr) auto;
     padding: 12px;
-    column-gap: 10px;
+    column-gap: 8px;
   }
   .center-group-head a {
     font-size: 14px;
@@ -769,7 +770,7 @@
   }
 }
 @media (max-width: 370px) {
-  .center-dates .center-date-days button:is(:nth-child(2), :nth-last-child(2)) {
+  .center-dates .center-date-days button:is(:nth-of-type(2), :nth-last-of-type(2)) {
     display: none;
   }
   .center-date-head h2 {

@@ -30,6 +30,7 @@ import './report.css';
 type RatingRow = MatchRatingsView['items'][number];
 type Props = {
   match: PublicMatch;
+  renderReplay?: (id: string) => ReactNode;
   model: ReportModel;
   section: string;
   group: StatGroup | null;
@@ -447,6 +448,7 @@ function Marks({ player }: { player: PlayerStats }) {
 
 export function MatchReport({
   match,
+  renderReplay,
   model,
   section,
   group: requestedGroup,
@@ -572,7 +574,7 @@ export function MatchReport({
         <Block resource={model.protocol} absent="Протокол ещё не опубликован." onRetry={onRetry}>
           {(p) => (
             <>
-              <MatchTimeline value={p} board={boardGoals(ready(model.cv), p)} />
+              <MatchTimeline value={p} renderReplay={renderReplay} board={boardGoals(ready(model.cv), p)} />
               {p.protocol.public_notes && <p className="public-note">{p.protocol.public_notes}</p>}
               <p className="muted small">
                 Подтверждённый протокол · версия {p.number}.
@@ -723,7 +725,9 @@ export function MatchReport({
           <section className="report-block">
             <h2>Ключевые события</h2>
             <Block resource={model.protocol} absent="" onRetry={onRetry}>
-              {(p) => <MatchTimeline value={p} keyOnly board={boardGoals(ready(model.cv), p)} />}
+              {(p) => (
+                <MatchTimeline value={p} keyOnly renderReplay={renderReplay} board={boardGoals(ready(model.cv), p)} />
+              )}
             </Block>
           </section>
         )}

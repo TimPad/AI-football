@@ -1,0 +1,146 @@
+/* Без WebGL выделение остаётся частью выбранной ссылки или кнопки. */
+.glass-switch {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--hse-radius-full);
+  --switch-ink: var(--pitch);
+  --switch-active-ink: var(--accent-strong);
+  --switch-highlight: var(--surface);
+  --switch-hover: color-mix(in srgb, var(--surface) 44%, transparent);
+  border: 1px solid var(--hse-color-brand-4);
+  --switch-bg: linear-gradient(
+    110deg,
+    var(--accent-soft),
+    color-mix(in srgb, var(--hse-color-brand-4) 60%, var(--surface))
+  );
+  background: var(--switch-bg);
+  box-shadow: inset 0 1px var(--surface);
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+:where([data-theme="dark"]) .glass-switch {
+  --switch-bg: linear-gradient(115deg, var(--surface-2), var(--pitch));
+  --switch-ink: var(--text-muted);
+  --switch-active-ink: var(--accent-ink);
+  --switch-highlight: var(--accent);
+  --switch-hover: var(--pitch);
+  border-color: var(--border);
+  box-shadow: inset 0 1px var(--border);
+}
+.glass-switch[data-glass-ready]::before {
+  position: absolute;
+  content: "";
+  inset: 0;
+  border-radius: inherit;
+  background: var(--switch-bg);
+  z-index: -2;
+}
+.glass-switch > canvas:first-child {
+  opacity: 0.55;
+}
+:root[data-theme="dark"] .glass-switch > canvas:first-child {
+  opacity: 0.52;
+}
+:root[data-theme="dark"] .glass-switch :is(.open, [aria-current]) :is(.nav-state-text, .nav-state-done) {
+  color: var(--accent-ink);
+}
+.glass-switch[data-orientation="vertical"] {
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  gap: 2px;
+}
+.glass-switch > :is(a, button) {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  min-height: 40px;
+  border-radius: var(--hse-radius-full);
+  background: transparent;
+  border: none;
+  font-size: var(--font-control);
+  font-weight: var(--hse-font-weight-semibold);
+  color: var(--switch-ink);
+  white-space: nowrap;
+}
+.glass-switch > :is(a, button):hover {
+  background: var(--switch-hover);
+  color: var(--switch-active-ink);
+  text-decoration: none;
+}
+.glass-switch > :is(a[aria-current], a.open, button[aria-pressed="true"]) {
+  color: var(--switch-active-ink);
+  background: transparent;
+}
+.glass-switch [data-glass-highlight] {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--switch-highlight);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--pitch) 14%, transparent);
+}
+:where([data-theme="dark"]) .glass-switch [data-glass-highlight] {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--hse-color-brand-3) 62%, transparent),
+    inset 0 1px 3px color-mix(in srgb, var(--hse-color-base-white) 22%, transparent),
+    0 2px 6px rgb(0 0 0 / 24%);
+}
+.glass-switch[data-glass-moving] [data-glass-highlight] {
+  opacity: 0;
+}
+.cabinet-rail .glass-switch > a {
+  justify-content: start;
+  border-radius: var(--radius);
+  font-weight: var(--hse-font-weight-normal);
+  padding: 10px 12px;
+}
+.cabinet-rail .glass-switch > a[aria-current] {
+  color: var(--switch-active-ink);
+  background: transparent;
+  font-weight: var(--hse-font-weight-semibold);
+}
+.tournament-filter {
+  width: fit-content;
+  padding: 0;
+  border: none;
+  margin: 0;
+}
+@media (forced-colors: active) {
+  .glass-switch [data-glass-highlight] {
+    border: 2px solid Highlight;
+  }
+}
+
+.section-switch {
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.section-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+  margin: -4px;
+}
+.section-scroll .glass-switch {
+  width: max-content;
+}
+.section-switch .section-steps a[aria-current] {
+  color: var(--link);
+}
+.section-switch .nav-state-text {
+  margin-left: 0;
+}
+@media (max-width: 760px) {
+  .section-switch .glass-switch > a {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+}
