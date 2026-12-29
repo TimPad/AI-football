@@ -9,12 +9,11 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   verify:
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
     name: Backend, frontend and E2E
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -85,3 +84,29 @@ jobs:
           AIF_E2E_FAKE_MAIL: '1'
           AIF_E2E_FAKE_ADDRESS: '1'
         run: npm --prefix web run test:e2e
+
+  publish-viewer:
+    name: Publish viewer to Object Storage
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'TimPad/AI-football'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: viewer-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Install locked frontend dependencies
+        run: npm --prefix web ci --ignore-scripts --no-audit --no-fund
+      - name: Build and publish viewer with existing data and replays
+        env:
+          YC_VIEWER_SERVICE_ACCOUNT_ID: ${{ vars.YC_VIEWER_SERVICE_ACCOUNT_ID }}
+        run: python3 scripts/deploy_viewer.py --publish
