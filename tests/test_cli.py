@@ -35,7 +35,7 @@ def test_steps_after_detection_produce_all_artifacts(venue, tiny_video, tmp_path
     common = ['--venue', str(venue.root), '--match', str(match)]
 
     for step in ('track', 'project', 'metrics'):
-        assert main([step, *common]) == 0
+        assert main([step, *common, *(['--tracker', 'bytetrack'] if step == 'track' else [])]) == 0
     check_code = main(['check', *common])
     assert main(['render', *common, '--video', str(tiny_video), '--seconds', '1']) == 0
 
@@ -62,7 +62,7 @@ def test_tracking_retains_the_original_boundaries_of_a_join(venue, tmp_path, mon
     monkeypatch.setattr(track, '_observations', lambda *_: raw.with_row_index('row'))
     match = tmp_path / 'join'
     schemas.write(_runner_detections(), match / 'detections.parquet', 'detections')
-    assert main(['track', '--venue', str(venue.root), '--match', str(match)]) == 0
+    assert main(['track', '--tracker', 'bytetrack', '--venue', str(venue.root), '--match', str(match)]) == 0
     sources = json.loads((match / 'track-sources.json').read_text())['fragments']
     assert [r['track_id'] for r in sources] == [41, 41]
     assert [r['raw_track_id'] for r in sources] == [41, 87]
@@ -79,6 +79,6 @@ def test_cli_leaves_reappearance_beyond_venue_gap_to_review(venue, tmp_path, mon
     monkeypatch.setattr(track, '_observations', lambda *_: raw.with_row_index('row'))
     match = tmp_path / 'long-gap'
     schemas.write(_runner_detections(), match / 'detections.parquet', 'detections')
-    assert main(['track', '--venue', str(venue.root), '--match', str(match)]) == 0
+    assert main(['track', '--tracker', 'bytetrack', '--venue', str(venue.root), '--match', str(match)]) == 0
     sources = json.loads((match / 'track-sources.json').read_text())['fragments']
     assert [r['track_id'] for r in sources] == [41, 87]

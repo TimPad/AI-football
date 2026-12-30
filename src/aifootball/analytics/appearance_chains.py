@@ -43,12 +43,16 @@ def outfit(crops):
 def pool_embeddings(embeddings, indices, weights, teams):
     """Quality-weighted residuals suppress common team kit and venue colours."""
     pooled = np.zeros((len(teams), embeddings.shape[1]), np.float32)
-    rows = unit(embeddings.astype(np.float32))
+    keep = (
+        (weights > 0) & np.isfinite(weights) & np.isfinite(embeddings).all(1) & (np.linalg.norm(embeddings, axis=1) > 0)
+    )
+    indices, weights = indices[keep], weights[keep]
+    rows = unit(embeddings[keep].astype(np.float32))
     for team in np.unique(teams):
         subset = teams[indices] == team
         if subset.any():
             rows[subset] -= rows[subset].mean(axis=0)
-    np.add.at(pooled, indices, unit(rows) * np.clip(weights[:, None], 0.05, 1) ** 2)
+    np.add.at(pooled, indices, unit(rows) * np.clip(weights[:, None], 0, 1) ** 2)
     return unit(pooled)
 
 

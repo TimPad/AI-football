@@ -43,8 +43,23 @@ class Predictor:
         return result
 
 
+def mock_identity_model(monkeypatch):
+    import torch
+
+    from aifootball.perception import detect, sports_appearance
+
+    class Encoder(torch.nn.Module):
+        def forward(self, batch):
+            return batch.new_ones((len(batch), sports_appearance.DIM))
+
+    monkeypatch.setattr(sports_appearance, 'checked_model', lambda models: models / sports_appearance.MODEL_NAME)
+    monkeypatch.setattr(sports_appearance, '_load_model', lambda checkpoint: Encoder())
+    monkeypatch.setattr(detect, 'pick_device', lambda: 'cpu')
+
+
 @pytest.fixture
 def cv_case(venue, tmp_path, monkeypatch):
+    mock_identity_model(monkeypatch)
     monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(YOLO=Predictor))
     Predictor.calls = 0
     Predictor.empty = False
@@ -64,6 +79,11 @@ def test_resume_replays_same_tracks_and_skips_completed_yolo(cv_case, monkeypatc
 
     job, video, models, ws = cv_case
     full = run_cv(job, video, ws('full'), models=models)
+    decisions = json.loads((full / 'track-decisions.json').read_text())
+    assert decisions['identity_version'] == 'v54' and 'motion_repairs' in decisions
+    assert (decisions['reid_source'], decisions['kit_source']) == ('sports_osnet', 'video')
+    assert decisions['witness_passes'] == ['rev_local']
+    assert json.loads((full / 'meta.json').read_text())['identity_version'] == 'v54'
     Predictor.calls = 0
     original = Workspace.put_json
 
@@ -196,6 +216,8 @@ from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0,str(Path('tests').resolve()))
 from test_processor_resume import Predictor
+from aifootball.perception import sports_appearance
+sports_appearance.checked_model=lambda models: models/sports_appearance.MODEL_NAME
 sys.modules['ultralytics']=SimpleNamespace(YOLO=Predictor)
 from aifootball.processor.workspace import Workspace
 from aifootball.processor.cv import run_cv
@@ -226,6 +248,51 @@ def test_existing_process_job_still_packages_contract_v1(cv_case, tmp_path):
     result = validate_result(output)
     assert result.manifest['contract_version'] == '1'
     assert result.manifest['source_video']['duration_s'] == 125
+    assert Predictor.calls == 125
+
+
+@pytest.mark.parametrize('requested', [f'v{generation}' for generation in range(44, 55)])
+def test_identity_opt_in_reuses_only_detections_and_keeps_version_on_repackage(cv_case, tmp_path, requested):
+    from aifootball.cli import main
+
+    job, video, models, _ = cv_case
+    work = tmp_path / 'work'
+    artifacts = work / 'artifacts'
+    common = ['process-job', '--job', str(job), '--video', str(video), '--models', str(models)]
+    default = tmp_path / 'default.zip'
+    upgraded = tmp_path / f'{requested}.zip'
+    repacked = tmp_path / 'repacked.zip'
+    assert main([*common, '--work-dir', str(work), '--output', str(default)]) == 0
+    assert Predictor.calls == 125
+    assert (
+        main([*common, '--work-dir', str(work), '--resume', '--identity-version', requested, '--output', str(upgraded)])
+        == 0
+    )
+    journal = json.loads((artifacts / 'track-decisions.json').read_text())
+    assert journal['identity_version'] == requested
+    assert (journal['reid_source'], journal['kit_source']) == ('sports_osnet', 'video')
+    assert journal['witness_passes'] == ['rev_local']
+    assert 'motion_repairs' in journal and 'keeper_repairs' in journal and 'keeper_reasons' in journal
+    generation = int(requested[1:])
+    assert ('keeper_roles' in journal) == (generation >= 45)
+    assert ('keeper_recovery' in journal) == (generation >= 46)
+    assert ('keeper_intervals' in journal) == (generation >= 47)
+    assert ('keeper_edges' in journal) == (generation >= 48)
+    assert ('keeper_context' in journal) == (generation >= 49)
+    assert ('keeper_paths' in journal) == (generation >= 50)
+    assert ('keeper_crossings' in journal) == (generation >= 51)
+    assert ('keeper_sequences' in journal) == (generation >= 52)
+    assert ('keeper_sequence_reasons' in journal) == (generation >= 52)
+    assert ('field_exchanges' in journal) == (generation >= 53)
+    assert ('field_exchange_reasons' in journal) == (generation >= 53)
+    assert ('contact_recoveries' in journal) == (generation >= 54)
+    assert ('contact_recovery_reasons' in journal) == (generation >= 54)
+    for name in ('meta.json', 'track-sources.json'):
+        assert json.loads((artifacts / name).read_text())['identity_version'] == requested
+    assert main([*common, '--artifacts', str(artifacts), '--output', str(repacked)]) == 0
+    for package, version in ((default, 'v54'), (upgraded, requested), (repacked, requested)):
+        sidecar = package.with_name(package.name + '.track-groups.json')
+        assert json.loads(sidecar.read_text())['identity_version'] == version
     assert Predictor.calls == 125
 
 

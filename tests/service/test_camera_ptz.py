@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from test_processor_ptz import BADGE_XY, REF_ORIGIN, H, W, badge_image, crop, origin, scene
-from test_processor_resume import Predictor
+from test_processor_resume import Predictor, mock_identity_model
 
 from .test_analysis_import import upload as import_result
 from .test_analysis_jobs import grant, new_job
@@ -251,6 +251,7 @@ def test_ptz_job_from_cabinet_passes_process_job(admin_client, ptz_match, tmp_pa
     models.mkdir()
     (models / 'yolo11m.pt').write_bytes(b'synthetic weights')
 
+    mock_identity_model(monkeypatch)
     output = process_job(tmp_path / 'job.zip', video, tmp_path / 'result.zip', models=models)
     result = validate_result(output)
     assert result.manifest['context_hash'] == job['context_hash']

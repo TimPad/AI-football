@@ -63,6 +63,7 @@ class Venue:
     frame_width: int | None = None
     frame_height: int | None = None
     camera_profile_id: str | None = None
+    bench: tuple[float, float, float] | None = None
     camera_motion: str = 'fixed'
     overlay: tuple[tuple[float, float, float, float], ...] = ()
     replay_badge: np.ndarray | None = None  # образец плашки повтора, оттенки серого
@@ -107,7 +108,15 @@ def load_venue(root: Path) -> Venue:
         if badge is None:
             raise FileNotFoundError(f'{root / "replay_badge.png"}: нет образца плашки повтора')
         badge_xy = (int(badge_xy[0]), int(badge_xy[1]))
+    bench = tuple(map(float, pitch['bench'])) if pitch.get('bench') is not None else None
+    if bench is not None and (
+        len(bench) != 3
+        or not 0 <= bench[0] < bench[1] <= float(pitch['length_m'])
+        or bench[2] not in (0.0, float(pitch['width_m']))
+    ):
+        raise ValueError('pitch.bench requires x_min, x_max, touchline y')
     venue = Venue(
+        bench=bench,
         root=root,
         venue_id=cfg['venue_id'],
         length_m=float(pitch['length_m']),

@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     analysis_video_limit: int = Field(default=4 * 1024**3, gt=0)
     analysis_video_models: Path = Path('models')
     analysis_review_video_root: Path | None = None
-    analysis_video_tracker: Literal['arc-gta', 'bytetrack', 'auto'] = 'bytetrack'
+    analysis_video_tracker: Literal['identity', 'arc-gta', 'bytetrack', 'auto'] = 'identity'
     analysis_ball_model: str | None = None
     analysis_scoreboard: Path | None = None
     analysis_goal_ball_model: str | None = None

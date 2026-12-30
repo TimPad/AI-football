@@ -222,13 +222,17 @@ npm --prefix web run build:static
 .venv/bin/python -m aifootball.service.analysis.video
 ```
 
-`ANALYSIS_VIDEO_MODELS` задаёт каталог весов (по умолчанию `models`). Треки строит ByteTrack.
-ARC-SORT + GTA-Link включается явно: `ANALYSIS_VIDEO_TRACKER=arc-gta` или `--tracker arc-gta` в CLI.
-Ему нужен файл [sports_model.pth.tar-60](https://github.com/sjc042/gta-link/tree/e4d5cc4065ceb1ec3fa9dc7478455f13a8d7f9ca/reid_checkpoints)
-в каталоге весов, обработчик сверяет его SHA-256. `--tracker auto` берёт ARC-SORT + GTA-Link при наличии
-весов и сообщает, если запускает ByteTrack. По умолчанию его нет: на семи эпизодах JWH и РЕХАБ (178 точек)
-он реже менял номер трека (11 смен против 17), но чаще смешивал двух игроков в одном треке (5 против 3),
-а на целом матче не проверялся. Лицензию весов (обучены на SportsMOT) нужно сверить до коммерческого использования.
+`ANALYSIS_VIDEO_MODELS` задаёт каталог весов (по умолчанию `models`). Новые запуски сервиса
+(`ANALYSIS_VIDEO_TRACKER=identity`) и команд `track`, `run`, `process-job` по умолчанию используют
+ByteTrack и [сшивание V54](docs/track-association.md). Признаки формы и ReID извлекаются из видео.
+В каталоге весов нужен [sports_model.pth.tar-60](https://github.com/sjc042/gta-link/tree/e4d5cc4065ceb1ec3fa9dc7478455f13a8d7f9ca/reid_checkpoints).
+Если файл отсутствует или SHA-256 не совпадает, обработка остановится. В CLI можно передать готовые
+признаки через `--reid-features` и `--kit-features`. Прежние пакеты и ручные назначения сохраняются.
+
+Прежний ByteTrack доступен через `--tracker bytetrack`, ARC-SORT + GTA-Link через `--tracker arc-gta`.
+Режим `--tracker auto` выбирает ARC-SORT + GTA-Link при наличии весов и сообщает о переходе на ByteTrack.
+Для сервиса задайте соответствующее значение `ANALYSIS_VIDEO_TRACKER`.
+Лицензию весов (обучены на SportsMOT) нужно сверить до коммерческого использования.
 
 Для камеры зала
 `ANALYSIS_BALL_MODEL` задаёт путь к модели мяча относительно каталога весов. Максимальный размер MP4

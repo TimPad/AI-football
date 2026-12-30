@@ -49,39 +49,99 @@ def evaluate_detections(
     }
 
 
-def evaluate_tracking(pred_df: pl.DataFrame, gt_df: pl.DataFrame) -> dict:
-    """Вычисляет метрики качества трекинга: ID Swaps, IDF1, MOTA."""
-    if gt_df.is_empty() or pred_df.is_empty():
-        return {'id_swaps': 0, 'idf1': 0.0, 'mota': 0.0}
+def _tracking_observations(df):
+    if df.is_empty():
+        return pl.DataFrame(schema={'frame_id': pl.Int64, 'track_id': pl.Int64})
+    if 'interpolated' in df.columns:
+        df = df.filter(~pl.col('interpolated'))
+    keys = df.select('frame_id', 'track_id')
+    if keys.is_duplicated().any() or any(keys.null_count().row(0)):
+        raise ValueError('Expected a unique observation per frame and identity')
+    return df.sort('frame_id', 'track_id')
 
-    # Подсчет переключений ID (ID Swaps)
-    id_swaps = 0
 
-    # Сопоставление треков по кадрам
-    joined = gt_df.join(pred_df, on='frame_id', suffix='_pred')
-    if joined.is_empty():
-        return {'id_swaps': 0, 'idf1': 0.0, 'mota': 0.0}
+def _identity_matches(counts, n_gt, n_pred):
+    """Global ID assignment. A private unmatched column is worth zero frames."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 
-    # Маппинг между GT track_id и PRED track_id
-    last_mapping = {}
-    for frame_id, gt_tid, pred_tid in joined.select('frame_id', 'track_id', 'track_id_pred').iter_rows():
-        if gt_tid in last_mapping and last_mapping[gt_tid] != pred_tid:
-            id_swaps += 1
-        last_mapping[gt_tid] = pred_tid
+    if not counts:
+        return 0
+    pairs = [(i, j, n + 1) for (i, j), n in counts.items()] + [(i, n_pred + i, 1) for i in range(n_gt)]
+    ii, jj, weight = zip(*pairs, strict=True)
+    graph = csr_matrix((weight, (ii, jj)), shape=(n_gt, n_pred + n_gt))
+    left, right = min_weight_full_bipartite_matching(graph, maximize=True)
+    return sum(counts[i, j] for i, j in zip(left, right, strict=True))
 
-    # Упрощенная оценка IDF1 и MOTA
-    tp = len(joined)
-    fp = max(0, len(pred_df) - tp)
-    fn = max(0, len(gt_df) - tp)
 
-    mota = max(0.0, 1.0 - (fn + fp + id_swaps) / max(1, len(gt_df)))
-    idf1 = (2 * tp) / max(1, (2 * tp + fp + fn))
+def evaluate_tracking(pred_df: pl.DataFrame, gt_df: pl.DataFrame, max_distance_m: float = 1.5) -> dict:
+    """One-to-one CLEAR-style matching in metres, independent global IDF1."""
+    from collections import Counter
 
-    return {
-        'id_swaps': id_swaps,
-        'idf1': round(float(idf1), 4),
-        'mota': round(float(mota), 4),
-    }
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+
+    if not np.isfinite(max_distance_m) or max_distance_m <= 0:
+        raise ValueError('Expected a positive distance gate')
+    gt, pred = map(_tracking_observations, (gt_df, pred_df))
+    frames = np.union1d(gt['frame_id'].to_numpy(), pred['frame_id'].to_numpy())
+    metric = all({'x_m', 'y_m'}.issubset(x.columns) for x in (gt, pred))
+
+    def arrays(x):
+        ids, rows = np.unique(x['track_id'].to_numpy(), return_inverse=True)
+        start = np.r_[np.searchsorted(x['frame_id'].to_numpy(), frames), len(x)]
+        if len(gt) and len(pred) and not metric and (np.diff(start) > 1).any():
+            raise ValueError('Multi-person matching requires shared coordinates in metres')
+        xy = x.select('x_m', 'y_m').to_numpy() if metric else np.zeros((len(x), 2))
+        return len(ids), rows, start, xy
+
+    ng, gid, gi, gxy = arrays(gt)
+    npred, pid, pi, pxy = arrays(pred)
+    counts = Counter()
+    last = {}
+    missing = set()
+    previous = {}
+    tp = switches = fragments = 0
+    for k in range(len(frames)):
+        a, b = slice(gi[k], gi[k + 1]), slice(pi[k], pi[k + 1])
+        g, p = gid[a], pid[b]
+        current = {}
+        if len(g) and len(p):
+            distance = cdist(gxy[a], pxy[b])
+            valid = distance <= max_distance_m
+            # All admissible co-occurrences contribute to global IDF1.
+            for i, j in zip(*np.nonzero(valid), strict=True):
+                counts[g[i], p[j]] += 1
+            cost = np.where(valid, distance / max_distance_m, 1e9)
+            # Preserve a still feasible assignment from the previous frame.
+            for i, tid in enumerate(g):
+                if tid in previous:
+                    cost[i, valid[i] & (p == previous[tid])] = -1e6
+            left, right = linear_sum_assignment(cost)
+            for i, j in zip(left, right, strict=True):
+                if not valid[i, j]:
+                    continue
+                tid, choice = int(g[i]), int(p[j])
+                switches += int(tid in last and last[tid] != choice)
+                fragments += int(tid in missing)
+                missing.discard(tid)
+                last[tid] = current[tid] = choice
+                tp += 1
+        missing.update(tid for tid in g if tid in last and tid not in current)
+        previous = current
+    idtp = _identity_matches(counts, ng, npred)
+    fp, fn = len(pred) - tp, len(gt) - tp
+    return dict(
+        id_swaps=switches,
+        fragmentations=fragments,
+        tp=tp,
+        fp=fp,
+        fn=fn,
+        precision=round(tp / max(1, len(pred)), 4),
+        recall=round(tp / max(1, len(gt)), 4),
+        idf1=round(2 * idtp / max(1, len(pred) + len(gt)), 4),
+        mota=round(1 - (fp + fn + switches) / len(gt), 4) if len(gt) else 0.0,
+    )
 
 
 def evaluate_projection_error(

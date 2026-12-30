@@ -23,7 +23,9 @@ from pathlib import Path
 from aifootball import schemas
 from aifootball.analytics.checks import phase1_checks
 from aifootball.analytics.metrics import compute_metrics
+from aifootball.perception import DEFAULT_IDENTITY_VERSION, IDENTITY_VERSIONS, INTERVAL_ROLE_VERSIONS
 from aifootball.perception.frames import video_fps
+from aifootball.perception.identity_pipeline import track_identities, tracking_inputs
 from aifootball.perception.teams import assign_roles, assign_teams, team_colors
 from aifootball.perception.track import TRACKER_MODES, select_tracker, track_match
 from aifootball.state.project import project_tracks
@@ -128,6 +130,22 @@ def cmd_track(args, venue) -> None:
     video = getattr(args, 'video', None)
     if video is None and meta.get('video'):
         video = Path(meta['video'])
+    if getattr(args, 'tracker', 'identity') == 'identity':
+        if venue.is_ptz and not (args.match / 'registration.parquet').exists():
+            if video is None:
+                read_registration(args.match, venue)
+            cmd_register(argparse.Namespace(video=video, match=args.match), venue)
+        track_identities(args, venue)
+        schemas.write_json(
+            {
+                **meta,
+                'identity_version': getattr(args, 'identity_version', DEFAULT_IDENTITY_VERSION),
+                'tracker': {'name': 'bytetrack', 'version': '1'},
+                'tracker_review_joins': {},
+            },
+            meta_path,
+        )
+        return
     settings = getattr(args, 'tracker_settings', None) or select_tracker(
         getattr(args, 'tracker', 'bytetrack'), video, getattr(args, 'models', Path('models'))
     )
@@ -141,6 +159,8 @@ def cmd_track(args, venue) -> None:
     colors = team_colors(refined, venue.min_team_observations)  # то же деление, что в assign_teams
     tracks = assign_roles(assigned_teams, venue)
     schemas.write(tracks, args.match / 'tracks.parquet', 'tracks')
+    meta.pop('identity_version', None)
+    (args.match / 'track-decisions.json').unlink(missing_ok=True)
     schemas.write_json({**meta, 'tracker': settings.provenance(), 'tracker_review_joins': joins}, meta_path)
     on_pitch = tracks.filter(tracks['in_pitch'])
     print(
@@ -154,7 +174,26 @@ def cmd_track(args, venue) -> None:
 
 def cmd_project(args, venue) -> None:
     tracks = schemas.read(args.match / 'tracks.parquet', 'tracks')
-    state = project_tracks(tracks, venue)
+    sources = args.match / 'track-sources.json'
+    metadata = json.loads(sources.read_text()) if sources.is_file() else {}
+    duplicates = metadata.get('duplicate_observations', [])
+    if duplicates:
+        from aifootball.state.project import exclude_duplicates
+
+        tracks = exclude_duplicates(tracks, duplicates)
+    if metadata.get('identity_version') in IDENTITY_VERSIONS:
+        from aifootball.state.project import project_identity_tracks
+
+        state = project_identity_tracks(
+            tracks, venue, exclusive_keepers=metadata['identity_version'] in INTERVAL_ROLE_VERSIONS
+        )
+    else:
+        state = project_tracks(tracks, venue)
+    interpolated = metadata.get('interpolated_feet', [])
+    if interpolated:
+        from aifootball.perception.motion_repair import mark_interpolated
+
+        state = mark_interpolated(state, tracks, interpolated)
     schemas.write(state, args.match / 'state.parquet', 'state')
     print(f'project: {len(state)} позиций, из них восстановлено {int(state["interpolated"].sum())}')
 
@@ -185,7 +224,7 @@ def cmd_metrics(args, venue) -> None:
 
 def cmd_check(args, venue) -> bool:
     state = schemas.read(args.match / 'state.parquet', 'state')
-    result = phase1_checks(state, venue.length_m, venue.width_m)
+    result = phase1_checks(state, venue.length_m, venue.width_m, max_speed_ms=venue.max_physical_speed)
     schemas.write_json(result, args.match / 'checks.json')
     print('check:', json.dumps(result, ensure_ascii=False))
     return result['passed']
@@ -206,7 +245,10 @@ def cmd_render(args, venue) -> None:
 
 
 def cmd_run(args, venue) -> bool:
-    args.tracker_settings = select_tracker(args.tracker, args.video, args.models)
+    if args.tracker == 'identity':
+        tracking_inputs(args, venue)
+    else:
+        args.tracker_settings = select_tracker(args.tracker, args.video, args.models)
     # Привязка поворотной камеры — до детекции: по ней своя модель мяча выбирает зону поиска на каждом кадре.
     if venue.is_ptz and (args.redetect or not (args.match / 'registration.parquet').exists()):
         cmd_register(args, venue)
@@ -334,7 +376,11 @@ def cmd_report(args, venue) -> None:
 
         ball_state = process_ball_trajectory(schemas.read(args.match / 'detections.parquet', 'detections'), venue)
     names = {'A': args.team_a or 'Команда A', 'B': args.team_b or 'Команда B'}
-    data = build_report(state, tracks, venue, spans, names, video_s, ball_state)
+    sources = args.match / 'track-sources.json'
+    interval_roles = (
+        sources.exists() and json.loads(sources.read_text()).get('identity_version') in INTERVAL_ROLE_VERSIONS
+    )
+    data = build_report(state, tracks, venue, spans, names, video_s, ball_state, interval_roles=interval_roles)
     data['match']['video_duration_estimated'] = estimated
     schemas.write_json(data, args.match / 'report.json')
 
@@ -388,7 +434,6 @@ def build_parser() -> argparse.ArgumentParser:
     job.add_argument('--video', type=Path, required=True)
     job.add_argument('--output', type=Path, required=True)
     job.add_argument('--models', type=Path, default=Path('models'))
-    job.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     job.add_argument('--artifacts', type=Path, help='Повторно упаковать артефакты этого же задания/источника')
     job.add_argument(
         '--artifacts-job',
@@ -477,7 +522,6 @@ def build_parser() -> argparse.ArgumentParser:
     add('register', video=True)
     track = add('track', models=True)
     track.add_argument('--video', type=Path)
-    track.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
     add('project')
     add('metrics')
     add('check')
@@ -499,7 +543,31 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument('--with-ball', action='store_true', help='владение и передачи (приблизительно)')
     run = add('run', video=True, models=True, seconds=True)
     run.add_argument('--redetect', action='store_true')
-    run.add_argument('--tracker', choices=TRACKER_MODES, default='bytetrack')
+    for command in (track, run, job):
+        # On Python 3.12 argparse may treat an explicit option equal to its
+        # action default as absent. Keep defaults on the command instead.
+        command.set_defaults(tracker='identity', identity_version=DEFAULT_IDENTITY_VERSION)
+        mode = command.add_mutually_exclusive_group()
+        mode.add_argument(
+            '--tracker',
+            choices=(*TRACKER_MODES, 'identity'),
+            default=argparse.SUPPRESS,
+            help='По умолчанию ByteTrack с версионным сшиванием. Другие режимы запускают прежние трекеры.',
+        )
+        mode.add_argument(
+            '--identity-version',
+            choices=IDENTITY_VERSIONS,
+            default=argparse.SUPPRESS,
+            help=f'Версия сшивания при новом расчёте (по умолчанию {DEFAULT_IDENTITY_VERSION})',
+        )
+        command.add_argument('--kit-features', type=Path, help='Готовые образцы формы из исходного видео (NPZ)')
+        command.add_argument('--reid-features', type=Path, help='Готовые признаки ReID (NPZ), с V43 доступны из видео')
+    for command in (track, run):
+        command.add_argument(
+            '--camera-motion',
+            choices=['reference', 'local'],
+            help='Компенсация камеры по registration.parquet матча. reference — углы, local — центр и размеры.',
+        )
     return parser
 
 
@@ -521,6 +589,10 @@ COMMANDS = {
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, 'tracker', 'identity') != 'identity' and any(
+        getattr(args, k, None) for k in ('kit_features', 'reid_features', 'camera_motion')
+    ):
+        raise ValueError('Признаки и компенсация камеры задаются для версионного сшивания')
     if args.command == 'pass-authors':
         try:
             from aifootball.processor.pass_authors import PassAuthorRequest
@@ -562,6 +634,9 @@ def main(argv=None) -> int:
                 vlm_max_output_tokens=args.vlm_max_output_tokens,
                 ball_model=args.ball_model,
                 tracker=args.tracker,
+                identity_version=args.identity_version,
+                reid_features=args.reid_features,
+                kit_features=args.kit_features,
                 scoreboard=args.scoreboard,
                 goal_ball_model=args.goal_ball_model,
                 experimental_possession=args.experimental_possession,

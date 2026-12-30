@@ -89,6 +89,7 @@ def test_ptz_job_registers_frames_and_tracks_in_reference_pixels(ptz_case, monke
 
     job, video, models, ws = ptz_case
     root = run_cv(job, video, ws('ptz'), models=models)
+    assert json.loads((root / 'meta.json').read_text())['identity_version'] == 'v54'
     meta = json.loads((root / 'meta.json').read_text())
     assert meta['camera_registration']['share']['ok'] > 0.95 and meta['camera_alignment'] is None
     reg = schemas.read(root / 'registration.parquet', 'registration')

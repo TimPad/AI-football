@@ -26,16 +26,41 @@ MIN_WINDOW = 3  # меньше трёх отсчётов медиана не у�
 MAX_PHYSICAL_SPEED = 10.0
 
 
-def smooth_tracks(positions: pl.DataFrame) -> pl.DataFrame:
+def smooth_tracks(
+    positions: pl.DataFrame, *, exclusive_keepers: bool = False, window: int | None = None
+) -> pl.DataFrame:
     """positions: frame_id, ts, track_id, role, team, x_m, y_m -> таблица схемы STATE."""
     if positions.is_empty():
         return schemas.empty('state')
-    window = window_samples(_sample_step(positions['ts'].to_numpy()))
+    if window is None:
+        window = window_samples(_sample_step(positions['ts'].to_numpy()))
     parts = [
-        _smooth_track(group, window)
+        _smooth_track(group, window, interval_roles=exclusive_keepers)
         for _, group in positions.sort('track_id', 'ts').group_by('track_id', maintain_order=True)
     ]
-    return pl.concat(parts).sort('frame_id', 'track_id')
+    state = pl.concat(parts).sort('frame_id', 'track_id')
+    if exclusive_keepers:
+        # A measured keeper takes priority over an interpolated one.
+        # When only predictions collide, neither can establish ownership.
+        keeper = (pl.col('role') == 'goalkeeper') & pl.col('team').is_in(['A', 'B'])
+        conflict = pl.col('interpolated') & keeper & (keeper.sum().over('frame_id', 'team') > 1)
+        state = state.with_columns(
+            role=pl.when(conflict).then(pl.lit('unknown')).otherwise('role'),
+            team=pl.when(conflict).then(None).otherwise('team'),
+        )
+    return state
+
+
+def _labels(g, interpolated):
+    # Motion interpolation is independent of role. Never propagate the first
+    # shirt through an exchange, or invent ownership between different labels.
+    if g['role'].n_unique() == g['team'].n_unique() == 1:
+        return [g['role'][0]] * len(interpolated), [g['team'][0]] * len(interpolated)
+    left = np.cumsum(~interpolated) - 1
+    right = left + interpolated
+    role, team = g['role'].to_numpy(), g['team'].to_numpy()
+    certain = (role[left] == role[right]) & (team[left] == team[right])
+    return np.where(certain, role[left], 'unknown'), np.where(certain, team[left], None).tolist()
 
 
 def window_samples(step_s: float) -> int:
@@ -54,7 +79,7 @@ def _sample_step(ts: np.ndarray) -> float:
     return float(np.median(steps)) if len(steps) else 0.0
 
 
-def _smooth_track(g: pl.DataFrame, window: int) -> pl.DataFrame:
+def _smooth_track(g: pl.DataFrame, window: int, *, interval_roles: bool = False) -> pl.DataFrame:
     ts = g['ts'].to_numpy().astype(np.float64)
     x = g['x_m'].to_numpy().astype(np.float64)
     y = g['y_m'].to_numpy().astype(np.float64)
@@ -81,13 +106,14 @@ def _smooth_track(g: pl.DataFrame, window: int) -> pl.DataFrame:
 
     n = len(ts)
     speed = np.hypot(vx, vy)
+    roles, teams = _labels(g, interpolated) if interval_roles else ([g['role'][0]] * n, [g['team'][0]] * n)
     return pl.DataFrame(
         {
             'frame_id': frame_id,
             'ts': ts,
             'track_id': np.full(n, g['track_id'][0]),
-            'role': [g['role'][0]] * n,
-            'team': [g['team'][0]] * n,
+            'role': roles,
+            'team': teams,
             'x_m': xs,
             'y_m': ys,
             'vx': vx,

@@ -22,7 +22,9 @@ from aifootball.analytics.exchange import (
     uuid,
     validate_result,
 )
+from aifootball.analytics.metrics import representative_label
 from aifootball.analytics.track_groups import MAX_GAP_S, track_groups
+from aifootball.perception import DEFAULT_IDENTITY_VERSION, IDENTITY_VERSIONS, INTERVAL_ROLE_VERSIONS
 from aifootball.perception.link_look import LINK_MIN_LOOK, LINK_MIN_LOOK_PTZ
 from aifootball.understanding.schema import restrict_to_tracks
 
@@ -572,6 +574,10 @@ def package_result(
         venue = load_venue(root)
     meta_path = artifacts / 'meta.json'
     meta = load_json(meta_path.read_bytes(), 'meta.json') if meta_path.exists() else {}
+    sources_path = artifacts / 'track-sources.json'
+    sources = load_json(sources_path.read_bytes(), sources_path.name) if sources_path.exists() else {}
+    identity_version = sources.get('identity_version', meta.get('identity_version'))
+    interval_roles = identity_version in INTERVAL_ROLE_VERSIONS
     alignment = meta.get('camera_alignment')
     registration = meta.get('camera_registration')
     venue = apply_alignment(venue, alignment)
@@ -590,6 +596,7 @@ def package_result(
         spans,
         {'A': context['teams']['home']['name'], 'B': context['teams']['away']['name']},
         source['duration_s'],
+        interval_roles=interval_roles,
     )
     report['pitch']['orientation'] = 'camera'
     report['match']['video_duration_estimated'] = False
@@ -617,7 +624,9 @@ def package_result(
                 part.filter((pl.col('team') == team) & (pl.col('role') == 'player')), venue.length_m, venue.width_m
             )
     normalize_report(report)
-    normalized = assign_goalkeeper_teams(in_period(state, spans), spans, venue.length_m)
+    normalized = in_period(state, spans)
+    if not interval_roles:
+        normalized = assign_goalkeeper_teams(normalized, spans, venue.length_m)
     known = {p['track_id']: p for p in primary['players']}
     indexed = []
     requests = {}
@@ -626,8 +635,12 @@ def package_result(
         review_joins = {}
     for (tid,), group in normalized.group_by('track_id', maintain_order=True):
         player = known.get(tid)
-        role = player['role'] if player else group['role'].mode().first()
-        team = player['team'] if player else group['team'].mode().first()
+        if player:
+            role, team = player['role'], player['team']
+        elif interval_roles:
+            role, team = representative_label(group)
+        else:
+            role, team = group['role'].mode().first(), group['team'].mode().first()
         if role not in ('player', 'goalkeeper', 'referee'):
             role = 'unknown'
         if team not in ('A', 'B'):
@@ -764,16 +777,41 @@ def package_result(
         },
         schema={'track_id': normalized.schema['track_id'], 'team_index': pl.String, 'role_index': pl.String},
     )
-    labelled = normalized.join(labels, on='track_id').with_columns(team=pl.col('team_index'), role=pl.col('role_index'))
-    bounds = {t['track_id']: (t['intervals'][0][0], t['intervals'][-1][1]) for t in indexed}
-    # Связки по движению проверяются по внешности на концах фрагментов (perception.link_look); без весов SigLIP —
-    # только по движению, как раньше (предупреждение о весах уже есть у признаков фрагментов).
-    from aifootball.perception.appearance import siglip_embedder
-    from aifootball.perception.link_look import link_checker
+    journal = []
+    if identity_version in IDENTITY_VERSIONS:
+        from aifootball.analytics.identity_links import track_groups as identity_groups
 
-    embed = siglip_embedder(models)
-    look = link_checker(Path(video_path), tracks, embed) if embed is not None else None
-    groups = track_groups(labelled, venue.width_m, bounds=bounds, look=look, **chain_settings(venue))
+        if interval_roles:
+            # Keep true boundaries for the mixed-label veto in track_groups.
+            # The single-label package index is an operator hint, not evidence.
+            labelled = normalized.join(labels.select('track_id'), on='track_id', how='semi', maintain_order='left')
+        else:
+            labelled = normalized.join(labels, on='track_id').with_columns(
+                team=pl.col('team_index'), role=pl.col('role_index')
+            )
+
+        groups = identity_groups(
+            labelled,
+            venue.width_m,
+            min_gap=venue.max_gap_s,
+            speed=venue.max_physical_speed,
+            bench=venue.bench,
+            fragments=sources.get('fragments'),
+            journal=journal,
+        )
+    else:
+        labelled = normalized.join(labels, on='track_id').with_columns(
+            team=pl.col('team_index'), role=pl.col('role_index')
+        )
+        bounds = {t['track_id']: (t['intervals'][0][0], t['intervals'][-1][1]) for t in indexed}
+        # Связки по движению проверяются по внешности на концах фрагментов (perception.link_look); без весов SigLIP —
+        # только по движению, как раньше (предупреждение о весах уже есть у признаков фрагментов).
+        from aifootball.perception.appearance import siglip_embedder
+        from aifootball.perception.link_look import link_checker
+
+        embed = siglip_embedder(models)
+        look = link_checker(Path(video_path), tracks, embed) if embed is not None else None
+        groups = track_groups(labelled, venue.width_m, bounds=bounds, look=look, **chain_settings(venue))
     for name, value in [
         ('report.json', report),
         ('checks.json', checks),
@@ -818,6 +856,8 @@ def package_result(
     processor = {'name': 'aifootball', 'version': '0.1.0', 'model': venue.model}
     if isinstance(meta.get('tracker'), dict):
         processor['tracking'] = meta['tracker']
+        if identity_version in IDENTITY_VERSIONS:
+            processor['tracking'] = dict(meta['tracker'], identity_version=identity_version)
     if events is not None:
         processor['ball_model'] = events['ball']['model']
     manifest = {
@@ -862,6 +902,11 @@ def package_result(
             raise
     finally:
         staging.unlink(missing_ok=True)
+    if identity_version in IDENTITY_VERSIONS:
+        schemas.write_json(
+            {'version': 1, 'run_id': manifest['run_id'], 'identity_version': identity_version, 'decisions': journal},
+            output_path.with_name(output_path.name + '.track-groups.json'),
+        )
     print(f'Пакет результата: {output_path}; фрагментов: {len(indexed)}; качество: {checked["passed"]}')
     return output_path
 
@@ -903,7 +948,10 @@ def process_job(
     vlm_max_output_tokens=100_000,
     analysis_scope='unknown',
     ball_model=None,
-    tracker='bytetrack',
+    tracker='identity',
+    identity_version=DEFAULT_IDENTITY_VERSION,
+    reid_features=None,
+    kit_features=None,
     scoreboard=None,
     goal_ball_model=None,
     experimental_possession=False,
@@ -949,6 +997,10 @@ def process_job(
     )
     origin = None
     if artifacts is not None:
+        ensure(
+            reid_features is None and kit_features is None and identity_version == DEFAULT_IDENTITY_VERSION,
+            'При --artifacts используются готовые треки. Версию и признаки задают только при новом расчёте',
+        )
         meta = load_json((Path(artifacts) / 'meta.json').read_bytes(), 'meta.json')
         origin = (
             job.contract['context_hash'] if artifacts_job is None else artifacts_origin(job, read_job(artifacts_job))
@@ -1017,7 +1069,15 @@ def process_job(
             Path(artifacts)
             if artifacts is not None
             else run_cv(
-                Path(job_path), Path(video_path), workspace, models=Path(models), ball_model=ball_model, tracker=tracker
+                Path(job_path),
+                Path(video_path),
+                workspace,
+                models=Path(models),
+                ball_model=ball_model,
+                tracker=tracker,
+                identity_version=identity_version,
+                reid_features=reid_features,
+                kit_features=kit_features,
             )
         )
         understanding = None

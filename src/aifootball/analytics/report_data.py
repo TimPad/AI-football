@@ -251,17 +251,16 @@ def flow(oriented: pl.DataFrame, spans, length_m: float) -> dict:
 
 def _observed(state: pl.DataFrame) -> pl.DataFrame:
     """По треку: секунды наблюдения, первое появление, команда (чаще всего), роль."""
-    return (
-        _steps(state)
+    # Keep an actual role/team pair even when a short role revision is
+    # present at the beginning of a longer track.
+    labels = (
+        state.group_by('track_id', 'role', 'team')
+        .agg(n=pl.len(), start=pl.col('ts').min())
+        .sort(['track_id', 'n', 'start', 'role', 'team'], descending=[False, True, False, False, False])
         .group_by('track_id')
-        .agg(observed_s=pl.col('dt').sum())
-        .join(
-            state.group_by('track_id').agg(
-                first_ts=pl.col('ts').min(), team=pl.col('team').mode().first(), role=pl.col('role').first()
-            ),
-            on='track_id',
-        )
+        .agg(first_ts=pl.col('start').min(), team=pl.col('team').first(), role=pl.col('role').first())
     )
+    return _steps(state).group_by('track_id').agg(observed_s=pl.col('dt').sum()).join(labels, on='track_id')
 
 
 def player_labels(state: pl.DataFrame, min_s: float = MIN_PLAYER_S) -> dict[int, str]:
@@ -295,7 +294,7 @@ def players_table(
             {
                 'track_id': track_id,
                 'label': label,
-                'team': g['team'].mode().first(),
+                'team': m['team'],
                 'role': m['role'],
                 'observed_s': m['observed_s'],
                 'distance_m': m['distance_m'],
@@ -513,10 +512,13 @@ def build_report(
     team_names: dict,
     video_s: float,
     ball_state: pl.DataFrame | None = None,
+    interval_roles: bool = False,
 ) -> dict:
     """Все цифры отчёта; venue нужен только для length_m, width_m, max_physical_speed."""
     length_m, width_m, cap = venue.length_m, venue.width_m, venue.max_physical_speed
-    state = assign_goalkeeper_teams(in_period(state, spans), spans, length_m)
+    state = in_period(state, spans)
+    if not interval_roles:
+        state = assign_goalkeeper_teams(state, spans, length_m)
     labels = player_labels(state)
     thumbs = {str(tid): req for tid in labels if (req := thumb_request(tracks, tid)) is not None}
 

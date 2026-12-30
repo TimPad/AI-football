@@ -5,6 +5,7 @@
 """
 
 import math
+from collections import Counter
 
 import cv2
 import numpy as np
@@ -25,20 +26,33 @@ def compute_metrics(
     width_m: float,
     ball_state: pl.DataFrame | None = None,
 ) -> dict:
-    tracks = {
-        str(track_id): _track_metrics(group)
-        for (track_id,), group in state.sort('track_id', 'ts').group_by('track_id', maintain_order=True)
-    }
+    tracks = {}
+    contributions = {t: [] for t in TEAMS}
+    for (track_id,), group in state.sort('track_id', 'ts').group_by('track_id', maintain_order=True):
+        tid = str(track_id)
+        summary = tracks[tid] = _track_metrics(group)
+        if group['team'].n_unique() == 1:
+            if summary['team'] in contributions:
+                contributions[summary['team']].append((tid, summary))
+            continue
+        # A mixed ID has a single motion path but no team owns the step
+        # across a disputed boundary. Never join two visits after filtering.
+        labels = group['team'].to_numpy()
+        cuts = np.flatnonzero(labels[1:] != labels[:-1]) + 1
+        for start, end in zip([0, *cuts], [*cuts, len(group)], strict=True):
+            if labels[start] in contributions:
+                part = group.slice(int(start), int(end - start))
+                contributions[labels[start]].append((tid, _track_metrics(part)))
     sample_s = _sampling_step(state)
     teams = {}
     for team in TEAMS:
-        members = sorted((tid for tid, m in tracks.items() if m['team'] == team), key=int)
+        members = sorted({tid for tid, _ in contributions[team]}, key=int)
         team_state = state.filter(pl.col('team') == team)
         teams[team] = {
             'tracks': members,
-            'observed_s': round(sum(tracks[t]['observed_s'] for t in members), 2),
-            'distance_m': round(sum(tracks[t]['distance_m'] for t in members), 2),
-            'sprints_count': sum(tracks[t]['sprints_count'] for t in members),
+            'observed_s': round(sum(m['observed_s'] for _, m in contributions[team]), 2),
+            'distance_m': round(sum(m['distance_m'] for _, m in contributions[team]), 2),
+            'sprints_count': sum(m['sprints_count'] for _, m in contributions[team]),
             'compactness_m2': _team_compactness(team_state),
             # heatmap_s[ix][iy] — секунды, проведённые игроками команды в клетке 1x1 м
             'heatmap_s': _heatmap(team_state, length_m, width_m, sample_s),
@@ -61,6 +75,18 @@ def compute_metrics(
     return result
 
 
+def representative_label(g: pl.DataFrame):
+    """Single-label summaries use an observed pair, ties go to the earlier one."""
+    if g['role'].n_unique() == g['team'].n_unique() == 1:
+        return g['role'][0], g['team'][0]
+    pairs = Counter(
+        (role, team)
+        for role, team in g.sort('ts').select('role', 'team').iter_rows()
+        if role != 'unknown' and team in TEAMS
+    )
+    return pairs.most_common(1)[0][0] if pairs else (g['role'][0], g['team'][0])
+
+
 def _track_metrics(g: pl.DataFrame) -> dict:
     ts = g['ts'].to_numpy()
     x, y = g['x_m'].to_numpy(), g['y_m'].to_numpy()
@@ -71,9 +97,10 @@ def _track_metrics(g: pl.DataFrame) -> dict:
     observed = float(dt[continuous].sum())
     distance = float(steps[continuous].sum())
     sprints = _count_sprints(speed, ts)
+    role, team = representative_label(g)
     return {
-        'team': g['team'][0],
-        'role': g['role'][0],
+        'team': team,
+        'role': role,
         'observed_s': round(observed, 2),
         'distance_m': round(distance, 2),
         'distance_per_min': round(distance / observed * 60, 1) if observed > 0 else 0.0,

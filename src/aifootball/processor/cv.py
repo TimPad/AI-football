@@ -12,6 +12,7 @@ import polars as pl
 
 from aifootball import schemas
 from aifootball.analytics.exchange import canonical
+from aifootball.perception import DEFAULT_IDENTITY_VERSION
 from aifootball.processor.job import file_hash, read_job, source_for_job
 from aifootball.processor.workspace import Workspace
 from aifootball.venue import load_venue
@@ -69,7 +70,10 @@ def run_cv(
     *,
     models: Path,
     ball_model: str | None = None,
-    tracker: str = 'bytetrack',
+    tracker: str = 'identity',
+    identity_version: str = DEFAULT_IDENTITY_VERSION,
+    reid_features: Path | None = None,
+    kit_features: Path | None = None,
 ) -> Path:
     from aifootball import cli
     from aifootball.perception.detect import detect_batches, pick_device
@@ -85,7 +89,12 @@ def run_cv(
             previous_tracker = TrackerSettings('bytetrack').provenance()
         if tracker == 'auto' and previous_tracker is not None:
             tracker = previous_tracker['name']
-        tracking = select_tracker(tracker, video, models)
+        versioned = tracker == 'identity'
+        tracking = select_tracker('bytetrack' if versioned else tracker, video, models)
+        if not versioned and (
+            reid_features is not None or kit_features is not None or identity_version != DEFAULT_IDENTITY_VERSION
+        ):
+            raise ValueError('Признаки и версия сшивания требуют --tracker identity')
         if previous_tracker is not None and previous_tracker != tracking.provenance():
             raise ValueError('Трекер рабочего каталога изменился. Для новой обработки выберите другой --work-dir')
         workspace.put_json('cv:tracker', tracking.provenance())
@@ -97,6 +106,18 @@ def run_cv(
         for name, raw in job.files.items():
             Workspace._atomic(venue_root / name, raw)
         venue = load_venue(venue_root)
+        args = SimpleNamespace(
+            video=Path(video),
+            match=root,
+            models=Path(models),
+            tracker_settings=tracking,
+            tracker=tracker,
+            identity_version=identity_version,
+            reid_features=reid_features,
+            kit_features=kit_features,
+        )
+        if versioned:
+            cli.tracking_inputs(args, venue)
         weights = Path(models) / venue.model
         # Детекция, трекер и проверки идут на фактической частоте, а не на пределе из задания.
         venue = replace(venue, target_fps=processing_fps(video_fps(video), venue.target_fps))
@@ -273,7 +294,6 @@ def run_cv(
             'created_at': datetime.now(UTC).isoformat(timespec='seconds'),
         }
         Workspace._atomic(root / 'meta.json', canonical(meta))
-        args = SimpleNamespace(video=Path(video), match=root, models=Path(models), tracker_settings=tracking)
         # Replay one tracker across the whole source, never one tracker per chunk.
         cli.cmd_track(args, venue)
         if schemas.read(root / 'tracks.parquet', 'tracks').is_empty():
@@ -286,6 +306,12 @@ def run_cv(
             for command in (cli.cmd_project, cli.cmd_metrics, cli.cmd_check):
                 command(args, venue)
         workspace.put_json(
-            'cv:complete', {'chunks': count, 'duration_ms': duration_ms, 'source_sha256': source['sha256']}
+            'cv:complete',
+            {
+                'chunks': count,
+                'duration_ms': duration_ms,
+                'source_sha256': source['sha256'],
+                'identity_version': identity_version if versioned else None,
+            },
         )
         return root
