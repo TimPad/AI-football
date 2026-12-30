@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "esbuild": "0.25.10",
+    "three": "0.180.0"
+  },
+  "name": "goal-replay",
+  "private": true
+}

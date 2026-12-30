@@ -1,0 +1,7 @@
+private/
+*.pth
+*.npz
+*.tar*
+*.zip
+*.csv
+*.bin

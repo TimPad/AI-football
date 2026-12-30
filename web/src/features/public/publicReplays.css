@@ -190,7 +190,7 @@ body:has(.viewer-replay) {
 }
 .vr-tag {
   position: absolute;
-  top: 14px;
+  bottom: 14px;
   left: 14px;
   padding: 6px 11px;
   background: color-mix(in srgb, var(--hse-color-base-black) 80%, transparent);
@@ -334,6 +334,12 @@ body:has(.viewer-replay) {
   border: 1px solid #ffffff55;
   letter-spacing: 1px;
   border-radius: 20px;
+}
+@media (max-width: 355px) {
+  .vr-stage button.vr-xyz {
+    top: auto;
+    bottom: 10px;
+  }
 }
 .vr-stage button.vr-xyz[aria-expanded="true"] {
   background: var(--accent);
